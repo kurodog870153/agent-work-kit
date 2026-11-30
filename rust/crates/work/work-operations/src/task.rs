@@ -6,13 +6,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod candidate;
+pub use candidate::validate_candidate;
+
 use work_model::{
-    Attempt, ConclusionInput, Criterion, CriterionState, CriterionStatus, EXECUTION_SCHEMA,
-    ExecutionRecord, ExecutionRecordRequest, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordId,
-    RequiredText, RequirementAcceptanceRecord, RequirementAcceptanceRecordRequest,
-    RequirementConclusion, RequirementState, Revision, TASK_ACCEPTANCE_SCHEMA, TASK_SCHEMA,
-    TaskAcceptanceRecord, TaskAcceptanceRecordRequest, TaskConclusion, TaskCreateRequest,
-    TaskRecord, TaskReviseRequest, TaskStatus, Verdict, WorkError,
+    Attempt, ConclusionInput, CriterionState, CriterionStatus, EXECUTION_SCHEMA, ExecutionRecord,
+    ExecutionRecordRequest, Item, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordId,
+    ReferenceChanges, RequiredText, RequirementAcceptanceRecord,
+    RequirementAcceptanceRecordRequest, RequirementConclusion, RequirementScope, RequirementState,
+    Retirement, Revision, TASK_ACCEPTANCE_SCHEMA, TASK_SCHEMA, TaskAcceptanceRecord,
+    TaskAcceptanceRecordRequest, TaskConclusion, TaskCreateRequest, TaskRecord, TaskRetireRequest,
+    TaskReviseRequest, TaskSpecification, TaskStatus, Verdict, WorkError,
 };
 
 fn violation(message: impl Into<String>) -> WorkError {
@@ -38,50 +42,92 @@ fn require_unique_ids(field: &str, ids: &[RecordId]) -> Result<(), WorkError> {
     }
 }
 
-fn check_criteria(criteria: &[Criterion]) -> Result<(), WorkError> {
-    if criteria.is_empty() {
-        return Err(violation("a TASK needs at least one acceptance criterion"));
-    }
+fn check_items(items: &[Item]) -> Result<(), WorkError> {
     let mut seen = BTreeSet::new();
-    for criterion in criteria {
-        require("criterion.id", &criterion.id)?;
-        require("criterion.text", &criterion.text)?;
-        if !seen.insert(criterion.id.as_str()) {
-            return Err(violation(format!("duplicate criterion: {}", criterion.id)));
+    for item in items {
+        require("item.id", &item.id)?;
+        require("item.text", &item.text)?;
+        if !seen.insert(&item.id) {
+            return Err(violation("duplicate item ID"));
         }
     }
     Ok(())
 }
 
-/// Build version 1 of a TASK.
-pub fn new_task(request: TaskCreateRequest) -> Result<TaskRecord, WorkError> {
-    require("title", &request.title)?;
-    require("goal", &request.goal)?;
-    if request.requirements.is_empty() {
-        return Err(violation("a TASK needs at least one requirement"));
+fn check_specification(spec: &TaskSpecification, id: &RecordId) -> Result<(), WorkError> {
+    require("title", &spec.title)?;
+    require("goal", &spec.goal)?;
+    if spec.deliverables.is_empty() || spec.criteria.is_empty() {
+        return Err(violation(
+            "a TASK needs at least one deliverable and criterion",
+        ));
     }
-    require_all("requirement", &request.requirements)?;
-    require_all("constraint", &request.constraints)?;
-    require_all("decision", &request.decisions)?;
-    require_all("note", &request.notes)?;
-    check_criteria(&request.criteria)?;
-    require_unique_ids("discussion", &request.discussion_ids)?;
-    require_unique_ids("source", &request.source_ids)?;
+    check_items(&spec.deliverables)?;
+    check_items(&spec.constraints)?;
+    check_items(&spec.decisions)?;
+    require_unique_ids("dependency", &spec.dependencies)?;
+    require_unique_ids("source", &spec.source_ids)?;
+    if spec.dependencies.contains(id) {
+        return Err(violation("a TASK cannot depend on itself"));
+    }
+    let mut discussions = BTreeSet::new();
+    for reference in &spec.discussion_refs {
+        if reference.version == 0 || !discussions.insert(&reference.id) {
+            return Err(violation("duplicate or invalid Discussion reference"));
+        }
+        for items in [
+            &reference.requirements,
+            &reference.constraints,
+            &reference.decisions,
+        ] {
+            require_all("discussion item ID", items)?;
+            if items.iter().collect::<BTreeSet<_>>().len() != items.len() {
+                return Err(violation("duplicate Discussion item reference"));
+            }
+        }
+    }
+    let mut criterion_ids = BTreeSet::new();
+    let mut covered = BTreeSet::new();
+    for criterion in &spec.criteria {
+        require("criterion.id", &criterion.id)?;
+        require("criterion.text", &criterion.text)?;
+        if !criterion_ids.insert(&criterion.id) {
+            return Err(violation("duplicate criterion ID"));
+        }
+        let mut own = BTreeSet::new();
+        for deliverable in &criterion.deliverable_ids {
+            if !own.insert(deliverable)
+                || !spec.deliverables.iter().any(|item| &item.id == deliverable)
+            {
+                return Err(violation(
+                    "criterion has an invalid or duplicate deliverable reference",
+                ));
+            }
+            covered.insert(deliverable.as_str());
+        }
+    }
+    if spec
+        .deliverables
+        .iter()
+        .any(|item| !covered.contains(item.id.as_str()))
+    {
+        return Err(violation(
+            "every deliverable needs a referenced acceptance criterion",
+        ));
+    }
+    Ok(())
+}
+
+pub fn new_task(request: TaskCreateRequest) -> Result<TaskRecord, WorkError> {
+    check_specification(&request.specification, &request.id)?;
     Ok(TaskRecord {
         schema: TASK_SCHEMA.to_owned(),
         id: request.id,
         version: 1,
-        title: request.title,
-        goal: request.goal,
-        requirements: request.requirements,
-        constraints: request.constraints,
-        decisions: request.decisions,
-        criteria: request.criteria,
-        discussion_ids: request.discussion_ids,
-        source_ids: request.source_ids,
-        notes: request.notes,
+        specification: request.specification,
         status: TaskStatus::Open,
         revision: None,
+        retirement: None,
     })
 }
 
@@ -92,81 +138,160 @@ fn version_conflict(expected: u32, actual: u32) -> WorkError {
     )
 }
 
-/// Produce the next TASK version from a revision. The TASK is reopened, the
-/// criteria that changed or were named for reconfirmation lose their earlier
-/// conclusions, and everything else keeps its standing.
-pub fn revise_task(base: &TaskRecord, request: TaskReviseRequest) -> Result<TaskRecord, WorkError> {
+fn patch_refs(active: &mut Vec<RecordId>, changes: ReferenceChanges) -> Result<(), WorkError> {
+    let mut touched = BTreeSet::new();
+    for id in changes.add {
+        if active.contains(&id) || !touched.insert(id.clone()) {
+            return Err(violation("duplicate reference change"));
+        }
+        active.push(id);
+    }
+    for id in changes.remove {
+        if !touched.insert(id.clone()) {
+            return Err(violation("duplicate reference change"));
+        }
+        let position = active
+            .iter()
+            .position(|item| item == &id)
+            .ok_or_else(|| violation("unknown reference"))?;
+        active.remove(position);
+    }
+    Ok(())
+}
+
+pub fn revise_task(
+    base: &TaskRecord,
+    request: TaskReviseRequest,
+    history: &[TaskRecord],
+) -> Result<TaskRecord, WorkError> {
+    use crate::discussion::change_items;
     if request.expected_version != base.version {
         return Err(version_conflict(request.expected_version, base.version));
     }
+    if request.id != base.id || base.status == TaskStatus::Retired {
+        return Err(violation("cannot revise this TASK"));
+    }
     require("reason", &request.reason)?;
     let mut next = base.clone();
-    next.version = base.version + 1;
-    if let Some(value) = request.title {
-        require("title", &value)?;
-        next.title = value;
+    next.version = base
+        .version
+        .checked_add(1)
+        .ok_or_else(|| violation("version overflow"))?;
+    let spec = &mut next.specification;
+    let changes = request.changes;
+    if let Some(value) = changes.title {
+        spec.title = value;
     }
-    if let Some(value) = request.goal {
-        require("goal", &value)?;
-        next.goal = value;
+    if let Some(value) = changes.goal {
+        spec.goal = value;
     }
-    if let Some(values) = request.requirements {
-        if values.is_empty() {
-            return Err(violation("a TASK needs at least one requirement"));
-        }
-        require_all("requirement", &values)?;
-        next.requirements = values;
-    }
-    if let Some(values) = request.constraints {
-        require_all("constraint", &values)?;
-        next.constraints = values;
-    }
-    if let Some(values) = request.decisions {
-        require_all("decision", &values)?;
-        next.decisions = values;
-    }
-    if let Some(values) = request.notes {
-        require_all("note", &values)?;
-        next.notes = values;
-    }
-    if let Some(values) = request.criteria {
-        check_criteria(&values)?;
-        next.criteria = values;
-    }
-    for id in request.link_discussions {
-        if next.discussion_ids.contains(&id) {
-            return Err(violation(format!(
-                "discussion already linked: {}",
-                id.as_str()
-            )));
-        }
-        next.discussion_ids.push(id);
-    }
-    for id in request.link_sources {
-        if next.source_ids.contains(&id) {
-            return Err(violation(format!("source already linked: {}", id.as_str())));
-        }
-        next.source_ids.push(id);
-    }
+    change_items(
+        &mut spec.discussion_refs,
+        changes.discussion_refs,
+        |item| item.id.as_str(),
+        |item| item.id.as_str(),
+        BTreeSet::new(),
+    )?;
+    change_items(
+        &mut spec.deliverables,
+        changes.deliverables,
+        |item| &item.id,
+        |item| &item.text,
+        history
+            .iter()
+            .flat_map(|task| task.specification.deliverables.iter())
+            .map(|item| item.id.clone())
+            .collect(),
+    )?;
+    change_items(
+        &mut spec.constraints,
+        changes.constraints,
+        |item| &item.id,
+        |item| &item.text,
+        history
+            .iter()
+            .flat_map(|task| task.specification.constraints.iter())
+            .map(|item| item.id.clone())
+            .collect(),
+    )?;
+    change_items(
+        &mut spec.decisions,
+        changes.decisions,
+        |item| &item.id,
+        |item| &item.text,
+        history
+            .iter()
+            .flat_map(|task| task.specification.decisions.iter())
+            .map(|item| item.id.clone())
+            .collect(),
+    )?;
+    change_items(
+        &mut spec.criteria,
+        changes.criteria,
+        |item| &item.id,
+        |item| &item.text,
+        history
+            .iter()
+            .flat_map(|task| task.specification.criteria.iter())
+            .map(|item| item.id.clone())
+            .collect(),
+    )?;
+    patch_refs(&mut spec.dependencies, changes.dependencies)?;
+    patch_refs(&mut spec.source_ids, changes.source_ids)?;
+    check_specification(spec, &next.id)?;
 
-    let mut affected: BTreeSet<String> = next
+    let previous = &base.specification;
+    let changed_deliverables: BTreeSet<_> = previous
+        .deliverables
+        .iter()
+        .filter(|item| !spec.deliverables.contains(item))
+        .chain(
+            spec.deliverables
+                .iter()
+                .filter(|item| !previous.deliverables.contains(item)),
+        )
+        .map(|item| item.id.as_str())
+        .collect();
+    let mut affected: BTreeSet<String> = spec
         .criteria
         .iter()
-        .filter(|criterion| !base.criteria.contains(criterion))
+        .filter(|criterion| {
+            !previous.criteria.contains(criterion)
+                || criterion
+                    .deliverable_ids
+                    .iter()
+                    .any(|id| changed_deliverables.contains(id.as_str()))
+        })
         .map(|criterion| criterion.id.clone())
         .collect();
     for id in request.reconfirm_criteria {
-        if !next.criteria.iter().any(|criterion| criterion.id == id) {
+        if !spec.criteria.iter().any(|criterion| criterion.id == id) {
             return Err(violation(format!("unknown criterion to reconfirm: {id}")));
         }
         affected.insert(id);
     }
-
-    let mut unchanged = next.clone();
-    unchanged.version = base.version;
-    unchanged.status = base.status;
-    unchanged.revision = base.revision.clone();
-    if unchanged == *base && affected.is_empty() && !request.reconfirm_requirement {
+    let mut impacts = BTreeSet::new();
+    for impact in request.reconfirm_requirements {
+        let references = previous
+            .discussion_refs
+            .iter()
+            .chain(spec.discussion_refs.iter());
+        if !references
+            .filter(|r| r.id == impact.discussion_id)
+            .any(|r| match &impact.scope {
+                RequirementScope::Discussion => true,
+                RequirementScope::Requirement { requirement_id } => {
+                    r.requirements.contains(requirement_id)
+                }
+            })
+        {
+            return Err(violation(
+                "requirement impact must name an associated scope",
+            ));
+        }
+        impacts.insert(impact);
+    }
+    if *spec == *previous && affected.is_empty() && impacts.is_empty() {
         return Err(WorkError::new(
             Reason::InvalidRequest,
             "the revision changes nothing",
@@ -176,9 +301,79 @@ pub fn revise_task(base: &TaskRecord, request: TaskReviseRequest) -> Result<Task
     next.revision = Some(Revision {
         reason: request.reason,
         affected_criteria: affected.into_iter().collect(),
-        reconfirm_requirement: request.reconfirm_requirement,
+        reconfirm_requirements: impacts.into_iter().collect(),
     });
     Ok(next)
+}
+
+pub fn retire_task(base: &TaskRecord, request: TaskRetireRequest) -> Result<TaskRecord, WorkError> {
+    if request.expected_version != base.version {
+        return Err(version_conflict(request.expected_version, base.version));
+    }
+    if request.id != base.id || base.status == TaskStatus::Retired {
+        return Err(violation("cannot retire this TASK"));
+    }
+    require("reason", &request.reason)?;
+    let mut next = base.clone();
+    next.version = base
+        .version
+        .checked_add(1)
+        .ok_or_else(|| violation("version overflow"))?;
+    next.status = TaskStatus::Retired;
+    next.revision = None;
+    next.retirement = Some(Retirement {
+        reason: request.reason,
+    });
+    Ok(next)
+}
+
+/// Validate the effective graph. Retired specifications are historical only.
+pub fn validate_task_graph(tasks: &[TaskRecord]) -> Result<(), WorkError> {
+    let mut graph = BTreeMap::new();
+    for task in tasks {
+        if graph.insert(task.id.clone(), task).is_some() {
+            return Err(violation("duplicate TASK in graph"));
+        }
+        check_specification(&task.specification, &task.id)?;
+    }
+    fn visit(
+        id: &RecordId,
+        graph: &BTreeMap<RecordId, &TaskRecord>,
+        visiting: &mut BTreeSet<RecordId>,
+        visited: &mut BTreeSet<RecordId>,
+    ) -> Result<(), WorkError> {
+        if visited.contains(id) {
+            return Ok(());
+        }
+        if !visiting.insert(id.clone()) {
+            return Err(violation("cyclic TASK dependency"));
+        }
+        let task = graph
+            .get(id)
+            .ok_or_else(|| violation("unknown TASK dependency"))?;
+        if task.status != TaskStatus::Retired {
+            for dependency in &task.specification.dependencies {
+                let upstream = graph
+                    .get(dependency)
+                    .ok_or_else(|| violation("unknown TASK dependency"))?;
+                if upstream.status == TaskStatus::Retired && task.status == TaskStatus::Open {
+                    return Err(violation("open TASK depends on a retired TASK"));
+                }
+                if upstream.status != TaskStatus::Retired {
+                    visit(dependency, graph, visiting, visited)?;
+                }
+            }
+        }
+        visiting.remove(id);
+        visited.insert(id.clone());
+        Ok(())
+    }
+    let mut visiting = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    for id in graph.keys() {
+        visit(id, &graph, &mut visiting, &mut visited)?;
+    }
+    Ok(())
 }
 
 /// State of every criterion of the newest TASK version.
@@ -195,9 +390,15 @@ pub fn criterion_states(
     let mut since: BTreeMap<&str, u32> = BTreeMap::new();
     for (index, task) in history.iter().enumerate() {
         let previous = index.checked_sub(1).map(|before| &history[before]);
-        for criterion in &task.criteria {
+        for criterion in &task.specification.criteria {
             let unchanged = previous
-                .and_then(|before| before.criteria.iter().find(|item| item.id == criterion.id))
+                .and_then(|before| {
+                    before
+                        .specification
+                        .criteria
+                        .iter()
+                        .find(|item| item.id == criterion.id)
+                })
                 .is_some_and(|item| item == criterion);
             let reconfirmed = task
                 .revision
@@ -209,6 +410,7 @@ pub fn criterion_states(
         }
     }
     latest
+        .specification
         .criteria
         .iter()
         .map(|criterion| {
@@ -230,19 +432,18 @@ pub fn criterion_states(
             };
             CriterionState {
                 criterion_id: criterion.id.clone(),
-                required: criterion.required,
                 status,
             }
         })
         .collect()
 }
 
-/// A TASK may complete only when it is open and every required criterion has a
+/// A TASK may complete only when it is open and every formal criterion has a
 /// current passing conclusion.
 pub fn completion_blockers(states: &[CriterionState]) -> Vec<String> {
     states
         .iter()
-        .filter(|state| state.required && state.status != CriterionStatus::Passed)
+        .filter(|state| state.status != CriterionStatus::Passed)
         .map(|state| format!("{} is {:?}", state.criterion_id, state.status))
         .collect()
 }
@@ -255,8 +456,17 @@ pub fn complete_task(
     if expected_version != base.version {
         return Err(version_conflict(expected_version, base.version));
     }
-    if base.status == TaskStatus::Completed {
-        return Err(violation("the TASK is already completed"));
+    if base.status != TaskStatus::Open {
+        return Err(violation("only an open TASK may complete"));
+    }
+    if states.len() != base.specification.criteria.len()
+        || base.specification.criteria.iter().any(|criterion| {
+            !states
+                .iter()
+                .any(|state| state.criterion_id == criterion.id)
+        })
+    {
+        return Err(violation("missing current criterion state"));
     }
     let blockers = completion_blockers(states);
     if !blockers.is_empty() {
@@ -273,6 +483,9 @@ pub fn complete_task(
 }
 
 fn attempt_of(request: ExecutionRecordRequest, task_version: u32) -> Result<Attempt, WorkError> {
+    if request.task_version == 0 || request.task_version != task_version {
+        return Err(violation("invalid actual TASK version"));
+    }
     let input = request.attempt;
     require("attempt.id", &input.id)?;
     require_all("change", &input.changes)?;
@@ -340,6 +553,7 @@ fn conclusions_of(
     let mut conclusions = Vec::new();
     for input in inputs {
         if !task
+            .specification
             .criteria
             .iter()
             .any(|criterion| criterion.id == input.criterion_id)
@@ -362,6 +576,9 @@ fn conclusions_of(
             verdict: input.verdict,
             evidence: input.evidence,
             origin: input.origin,
+            source_ids: input.source_ids,
+            correction_refs: input.correction_refs,
+            dependency_refs: input.dependency_refs,
         });
     }
     Ok(conclusions)
@@ -424,12 +641,18 @@ fn requirement_conclusion(
 ) -> Result<RequirementConclusion, WorkError> {
     require("evidence", &request.evidence)?;
     require_task_refs_unique(&request)?;
+    if discussion_version == 0 || discussion_version != request.discussion_version {
+        return Err(violation("invalid actual Discussion version"));
+    }
     Ok(RequirementConclusion {
         discussion_version,
+        scope: request.scope,
         verdict: request.verdict,
         evidence: request.evidence,
         origin: request.origin,
         task_refs: request.task_refs,
+        source_ids: request.source_ids,
+        correction_refs: request.correction_refs,
     })
 }
 
@@ -485,26 +708,68 @@ pub fn requirement_state(
     record: Option<&RequirementAcceptanceRecord>,
     linked_tasks: &[Vec<TaskRecord>],
 ) -> RequirementState {
-    let Some(newest) = record.and_then(|item| item.conclusions.last()) else {
+    scoped_requirement_state(record, linked_tasks, &RequirementScope::Discussion, &[])
+}
+
+/// Conclusions are independent by scope. Pure historical rounds do not
+/// invalidate them; a direct effective-state change does.
+pub fn scoped_requirement_state(
+    record: Option<&RequirementAcceptanceRecord>,
+    linked_tasks: &[Vec<TaskRecord>],
+    scope: &RequirementScope,
+    discussion_history: &[work_model::DiscussionRecord],
+) -> RequirementState {
+    let Some(record) = record else {
         return RequirementState {
             verdict: None,
             needs_reconfirm: false,
         };
     };
-    let needs_reconfirm = linked_tasks.iter().any(|history| {
+    let Some(newest) = record.conclusions.iter().rev().find(|c| &c.scope == scope) else {
+        return RequirementState {
+            verdict: None,
+            needs_reconfirm: false,
+        };
+    };
+    let affected = linked_tasks.iter().any(|history| {
         history.iter().any(|task| {
-            task.revision
-                .as_ref()
-                .is_some_and(|revision| revision.reconfirm_requirement)
-                && !newest
-                    .task_refs
-                    .iter()
-                    .any(|item| item.id == task.id && item.version >= task.version)
+            task.revision.as_ref().is_some_and(|revision| {
+                revision.reconfirm_requirements.iter().any(|impact| {
+                    impact.discussion_id == record.discussion_id
+                        && (impact.scope == RequirementScope::Discussion
+                            || *scope == RequirementScope::Discussion
+                            || &impact.scope == scope)
+                })
+            }) && !newest
+                .task_refs
+                .iter()
+                .any(|item| item.id == task.id && item.version >= task.version)
         })
+    });
+    let changed = discussion_history.windows(2).any(|pair| {
+        if pair[1].version <= newest.discussion_version {
+            return false;
+        }
+        let before = &pair[0].current_state;
+        let after = &pair[1].current_state;
+        match scope {
+            RequirementScope::Discussion => before != after,
+            RequirementScope::Requirement { requirement_id } => {
+                let old = before
+                    .requirements
+                    .iter()
+                    .find(|item| &item.id == requirement_id);
+                let new = after
+                    .requirements
+                    .iter()
+                    .find(|item| &item.id == requirement_id);
+                old != new
+            }
+        }
     });
     RequirementState {
         verdict: Some(newest.verdict),
-        needs_reconfirm,
+        needs_reconfirm: affected || changed,
     }
 }
 

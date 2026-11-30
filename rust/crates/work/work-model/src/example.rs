@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use contract_core::model::{ContractValue, Example};
 
 use crate::{
-    APPLY_REQUEST_SCHEMA, DISCUSSION_CREATE_SCHEMA, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
-    EXECUTION_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, SOURCE_CREATE_SCHEMA,
+    APPLY_REQUEST_SCHEMA, DISCUSSION_CREATE_SCHEMA, DISCUSSION_ITEM_SCHEMA,
+    DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA, EXECUTION_RECORD_SCHEMA,
+    PLANNING_CONTEXT_SCHEMA, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, SOURCE_CREATE_SCHEMA,
     TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA,
-    TASK_PREVIEW_SCHEMA, TASK_REVISE_SCHEMA,
+    TASK_PLAN_SCHEMA, TASK_PREVIEW_SCHEMA, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA,
 };
 
 fn text(value: &str) -> ContractValue {
@@ -43,6 +44,49 @@ fn draft() -> ContractValue {
         ("statement", text("The locator is https://example.test/2.")),
         ("reason", text("Mistyped locator.")),
         ("origin", origin()),
+    ])
+}
+
+fn task_plan_example() -> ContractValue {
+    object(vec![
+        ("schema", text(TASK_PLAN_SCHEMA)),
+        ("id", text("plan-1")),
+        (
+            "drafts",
+            ContractValue::Array(vec![object(vec![
+                ("operation", text("create")),
+                ("request", task_create()),
+            ])]),
+        ),
+    ])
+}
+
+fn task_create() -> ContractValue {
+    object(vec![
+        ("schema", text(TASK_CREATE_SCHEMA)),
+        ("id", text("task-1")),
+        (
+            "specification",
+            object(vec![
+                ("title", text("Report export")),
+                ("goal", text("Users can export the report.")),
+                (
+                    "deliverables",
+                    ContractValue::Array(vec![object(vec![
+                        ("id", text("dl1")),
+                        ("text", text("Export as PDF.")),
+                    ])]),
+                ),
+                (
+                    "criteria",
+                    ContractValue::Array(vec![object(vec![
+                        ("id", text("c1")),
+                        ("text", text("The PDF opens.")),
+                        ("deliverable_ids", ContractValue::Array(vec![text("dl1")])),
+                    ])]),
+                ),
+            ]),
+        ),
     ])
 }
 
@@ -83,8 +127,26 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
             object(vec![
                 ("schema", text(DISCUSSION_CREATE_SCHEMA)),
                 ("id", text("disc-1")),
-                ("original_request", text("Add export to the report page.")),
+                (
+                    "requests",
+                    ContractValue::Array(vec![object(vec![
+                        ("id", text("request-1")),
+                        ("text", text("Add export to the report page.")),
+                    ])]),
+                ),
                 ("source_ids", ContractValue::Array(vec![text("src-1")])),
+            ]),
+        ),
+        sample(
+            DISCUSSION_ITEM_SCHEMA,
+            object(vec![
+                ("schema", text(DISCUSSION_ITEM_SCHEMA)),
+                ("id", text("disc-1")),
+                ("version", ContractValue::Integer(1)),
+                (
+                    "selector",
+                    object(vec![("kind", text("request")), ("id", text("request-1"))]),
+                ),
             ]),
         ),
         sample(
@@ -112,29 +174,7 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
             ]),
         ),
         sample(DRAFT_REQUEST_SCHEMA, draft()),
-        sample(
-            TASK_CREATE_SCHEMA,
-            object(vec![
-                ("schema", text(TASK_CREATE_SCHEMA)),
-                ("id", text("task-1")),
-                ("title", text("Report export")),
-                ("goal", text("Users can export the report.")),
-                (
-                    "requirements",
-                    ContractValue::Array(vec![text("Export as PDF.")]),
-                ),
-                ("decisions", ContractValue::Array(vec![text("PDF only.")])),
-                (
-                    "criteria",
-                    ContractValue::Array(vec![object(vec![
-                        ("id", text("c1")),
-                        ("text", text("The PDF opens and matches the page.")),
-                        ("required", ContractValue::Boolean(true)),
-                    ])]),
-                ),
-                ("discussion_ids", ContractValue::Array(vec![text("disc-1")])),
-            ]),
-        ),
+        sample(TASK_CREATE_SCHEMA, task_create()),
         sample(
             TASK_REVISE_SCHEMA,
             object(vec![
@@ -143,41 +183,55 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
                 ("expected_version", ContractValue::Integer(1)),
                 ("reason", text("The user also wants CSV.")),
                 (
-                    "requirements",
-                    ContractValue::Array(vec![text("Export as PDF and CSV.")]),
+                    "changes",
+                    object(vec![(
+                        "deliverables",
+                        object(vec![(
+                            "update",
+                            ContractValue::Array(vec![object(vec![
+                                ("id", text("dl1")),
+                                ("text", text("Export as PDF and CSV.")),
+                            ])]),
+                        )]),
+                    )]),
                 ),
-                ("reconfirm_requirement", ContractValue::Boolean(true)),
+            ]),
+        ),
+        sample(
+            TASK_RETIRE_SCHEMA,
+            object(vec![
+                ("schema", text(TASK_RETIRE_SCHEMA)),
+                ("id", text("task-1")),
+                ("expected_version", ContractValue::Integer(1)),
+                ("reason", text("User cancelled delivery.")),
+            ]),
+        ),
+        sample(TASK_PLAN_SCHEMA, task_plan_example()),
+        sample(
+            PLANNING_CONTEXT_SCHEMA,
+            object(vec![
+                ("schema", text(PLANNING_CONTEXT_SCHEMA)),
+                (
+                    "discussion_refs",
+                    ContractValue::Array(vec![object(vec![
+                        ("id", text("disc-1")),
+                        ("version", ContractValue::Integer(1)),
+                        ("scope", object(vec![("kind", text("all"))])),
+                    ])]),
+                ),
+                ("preview_id", text("plan-1")),
             ]),
         ),
         sample(
             TASK_PREVIEW_SCHEMA,
             object(vec![
                 ("schema", text(TASK_PREVIEW_SCHEMA)),
+                ("plan", task_plan_example()),
                 (
-                    "draft",
+                    "reviewed_dependencies",
                     object(vec![
-                        ("operation", text("create")),
-                        (
-                            "request",
-                            object(vec![
-                                ("schema", text(TASK_CREATE_SCHEMA)),
-                                ("id", text("task-1")),
-                                ("title", text("Report export")),
-                                ("goal", text("Users can export the report.")),
-                                (
-                                    "requirements",
-                                    ContractValue::Array(vec![text("Export as PDF.")]),
-                                ),
-                                (
-                                    "criteria",
-                                    ContractValue::Array(vec![object(vec![
-                                        ("id", text("c1")),
-                                        ("text", text("The PDF opens.")),
-                                    ])]),
-                                ),
-                                ("discussion_ids", ContractValue::Array(vec![text("disc-1")])),
-                            ]),
-                        ),
+                        ("records", ContractValue::Array(Vec::new())),
+                        ("collections", ContractValue::Array(Vec::new())),
                     ]),
                 ),
             ]),
@@ -186,45 +240,8 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
             TASK_APPLY_SCHEMA,
             object(vec![
                 ("schema", text(TASK_APPLY_SCHEMA)),
-                (
-                    "draft",
-                    object(vec![
-                        ("operation", text("create")),
-                        (
-                            "request",
-                            object(vec![
-                                ("schema", text(TASK_CREATE_SCHEMA)),
-                                ("id", text("task-1")),
-                                ("title", text("Report export")),
-                                ("goal", text("Users can export the report.")),
-                                (
-                                    "requirements",
-                                    ContractValue::Array(vec![text("Export as PDF.")]),
-                                ),
-                                (
-                                    "criteria",
-                                    ContractValue::Array(vec![object(vec![
-                                        ("id", text("c1")),
-                                        ("text", text("The PDF opens.")),
-                                    ])]),
-                                ),
-                                ("discussion_ids", ContractValue::Array(vec![text("disc-1")])),
-                            ]),
-                        ),
-                    ]),
-                ),
-                (
-                    "approved_candidate",
-                    text("<exact candidate from task preview>"),
-                ),
-                (
-                    "reviewed_dependencies",
-                    ContractValue::Array(vec![object(vec![
-                        ("kind", text("discussion")),
-                        ("id", text("disc-1")),
-                        ("version", ContractValue::Integer(1)),
-                    ])]),
-                ),
+                ("id", text("plan-1")),
+                ("approved_digest", text("<exact digest approved by Host>")),
             ]),
         ),
         sample(
@@ -241,6 +258,7 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
                 ("schema", text(EXECUTION_RECORD_SCHEMA)),
                 ("id", text("exec-1")),
                 ("task_id", text("task-1")),
+                ("task_version", ContractValue::Integer(1)),
                 (
                     "attempt",
                     object(vec![
@@ -272,6 +290,7 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
                         ("verdict", text("passed")),
                         ("evidence", text("Opened the exported PDF.")),
                         ("origin", object(vec![("source", text("host"))])),
+                        ("dependency_refs", ContractValue::Array(Vec::new())),
                     ])]),
                 ),
             ]),
@@ -282,6 +301,8 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
                 ("schema", text(REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA)),
                 ("id", text("req-acc-1")),
                 ("discussion_id", text("disc-1")),
+                ("discussion_version", ContractValue::Integer(1)),
+                ("scope", object(vec![("kind", text("discussion"))])),
                 ("verdict", text("passed")),
                 ("evidence", text("The user confirmed the result.")),
                 ("origin", origin()),

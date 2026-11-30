@@ -5,13 +5,16 @@ use contract_core::model::{ArgumentAction, CommandArgument, CommandNode, Exclusi
 use contract_core::{ContractResult, DomainResources, Registry};
 use work_model::{
     APPLY_REQUEST_SCHEMA, CORRECTION_LIST_RESPONSE, CORRECTION_PREVIEW_RESPONSE,
-    DISCUSSION_CREATE_SCHEMA, DISCUSSION_RESPONSE, DISCUSSION_ROUND_SCHEMA, DOMAIN,
-    DRAFT_REQUEST_SCHEMA, EXECUTION_RECORD_SCHEMA, EXECUTION_RESPONSE, HISTORY_RESPONSE,
-    PROGRESS_RESPONSE, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RESPONSE,
-    SOURCE_CREATE_SCHEMA, SOURCE_RESPONSE, STATUS_RESPONSE, TASK_ACCEPTANCE_RECORD_SCHEMA,
-    TASK_ACCEPTANCE_RESPONSE, TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_PREVIEW_RESPONSE,
-    TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TRACE_RESPONSE, WRITE_RESPONSE, contract_examples,
-    contract_records,
+    DISCUSSION_CREATE_SCHEMA, DISCUSSION_ITEM_RESPONSE, DISCUSSION_ITEM_SCHEMA,
+    DISCUSSION_RESPONSE, DISCUSSION_ROUND_SCHEMA, DOMAIN, DRAFT_REQUEST_SCHEMA,
+    EXECUTION_RECORD_SCHEMA, EXECUTION_RESPONSE, HISTORY_RESPONSE, PLANNING_CONTEXT_RESPONSE,
+    PLANNING_CONTEXT_SCHEMA, PREVIEW_CONTEXT_RESPONSE, PROGRESS_RESPONSE,
+    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RESPONSE,
+    REQUIREMENT_CONTEXT_RESPONSE, SOURCE_CREATE_SCHEMA, SOURCE_RESPONSE, STATUS_RESPONSE,
+    TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RESPONSE, TASK_APPLY_RESPONSE,
+    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CONTEXT_RESPONSE, TASK_PLAN_RESPONSE,
+    TASK_PLAN_SCHEMA, TASK_PREVIEW_RESPONSE, TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TRACE_RESPONSE,
+    WRITE_RESPONSE, contract_examples, contract_records,
 };
 
 fn argument(name: &str, required: bool, help: &str) -> CommandArgument {
@@ -173,6 +176,13 @@ fn commands() -> CommandNode {
                     DISCUSSION_RESPONSE,
                 ),
                 leaf(
+                    "item",
+                    "Read one typed item and its evidence in a Discussion version.",
+                    vec![root_argument(), request_argument()],
+                    Some(DISCUSSION_ITEM_SCHEMA),
+                    DISCUSSION_ITEM_RESPONSE,
+                ),
+                leaf(
                     "history",
                     "Summarise every Discussion version.",
                     vec![root_argument(), id_argument("Discussion ID.")],
@@ -220,18 +230,53 @@ fn commands() -> CommandNode {
             "TASK records: goal, requirements, constraints, decisions and acceptance criteria.",
             vec![
                 leaf(
+                    "plan",
+                    "Read a canonical plan and its observed dependencies; writes nothing.",
+                    vec![root_argument(), request_argument()],
+                    Some(TASK_PLAN_SCHEMA),
+                    TASK_PLAN_RESPONSE,
+                ),
+                leaf(
                     "preview",
-                    "Review a TASK creation or revision; does not write any formal record.",
+                    "Save a working Preview using the exact reviewed dependencies and expected digest.",
                     vec![root_argument(), request_argument()],
                     Some(TASK_PREVIEW_SCHEMA),
                     TASK_PREVIEW_RESPONSE,
                 ),
                 leaf(
+                    "planning-context",
+                    "Read selected requirements, related TASKs, effective acceptance and a working Preview.",
+                    vec![root_argument(), request_argument()],
+                    Some(PLANNING_CONTEXT_SCHEMA),
+                    PLANNING_CONTEXT_RESPONSE,
+                ),
+                leaf(
+                    "preview-context",
+                    "Resolve a working Preview, candidate changes and consistency.",
+                    vec![root_argument(), id_argument("Preview ID.")],
+                    None,
+                    PREVIEW_CONTEXT_RESPONSE,
+                ),
+                leaf(
+                    "context",
+                    "Read approved TASK specification, effective evidence and prerequisites.",
+                    vec![root_argument(), id_argument("TASK ID.")],
+                    None,
+                    TASK_CONTEXT_RESPONSE,
+                ),
+                leaf(
+                    "preview-show",
+                    "Read a working Preview by its independent ID.",
+                    vec![root_argument(), id_argument("Preview ID.")],
+                    None,
+                    TASK_PREVIEW_RESPONSE,
+                ),
+                leaf(
                     "apply",
-                    "Apply exactly the reviewed TASK candidate with version-bound approval.",
+                    "Publish the exact approved Preview; clean up only after full success.",
                     vec![root_argument(), request_argument()],
                     Some(TASK_APPLY_SCHEMA),
-                    WRITE_RESPONSE,
+                    TASK_APPLY_RESPONSE,
                 ),
                 leaf(
                     "complete",
@@ -301,6 +346,13 @@ fn commands() -> CommandNode {
                     vec![root_argument(), request_argument()],
                     Some(REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA),
                     WRITE_RESPONSE,
+                ),
+                leaf(
+                    "requirement-context",
+                    "Read current scoped acceptance and effective evidence for a Discussion.",
+                    vec![root_argument(), id_argument("Discussion ID.")],
+                    None,
+                    REQUIREMENT_CONTEXT_RESPONSE,
                 ),
                 leaf(
                     "requirement-show",

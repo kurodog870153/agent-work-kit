@@ -8,7 +8,7 @@ use contract_core::clap_tree;
 use work_cli::{Output, execute, registry};
 use work_model::{
     CorrectionApplyRequest, CorrectionDraftRequest, DiscussionCreateRequest,
-    DiscussionRoundRequest, ExecutionRecordRequest, RecordRef, RequirementAcceptanceRecordRequest,
+    DiscussionRoundRequest, ExecutionRecordRequest, RequirementAcceptanceRecordRequest,
     SourceCreateRequest, TaskAcceptanceRecordRequest, TaskApplyRequest, TaskCompleteRequest,
     TaskCreateRequest, TaskPreviewRequest, TaskReviseRequest,
 };
@@ -74,9 +74,9 @@ fn reason(output: &Output) -> String {
 }
 
 const SOURCE: &str = r#"{"schema":"work-source-create-request","id":"src-1","title":"Issue","locator":"https://example.test/1","content":{"kind":"text","text":"  raw\r\nbody "},"origin":{"source":"external"}}"#;
-const DISCUSSION: &str = r#"{"schema":"work-discussion-create-request","id":"disc-1","original_request":"Add export","source_ids":["src-1"]}"#;
+const DISCUSSION: &str = r#"{"schema":"work-discussion-create-request","id":"disc-1","requests":[{"id":"request-1","text":"Add export"}],"source_ids":["src-1"]}"#;
 const ASK: &str = r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":1,"ask":{"id":"q1","text":"Format?","options":[{"id":"1","text":"CSV"},{"id":"2","text":"PDF"}],"recommendation":"1","reason":"simple"}}"#;
-const ANSWER: &str = r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":2,"answer":{"question_id":"q1","option_id":"2"},"decisions":[{"id":"dec1","text":"Use PDF","question_id":"q1"}]}"#;
+const ANSWER: &str = r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":2,"answer":{"question_id":"q1","option_id":"2"},"changes":{"decisions":{"add":[{"id":"dec1","text":"Use PDF"}]}},"round_evidence":[{"target":{"kind":"decision","id":"dec1"},"confirmed_by":[{"kind":"answer","id":"q1"}]}],"resolve_requests":["request-1"]}"#;
 const DRAFT: &str = r#"{"schema":"work-correction-draft-request","id":"cor-1","target":{"kind":"source","id":"src-1","version":1},"statement":"Locator is https://example.test/2","reason":"typo","origin":{"source":"user"}}"#;
 
 #[test]
@@ -185,10 +185,14 @@ fn list_describe_scaffold_and_example_serve_the_work_contract() {
         "work-source-create-request",
         "work-discussion-create-request",
         "work-discussion-round-request",
+        "work-discussion-item-request",
         "work-correction-draft-request",
         "work-correction-apply-request",
         "work-task-create-request",
         "work-task-revise-request",
+        "work-task-retire-request",
+        "work-task-plan-request",
+        "work-planning-context-request",
         "work-task-preview-request",
         "work-task-apply-request",
         "work-task-complete-request",
@@ -222,6 +226,10 @@ fn declared_examples_deserialise_into_the_request_types() {
     serde_json::from_str::<SourceCreateRequest>(&example("work-source-create-request")).unwrap();
     serde_json::from_str::<DiscussionCreateRequest>(&example("work-discussion-create-request"))
         .unwrap();
+    serde_json::from_str::<work_model::DiscussionItemRequest>(&example(
+        "work-discussion-item-request",
+    ))
+    .unwrap();
     serde_json::from_str::<DiscussionRoundRequest>(&example("work-discussion-round-request"))
         .unwrap();
     serde_json::from_str::<CorrectionDraftRequest>(&example("work-correction-draft-request"))
@@ -230,6 +238,14 @@ fn declared_examples_deserialise_into_the_request_types() {
         .unwrap();
     serde_json::from_str::<TaskCreateRequest>(&example("work-task-create-request")).unwrap();
     serde_json::from_str::<TaskReviseRequest>(&example("work-task-revise-request")).unwrap();
+    serde_json::from_str::<work_model::TaskRetireRequest>(&example("work-task-retire-request"))
+        .unwrap();
+    serde_json::from_str::<work_model::TaskPlanRequest>(&example("work-task-plan-request"))
+        .unwrap();
+    serde_json::from_str::<work_model::PlanningContextRequest>(&example(
+        "work-planning-context-request",
+    ))
+    .unwrap();
     serde_json::from_str::<TaskPreviewRequest>(&example("work-task-preview-request")).unwrap();
     serde_json::from_str::<TaskApplyRequest>(&example("work-task-apply-request")).unwrap();
     serde_json::from_str::<TaskCompleteRequest>(&example("work-task-complete-request")).unwrap();
@@ -261,7 +277,7 @@ fn source_and_discussion_flow_end_to_end_with_resume_and_history() {
     // A later session sees the open question and its numbered options.
     let progress = run(&["discussion", "progress", "--root", &root, "--id", "disc-1"]);
     let text = ok(&progress);
-    assert!(text.contains("\"outstanding_question\"") && text.contains("\"text\": \"PDF\""));
+    assert!(text.contains("\"outstanding_question\"") && text.contains("\"text\":\"PDF\""));
 
     assert_eq!(
         reason(&send(&root, &["discussion", "round"], ASK)),
@@ -489,10 +505,10 @@ fn abandoned_temporary_write_is_not_a_record_and_is_cleaned_by_next_write() {
     assert!(!dir.0.join("data/txn").exists());
 }
 
-const TASK: &str = r#"{"schema":"work-task-create-request","id":"task-1","title":"Export","goal":"Users can export","requirements":["Export as PDF"],"criteria":[{"id":"c1","text":"PDF opens"},{"id":"c2","text":"Docs updated","required":false}],"discussion_ids":["disc-1"],"source_ids":["src-1"]}"#;
-const EXEC: &str = r#"{"schema":"work-execution-record-request","id":"exec-1","task_id":"task-1","attempt":{"id":"at-1","result":"failed","changes":["added button"],"anomalies":["timeout"]}}"#;
-const EXEC_RETRY: &str = r#"{"schema":"work-execution-record-request","id":"exec-1","task_id":"task-1","expected_version":1,"attempt":{"id":"at-2","result":"succeeded","changes":["fixed timeout"],"verification":["export test"]}}"#;
-const REVISE: &str = r#"{"schema":"work-task-revise-request","id":"task-1","expected_version":2,"reason":"also CSV","requirements":["Export as PDF and CSV"],"criteria":[{"id":"c1","text":"PDF and CSV open"},{"id":"c2","text":"Docs updated","required":false}],"reconfirm_requirement":true}"#;
+const TASK: &str = r#"{"schema":"work-task-create-request","id":"task-1","specification":{"title":"Export","goal":"Users can export","deliverables":[{"id":"dl1","text":"Export as PDF"}],"criteria":[{"id":"c1","text":"PDF opens","deliverable_ids":["dl1"]},{"id":"c2","text":"Docs updated","deliverable_ids":[]}],"discussion_refs":[{"id":"disc-1","version":1,"requirements":[],"constraints":[],"decisions":[]}],"source_ids":["src-1"]}}"#;
+const EXEC: &str = r#"{"schema":"work-execution-record-request","id":"exec-1","task_id":"task-1","task_version":1,"attempt":{"id":"at-1","result":"failed","changes":["added button"],"anomalies":["timeout"]}}"#;
+const EXEC_RETRY: &str = r#"{"schema":"work-execution-record-request","id":"exec-1","task_id":"task-1","task_version":1,"expected_version":1,"attempt":{"id":"at-2","result":"succeeded","changes":["fixed timeout"],"verification":["export test"]}}"#;
+const REVISE: &str = r#"{"schema":"work-task-revise-request","id":"task-1","expected_version":2,"reason":"also CSV","changes":{"deliverables":{"update":[{"id":"dl1","text":"Export as PDF and CSV"}]},"criteria":{"update":[{"id":"c1","text":"PDF and CSV open","deliverable_ids":["dl1"]}]}},"reconfirm_requirements":[{"discussion_id":"disc-1","scope":{"kind":"discussion"}}]}"#;
 
 #[derive(serde::Deserialize)]
 struct PreviewEnvelope {
@@ -501,24 +517,59 @@ struct PreviewEnvelope {
 
 #[derive(serde::Deserialize)]
 struct ReviewedTask {
-    candidate: String,
-    reviewed_dependencies: Vec<RecordRef>,
+    envelope: work_model::TaskPreviewEnvelope,
+}
+
+#[derive(serde::Deserialize)]
+struct PlanResponse {
+    data: PlanBody,
+}
+
+#[derive(serde::Deserialize)]
+struct PlanBody {
+    preview: work_model::TaskPreview,
 }
 
 fn task_preview(root: &str, operation: &str, draft: &str) -> Output {
-    let input = format!(
-        r#"{{"schema":"work-task-preview-request","draft":{{"operation":"{operation}","request":{draft}}}}}"#
-    );
-    send(root, &["task", "preview"], &input)
+    task_preview_with_digest(root, operation, draft, None)
 }
 
-fn task_apply(root: &str, operation: &str, draft: &str, reviewed: &ReviewedTask) -> Output {
-    let candidate = serde_json::to_string(&reviewed.candidate).unwrap();
-    let versions = serde_json::to_string(&reviewed.reviewed_dependencies).unwrap();
-    let input = format!(
-        r#"{{"schema":"work-task-apply-request","draft":{{"operation":"{operation}","request":{draft}}},"approved_candidate":{candidate},"reviewed_dependencies":{versions}}}"#
+fn task_preview_with_digest(
+    root: &str,
+    operation: &str,
+    draft: &str,
+    expected: Option<&str>,
+) -> Output {
+    let plan = format!(
+        r#"{{"schema":"work-task-plan-request","id":"plan-1","drafts":[{{"operation":"{operation}","request":{draft}}}]}}"#
     );
-    send(root, &["task", "apply"], &input)
+    let observed = send(root, &["task", "plan"], &plan);
+    if observed.code != 0 {
+        return observed;
+    }
+    let reviewed: PlanResponse = serde_json::from_str(ok(&observed)).unwrap();
+    let dependencies = serde_json::to_string(&reviewed.data.preview.reviewed_dependencies).unwrap();
+    let expected = serde_json::to_string(&expected).unwrap();
+    send(
+        root,
+        &["task", "preview"],
+        &format!(
+            r#"{{"schema":"work-task-preview-request","plan":{plan},"expected_digest":{expected},"reviewed_dependencies":{dependencies}}}"#
+        ),
+    )
+}
+
+fn task_apply(root: &str, reviewed: &ReviewedTask) -> Output {
+    let request = work_model::TaskApplyRequest {
+        schema: "work-task-apply-request".to_owned(),
+        id: reviewed.envelope.preview.id.clone(),
+        approved_digest: reviewed.envelope.digest.clone(),
+    };
+    send(
+        root,
+        &["task", "apply"],
+        &serde_json::to_string(&request).unwrap(),
+    )
 }
 
 fn task_save(root: &str, operation: &str, draft: &str) -> Output {
@@ -527,7 +578,7 @@ fn task_save(root: &str, operation: &str, draft: &str) -> Output {
         return preview;
     }
     let reviewed: PreviewEnvelope = serde_json::from_str(ok(&preview)).unwrap();
-    task_apply(root, operation, draft, &reviewed.data)
+    task_apply(root, &reviewed.data)
 }
 
 fn complete(version: u32) -> String {
@@ -546,7 +597,7 @@ fn task_acceptance(version: u32, expected: Option<u32>, criterion: &str, verdict
 fn requirement(expected: Option<u32>, task_version: u32) -> String {
     let expected = expected.map_or(String::new(), |v| format!(r#","expected_version":{v}"#));
     format!(
-        r#"{{"schema":"work-requirement-acceptance-record-request","id":"req-1","discussion_id":"disc-1"{expected},"verdict":"passed","evidence":"user confirmed","origin":{{"source":"user"}},"task_refs":[{{"kind":"task","id":"task-1","version":{task_version}}}]}}"#
+        r#"{{"schema":"work-requirement-acceptance-record-request","id":"req-1","discussion_id":"disc-1","discussion_version":1,"scope":{{"kind":"discussion"}}{expected},"verdict":"passed","evidence":"user confirmed","origin":{{"source":"user"}},"task_refs":[{{"kind":"task","id":"task-1","version":{task_version}}}]}}"#
     )
 }
 
@@ -580,7 +631,7 @@ fn task_execution_and_acceptance_trace_end_to_end_with_revision() {
         "rule_violation"
     );
 
-    // Required criteria gate completion; the optional one does not.
+    // Every formal criterion gates completion.
     ok(&send(
         &root,
         &["acceptance", "task-record"],
@@ -594,6 +645,15 @@ fn task_execution_and_acceptance_trace_end_to_end_with_revision() {
         &root,
         &["acceptance", "task-record"],
         &task_acceptance(1, Some(1), "c1", "passed"),
+    ));
+    assert_eq!(
+        reason(&send(&root, &["task", "complete"], &complete(1))),
+        "rule_violation"
+    );
+    ok(&send(
+        &root,
+        &["acceptance", "task-record"],
+        &task_acceptance(1, Some(2), "c2", "passed"),
     ));
     assert!(
         ok(&show(&root, &["task", "show", "--id", "task-1"])).contains("\"completable\": true")
@@ -650,7 +710,7 @@ fn task_execution_and_acceptance_trace_end_to_end_with_revision() {
     ok(&send(
         &root,
         &["acceptance", "task-record"],
-        &task_acceptance(3, Some(2), "c1", "passed"),
+        &task_acceptance(3, Some(3), "c1", "passed"),
     ));
     ok(&send(&root, &["task", "complete"], &complete(3)));
     ok(&send(
@@ -695,7 +755,7 @@ fn task_commands_reject_bad_requests_without_writing() {
     assert_eq!(reason(&task_save(&root, "create", TASK)), "not_found");
     seed(&root);
     let no_criteria = TASK.replace(
-        r#""criteria":[{"id":"c1","text":"PDF opens"},{"id":"c2","text":"Docs updated","required":false}],"#,
+        r#""criteria":[{"id":"c1","text":"PDF opens","deliverable_ids":["dl1"]},{"id":"c2","text":"Docs updated","deliverable_ids":[]}],"#,
         r#""criteria":[],"#,
     );
     for bad in [
@@ -895,75 +955,122 @@ fn task_requires_reviewed_candidate_and_dependency_versions() {
     let dir = Dir::new("task-review");
     let root = dir.path("data");
     seed(&root);
-
     assert_eq!(run(&["task", "create"]).code, 2);
     assert_eq!(run(&["task", "revise"]).code, 2);
-    let preview = task_preview(&root, "create", TASK);
-    let reviewed: PreviewEnvelope = serde_json::from_str(ok(&preview)).unwrap();
+    let reviewed: PreviewEnvelope =
+        serde_json::from_str(ok(&task_preview(&root, "create", TASK))).unwrap();
     assert_eq!(
         reason(&show(&root, &["task", "show", "--id", "task-1"])),
         "not_found"
     );
-    assert!(reviewed.data.candidate.contains("PDF opens"));
     assert!(
         reviewed
             .data
+            .envelope
+            .preview
             .reviewed_dependencies
+            .records
             .iter()
             .any(|d| d.kind == work_model::RecordKind::Discussion
                 && d.id.as_str() == "disc-1"
-                && d.version == 1)
+                && d.latest == Some(1))
     );
-
     let mut altered = ReviewedTask {
-        candidate: reviewed.data.candidate.replace("PDF opens", "tampered"),
-        reviewed_dependencies: reviewed.data.reviewed_dependencies.clone(),
+        envelope: reviewed.data.envelope.clone(),
     };
-    assert_eq!(
-        reason(&task_apply(&root, "create", TASK, &altered)),
-        "approval_mismatch"
-    );
-    altered.candidate = reviewed.data.candidate.clone();
-    altered.reviewed_dependencies.clear();
-    assert_eq!(
-        reason(&task_apply(&root, "create", TASK, &altered)),
-        "version_conflict"
-    );
-    assert_eq!(
-        reason(&show(&root, &["task", "show", "--id", "task-1"])),
-        "not_found"
-    );
+    altered.envelope.digest.push('!');
+    assert_eq!(reason(&task_apply(&root, &altered)), "approval_mismatch");
 
-    // A Discussion published after preview invalidates the approval.
     let round = r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":1,"add_pending":[{"id":"p1","text":"recheck"}]}"#;
     ok(&send(&root, &["discussion", "round"], round));
     assert_eq!(
-        reason(&task_apply(&root, "create", TASK, &reviewed.data)),
+        reason(&task_apply(&root, &reviewed.data)),
         "version_conflict"
     );
-
-    let current: PreviewEnvelope =
-        serde_json::from_str(ok(&task_preview(&root, "create", TASK))).unwrap();
-    assert_eq!(current.data.candidate, reviewed.data.candidate);
-    ok(&task_apply(&root, "create", TASK, &current.data));
-
-    let revision: PreviewEnvelope = serde_json::from_str(ok(&task_preview(
+    let current: PreviewEnvelope = serde_json::from_str(ok(&task_preview_with_digest(
         &root,
-        "revise",
-        &REVISE.replace(r#""expected_version":2"#, r#""expected_version":1"#),
+        "create",
+        TASK,
+        Some(&reviewed.data.envelope.digest),
     )))
     .unwrap();
-    // The revised draft does not change the approved source text.
-    let modified = REVISE.replace(r#""expected_version":2"#, r#""expected_version":1"#);
-    let mut substituted = modified.replace("also CSV", "unapproved");
-    assert_eq!(
-        reason(&task_apply(&root, "revise", &substituted, &revision.data)),
-        "approval_mismatch"
+    ok(&task_apply(&root, &current.data));
+    assert_eq!(reason(&task_apply(&root, &current.data)), "not_found");
+}
+
+#[test]
+fn stage_contexts_preserve_public_response_schemas() {
+    let dir = Dir::new("context-schemas");
+    let root = dir.path("data");
+    seed(&root);
+
+    let progress = show(&root, &["discussion", "progress", "--id", "disc-1"]);
+    assert!(ok(&progress).contains(r#""schema":"work-progress-response""#));
+
+    let reviewed: PreviewEnvelope =
+        serde_json::from_str(ok(&task_preview(&root, "create", TASK))).unwrap();
+    let preview = show(&root, &["task", "preview-context", "--id", "plan-1"]);
+    assert!(ok(&preview).contains(r#""schema":"work-preview-context-response""#));
+
+    let planning = send(
+        &root,
+        &["task", "planning-context"],
+        r#"{"schema":"work-planning-context-request","discussion_refs":[{"id":"disc-1","version":1,"scope":{"kind":"all"}}],"preview_id":"plan-1"}"#,
     );
-    substituted = modified;
-    ok(&task_apply(&root, "revise", &substituted, &revision.data));
-    assert_eq!(
-        reason(&task_apply(&root, "revise", &substituted, &revision.data)),
-        "version_conflict"
+    let text = ok(&planning);
+    assert!(text.contains(r#""schema":"work-planning-context-response""#));
+    assert!(text.contains(r#""schema":"work-requirement-context-response""#));
+
+    ok(&task_apply(&root, &reviewed.data));
+    let task = show(&root, &["task", "context", "--id", "task-1"]);
+    assert!(ok(&task).contains(r#""schema":"work-task-context-response""#));
+    let requirement = show(
+        &root,
+        &["acceptance", "requirement-context", "--id", "disc-1"],
     );
+    assert!(ok(&requirement).contains(r#""schema":"work-requirement-context-response""#));
+}
+
+#[test]
+fn discussion_item_resolves_exact_version_and_evidence() {
+    let dir = Dir::new("discussion-item");
+    let root = dir.path("data");
+    seed(&root);
+    ok(&send(&root, &["discussion", "round"], ASK));
+    ok(&send(&root, &["discussion", "round"], ANSWER));
+    let request = r#"{"schema":"work-discussion-item-request","id":"disc-1","version":3,"selector":{"kind":"decision","id":"dec1"}}"#;
+    let output = send(&root, &["discussion", "item"], request);
+    let text = ok(&output);
+    assert!(text.contains(r#""schema":"work-discussion-item-response""#));
+    assert!(text.contains(r#""version":3"#));
+    assert!(text.contains(r#""text":"Use PDF""#));
+    assert!(text.contains(r#""confirmed_by":[{"kind":"answer","id":"q1"}]"#));
+    assert!(!text.contains("Add export"));
+    let older = request.replace(r#""version":3"#, r#""version":2"#);
+    assert_eq!(
+        reason(&send(&root, &["discussion", "item"], &older)),
+        "not_found"
+    );
+}
+
+#[test]
+fn removed_discussion_item_retains_round_evidence_without_current_value() {
+    let dir = Dir::new("discussion-removed-item");
+    let root = dir.path("data");
+    seed(&root);
+    ok(&send(&root, &["discussion", "round"], ASK));
+    ok(&send(&root, &["discussion", "round"], ANSWER));
+    let remove = r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":3,"changes":{"decisions":{"remove":["dec1"]}},"round_evidence":[{"target":{"kind":"decision","id":"dec1"},"confirmed_by":[{"kind":"request","id":"request-1"}]}]}"#;
+    ok(&send(&root, &["discussion", "round"], remove));
+    let request = r#"{"schema":"work-discussion-item-request","id":"disc-1","version":4,"selector":{"kind":"decision","id":"dec1"}}"#;
+    let output = send(&root, &["discussion", "item"], request);
+    let text = ok(&output);
+    assert!(text.contains(r#""item":null"#));
+    assert!(text.contains(r#""confirmed_by":[{"kind":"request","id":"request-1"}]"#));
+    let original = send(
+        &root,
+        &["discussion", "item"],
+        &request.replace(r#""version":4"#, r#""version":3"#),
+    );
+    assert!(ok(&original).contains("Use PDF"));
 }

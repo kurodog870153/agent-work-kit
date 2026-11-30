@@ -6,26 +6,37 @@
 
 use serde::{Deserialize, Serialize};
 
+mod context;
 mod description;
 mod error;
 mod example;
+mod preview;
 mod record;
 mod request;
 mod response;
 mod task;
 
+pub use context::*;
 pub use description::{DOMAIN, contract_records};
 pub use error::{Reason, WorkError};
 pub use example::contract_examples;
+pub use preview::{
+    PlanningDiscussionRef, PlanningScope, RequirementResolution, Resolution, ReviewedDependencies,
+    TASK_APPLY_RESPONSE, TASK_PLAN_RESPONSE, TASK_PLAN_SCHEMA, TASK_PREVIEW_FILE_SCHEMA,
+    TaskApplyData, TaskApplyRequest, TaskPlanData, TaskPlanItem, TaskPlanRequest, TaskPreview,
+    TaskPreviewData, TaskPreviewEnvelope, TaskPreviewRequest,
+};
 pub use record::{
-    Answer, CORRECTION_SCHEMA, CorrectionRecord, DISCUSSION_SCHEMA, Decision, DiscussionRecord,
-    DiscussionStatus, Pending, Question, QuestionOption, RecordKind, RecordRef, SOURCE_SCHEMA,
-    SourceContent, SourceRecord,
+    Answer, CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, CorrectionRecord,
+    CurrentState, DISCUSSION_SCHEMA, Decision, DiscussionRecord, DiscussionStatus, EvidenceRef,
+    Item, Pending, Precondition, Question, QuestionOption, RecordKind, RecordRef, RequirementInput,
+    RoundEvidence, SOURCE_SCHEMA, SourceContent, SourceRecord, StateTarget,
 };
 pub use request::{
-    APPLY_REQUEST_SCHEMA, CorrectionApplyRequest, CorrectionDraftRequest, DISCUSSION_CREATE_SCHEMA,
-    DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA, DiscussionCreateRequest, DiscussionRoundRequest,
-    NewDecision, NewPending, SOURCE_CREATE_SCHEMA, SourceCreateRequest,
+    APPLY_REQUEST_SCHEMA, AnswerRequest, CorrectionApplyRequest, CorrectionDraftRequest,
+    DISCUSSION_CREATE_SCHEMA, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
+    DiscussionCreateRequest, DiscussionRoundRequest, ItemChanges, NewPending, SOURCE_CREATE_SCHEMA,
+    SourceCreateRequest, StateChanges,
 };
 pub use response::{
     CORRECTION_LIST_RESPONSE, CORRECTION_PREVIEW_RESPONSE, CorrectionListData,
@@ -35,16 +46,18 @@ pub use response::{
 };
 pub use task::{
     Attempt, AttemptInput, AttemptResult, ConclusionInput, Criterion, CriterionState,
-    CriterionStatus, EXECUTION_RECORD_SCHEMA, EXECUTION_RESPONSE, EXECUTION_SCHEMA, ExecutionData,
-    ExecutionRecord, ExecutionRecordRequest, ExecutionTrace, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA,
-    REQUIREMENT_ACCEPTANCE_RESPONSE, REQUIREMENT_ACCEPTANCE_SCHEMA, RequirementAcceptanceData,
+    CriterionStatus, DiscussionRef, EXECUTION_RECORD_SCHEMA, EXECUTION_RESPONSE, EXECUTION_SCHEMA,
+    ExecutionData, ExecutionRecord, ExecutionRecordRequest, ExecutionTrace,
+    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RESPONSE,
+    REQUIREMENT_ACCEPTANCE_SCHEMA, ReferenceChanges, RequirementAcceptanceData,
     RequirementAcceptanceRecord, RequirementAcceptanceRecordRequest, RequirementConclusion,
-    RequirementState, Revision, TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RESPONSE,
-    TASK_ACCEPTANCE_SCHEMA, TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA,
-    TASK_PREVIEW_RESPONSE, TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TASK_REVISE_SCHEMA, TASK_SCHEMA,
+    RequirementImpact, RequirementItemState, RequirementScope, RequirementState, Retirement,
+    Revision, TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RESPONSE, TASK_ACCEPTANCE_SCHEMA,
+    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA, TASK_PREVIEW_RESPONSE,
+    TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA, TASK_SCHEMA,
     TRACE_RESPONSE, TaskAcceptanceData, TaskAcceptanceRecord, TaskAcceptanceRecordRequest,
-    TaskApplyRequest, TaskCompleteRequest, TaskConclusion, TaskCreateRequest, TaskData, TaskDraft,
-    TaskPreviewData, TaskPreviewRequest, TaskRecord, TaskReviseRequest, TaskStatus, TaskTrace,
+    TaskChanges, TaskCompleteRequest, TaskConclusion, TaskCreateRequest, TaskData, TaskDraft,
+    TaskRecord, TaskRetireRequest, TaskReviseRequest, TaskSpecification, TaskStatus, TaskTrace,
     TraceData, Verdict,
 };
 

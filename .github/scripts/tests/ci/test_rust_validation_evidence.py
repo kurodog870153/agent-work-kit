@@ -32,7 +32,12 @@ class RustValidationEvidenceTests(unittest.TestCase):
                            "run_attempt": "1", "status": "passed", "version": "1.0.0", "zip": "package.zip", "zip_sha256": "digest",
                            "simulation": {"work_contracts": 25, "skill_contracts": 5, "on_demand_sources": 3,
                                           "discussion_versions": 3, "trace_anchors": 6,
-                                          "independent_skills": ["work", "tooling"]}}
+                                          "independent_skills": ["work", "tooling"],
+                                          "host_association_and_scoped_planning": True,
+                                          "host_scoped_acceptance_isolation": True,
+                                          "host_impact_and_authorization": True,
+                                          "host_retire_external_stop": True,
+                                          "host_criteria_and_resolved_review": True}}
                 (hosts[platform] / f"{host}-{platform}.json").write_text(json.dumps(content), encoding="utf-8")
         return rust, hosts
 
@@ -40,6 +45,21 @@ class RustValidationEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             rust, hosts = self.fixture(Path(directory))
             validate_evidence(rust, hosts, "abc123", "123", dict.fromkeys(PLATFORMS, "1"), dict.fromkeys(PLATFORMS, "1"))
+
+    def test_missing_new_host_scenario_evidence_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rust, hosts = self.fixture(Path(directory))
+            attempts = dict.fromkeys(PLATFORMS, "1")
+            path = hosts["windows-x64-msvc"] / "claude-windows-x64-msvc.json"
+            result = json.loads(path.read_text(encoding="utf-8"))
+            for key in ("host_association_and_scoped_planning", "host_scoped_acceptance_isolation",
+                        "host_impact_and_authorization", "host_retire_external_stop",
+                        "host_criteria_and_resolved_review"):
+                with self.subTest(key=key):
+                    broken = {**result, "simulation": {k: v for k, v in result["simulation"].items() if k != key}}
+                    path.write_text(json.dumps(broken), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "invalid"):
+                        validate_evidence(rust, hosts, "abc123", "123", attempts, attempts)
 
     def test_missing_or_mismatched_evidence_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

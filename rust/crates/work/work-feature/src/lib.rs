@@ -9,14 +9,17 @@ mod usecase;
 
 pub use port::{Precondition, RecordStore, StoredRecord};
 pub use usecase::{
-    correction_apply, correction_preview, corrections_for, create_discussion, create_source,
-    discussion_history, discussion_round, show_discussion, show_progress, show_source, status,
+    ProgressView, correction_apply, correction_preview, corrections_for, create_discussion,
+    create_source, discussion_history, discussion_item, discussion_round, show_discussion,
+    show_progress, show_source, status,
 };
 
 pub use task::{
-    TraceView, complete_task, record_execution, record_requirement_acceptance,
-    record_task_acceptance, show_execution, show_requirement_acceptance, show_task,
-    show_task_acceptance, task_apply, task_preview, trace,
+    PlanningContextView, PreviewContextView, RequirementContextView, TaskContextView, TraceView,
+    complete_task, planning_context, preview_context, record_execution,
+    record_requirement_acceptance, record_task_acceptance, requirement_context, show_execution,
+    show_requirement_acceptance, show_task, show_task_acceptance, task_apply, task_context,
+    task_plan, task_preview, task_preview_show, trace,
 };
 
 #[cfg(test)]
