@@ -235,7 +235,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 1. **資料權威**
    1. 正式保存的 Source、Discussion、TASK、Execution、Attempt、Acceptance、Correction 等紀錄是唯一狀態及歷史權威。
    2. 保存原始需求證據、已確認決策、任務關聯、狀態、執行及驗收結果。
-   3. 正式紀錄由 Work CLI 管理；Host 管理非正式 Preview 與執行 Log，分別保存於 `.work/preview/{record-kind}/{record-id}.json`、`.work/log/{task-id}/`，不納入正式狀態及歷史。Infrastructure 內部暫存與鎖由 Work CLI 獨立管理。`.work/` 整體屬本機工作資料，不納入 Git 版本控制。
+   3. 正式紀錄由 Work CLI 管理；Host 管理非正式 Preview 與執行 Log 生命週期；TASK Preview 由 Work CLI 以獨立 ID 安全保存、CAS 替換與清理於 `.work/preview/task/{preview-id}.json`，Correction 保留獨立候選契約，Log 位於 `.work/log/{task-id}/`，皆非正式歷史。Infrastructure 內部暫存與鎖由 Work CLI 獨立管理。`.work/` 整體屬本機工作資料，不納入 Git 版本控制。
 2. **完整性與歷史**
    1. Work 驗證資料格式、關聯、版本、完整性、合法狀態轉換及保存規則，不判斷外部回報真實性、工具授權或語意驗收。
    2. 已發布歷史與原始證據不可覆寫；錯誤以合法修訂或新增修正紀錄處理。
@@ -261,29 +261,35 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 | 紀錄 | 職責 |
 | --- | --- |
-| Source | 按需保存 GitHub Issue、外部文件、附件等需保留原始證據的來源內容及出處；可被 Discussion、TASK 關聯，不強制重複保存。使用者直接提出的原始需求由 Discussion 保存。 |
-| Discussion | 保存原始需求、問題、選項、回答、已確認決策及待確認事項；每輪更新，可查詢進度與歷史，可從已保存狀態跨 Session 恢復。 |
-| TASK | 以目標、需求、限制、已確認決策及驗收條件為核心；相依關係、風險、檔案、步驟、指令及工具操作按實際需要記錄。 |
+| Source | 按需保存 GitHub Issue、外部文件、附件等需保留原始證據的來源內容及出處；可被 Discussion、TASK 關聯，不強制重複保存。使用者直接提出的原始需求由 Discussion Requests 原文保存；無 Discussion 時以 Source 保存必要證據。 |
+| Discussion | append-only Requests、Current State、Question/Answer、Round Evidence、Pending／Open Requests、增量 Round 與 Close/Reopen；完整 Snapshot、查詢歷史及跨 Session 恢復。 |
+| TASK | 共享 TaskSpecification：目標、固定版本 Discussion References、Deliverables、限制、決策、Hard Dependencies、Criteria、來源。每個 Deliverable 對應必要 Criteria，無 optional Criteria；Retire 不可逆且保存歷史。 |
 | Execution／Attempt | 保存重要變更、執行結果、異常、驗收結果及必要證據，支援重試與歷史追蹤。 |
-| Requirement Acceptance | 整體需求的驗收結論、來源及證據。 |
-| TASK Acceptance | 個別 TASK 的驗收結論、來源及證據。 |
+| Requirement Acceptance | 實際 Discussion 版本的整體與個別 Requirement 獨立結論、來源及證據。 |
+| TASK Acceptance | 個別 TASK 的實際版本與 Criterion 結論、來源、證據及該結論實際依賴的已完成前置 TASK 版本（dependency_refs）。 |
 
 1. **需求釐清**
    1. Host 主導討論：提問前先盤點相關專案功能，每次只問一題，提供編號選項、建議及理由。
    2. 每輪回答後重新整理需求並檢查衝突；必要資訊明確即停止提問，避免重複提問與過度設計。
    3. Work 保存正式討論紀錄，不提供固定的問答流程引擎；恢復後的回答須對應正確的問題與選項。
 2. **關聯與追溯**
-   1. Discussion 可單獨存在，不強制產生 TASK；一份 Discussion 可對應多份 TASK，由 Host 依需求規劃。
+   1. Host 依需求選擇是否建立 Discussion／TASK／Preview；TASK 可關聯零至多 Discussion，一份 Discussion 可關聯多 TASK／Preview。不設單一歸屬、固定步驟或 Closed 前提。規劃明確聲明整體或選定需求 scope，生成各候選完整 Criteria，已符合／延期以正式有效依據覆蓋。
    2. Source、Discussion、TASK、Execution 與兩層 Acceptance 的關聯，須足以追溯原始需求、已確認決策及實際驗收。
 3. **執行紀錄**
    1. 不要求逐一記錄每次指令、工具操作或驗證步驟，也不事前綁定每次工具操作。
 4. **完成與驗收**
    1. AI／Host 或指定使用者提出驗收結論，Work 保存結論與來源，不自行判斷外部執行或驗收結果的真實性。
-   2. TASK 的必要驗收紀錄齊全且均為通過，才允許完成；缺漏或未通過時拒絕完成。
-   3. Requirement Acceptance 與 TASK Acceptance 分開保存、查詢及驗收；全部 TASK 完成不得直接視為整體需求通過。
+   2. Open TASK 所有目前有效 Criteria 通過且前置成果可用才允許完成；歷史 Completed 不自動代表目前有效。
+   3. Requirement Acceptance 與 TASK Acceptance 分開保存、查詢及驗收；全部 TASK 完成或延期不得直接視為整體需求通過；允許無 TASK 的直接需求驗收。
 5. **修訂**
-   1. 修改既有需求時修訂受影響的 TASK；獨立的新需求可建立新 TASK。
+   1. 修改既有需求時增量修訂受影響的 TASK，保留未影響的規格、ID 與結果；獨立需求可直接建立 TASK。Correction 不覆寫歷史，受影響證據待重新確認。
    2. Host 判斷受影響範圍並重新驗收受影響項目，保留未受影響的成果及不可變歷史；變更需求、決策或驗收標準須經必要確認。
+
+### 4.5 規劃批准與階段 Context
+
+1. Host 規劃並產生完整 Candidate 的 Criteria；以 plan、preview 保存、preview-context 審查、明確批准整體 Digest、apply 發布。批准不是執行授權，不能跳過相依/版本保護。
+2. Host 決定語意影響與驗收；Work 檢查合法正式操作，整體 Preflight 後逐筆原子發布，部分失敗保留原 Preview，依正式狀態恢復。正式 TASK 不依賴 Preview。
+3. Discussion、Planning、Preview、TASK、Acceptance Context 為按需唯讀投影；保留完整必要資訊、固定引用與實際證據，詳細歷史按需查詢，不新增持久化衍生權威。Preview Context 提供完整 Canonical After、異動欄位的實際 Before、Keep 規格與正式處理依據；Planning Context 提供正式 TASK 規格與聲明範圍內有效結構覆蓋，非驗收結果。TASK Context 提供直接及間接前置成果、執行／完成阻礙；Criterion 引用的前置成果實質修訂或失效時只重新確認受影響結論，不自動判定所有結果失效。新限制、Goal 與間接語意影響由 Host 先審查，禁止未確認影響時逕行執行或完成。
 
 ## 5. Tooling Skill
 

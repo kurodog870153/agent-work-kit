@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Answer, Origin, Question, RecordId, RecordRef, SourceContent};
+use crate::{
+    Decision, Item, Origin, Question, RecordId, RecordRef, RequirementInput, RoundEvidence,
+    SourceContent,
+};
 
 pub const SOURCE_CREATE_SCHEMA: &str = "work-source-create-request";
 pub const DISCUSSION_CREATE_SCHEMA: &str = "work-discussion-create-request";
@@ -28,18 +31,54 @@ pub struct SourceCreateRequest {
 pub struct DiscussionCreateRequest {
     pub schema: String,
     pub id: RecordId,
-    pub original_request: String,
+    pub requests: Vec<RequirementInput>,
     #[serde(default)]
     pub source_ids: Vec<RecordId>,
 }
 
+/// Typed incremental changes; an omitted collection does not replace it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    default,
+    deny_unknown_fields,
+    bound(deserialize = "T: Deserialize<'de>")
+)]
+pub struct ItemChanges<T> {
+    pub add: Vec<T>,
+    pub update: Vec<T>,
+    pub remove: Vec<String>,
+}
+
+impl<T> Default for ItemChanges<T> {
+    fn default() -> Self {
+        Self {
+            add: Vec::new(),
+            update: Vec::new(),
+            remove: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StateChanges {
+    pub goal: Option<String>,
+    pub requirements: ItemChanges<Item>,
+    pub constraints: ItemChanges<Item>,
+    pub decisions: ItemChanges<Decision>,
+}
+
+/// An answer submitted to a particular question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NewDecision {
-    pub id: String,
-    pub text: String,
+pub struct AnswerRequest {
+    pub question_id: String,
     #[serde(default)]
-    pub question_id: Option<String>,
+    pub option_id: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,9 +96,15 @@ pub struct DiscussionRoundRequest {
     pub id: RecordId,
     pub expected_version: u32,
     #[serde(default)]
-    pub answer: Option<Answer>,
+    pub add_requests: Vec<RequirementInput>,
     #[serde(default)]
-    pub decisions: Vec<NewDecision>,
+    pub resolve_requests: Vec<String>,
+    #[serde(default)]
+    pub answer: Option<AnswerRequest>,
+    #[serde(default)]
+    pub changes: StateChanges,
+    #[serde(default)]
+    pub round_evidence: Vec<RoundEvidence>,
     #[serde(default)]
     pub add_pending: Vec<NewPending>,
     #[serde(default)]
@@ -68,6 +113,8 @@ pub struct DiscussionRoundRequest {
     pub link_sources: Vec<RecordId>,
     #[serde(default)]
     pub ask: Option<Question>,
+    #[serde(default)]
+    pub reopen: bool,
     #[serde(default)]
     pub close: bool,
 }

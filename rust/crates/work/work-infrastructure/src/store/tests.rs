@@ -3,12 +3,16 @@ use std::path::PathBuf;
 
 use work_feature::{Precondition, RecordStore, StoredRecord};
 use work_model::{
-    DISCUSSION_SCHEMA, DiscussionRecord, DiscussionStatus, Origin, OriginSource, Reason, RecordId,
-    RecordKind, SOURCE_SCHEMA, SourceContent, SourceRecord, WorkError,
+    CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, CorrectionRecord,
+    DISCUSSION_SCHEMA, DiscussionRecord, DiscussionStatus, Origin, OriginSource,
+    PlanningDiscussionRef, PlanningScope, Reason, RecordId, RecordKind, RecordRef,
+    ReviewedDependencies, SOURCE_SCHEMA, SourceContent, SourceRecord, TASK_ACCEPTANCE_SCHEMA,
+    TaskAcceptanceRecord, TaskPreview, WorkError,
 };
 
+use work_operations::digest;
+
 use super::{Fault, FsStore, WRITE_TMP};
-use crate::digest::digest;
 
 struct Dir(PathBuf);
 
@@ -59,13 +63,17 @@ fn discussion(name: &str, version: u32) -> StoredRecord {
         schema: DISCUSSION_SCHEMA.to_owned(),
         id: id(name),
         version,
-        original_request: "r".to_owned(),
+        requests: vec![work_model::RequirementInput {
+            id: "request-1".to_owned(),
+            text: "r".to_owned(),
+        }],
+        current_state: Default::default(),
+        open_request_ids: vec!["request-1".to_owned()],
         status: DiscussionStatus::Open,
         source_ids: Vec::new(),
         questions: Vec::new(),
-        answers: Vec::new(),
-        decisions: Vec::new(),
         pending: Vec::new(),
+        round_evidence: Vec::new(),
     })
 }
 
@@ -282,7 +290,11 @@ fn edited_content_of_valid_json_is_rejected_in_latest_and_history() {
     for version in [2u32, 1] {
         let path = records.join(format!("v{version:04}.json"));
         let text = fs::read_to_string(&path).unwrap();
-        let edited = text.replace("\"original_request\": \"r\"", "\"original_request\": \"q\"");
+        let mut envelope: work_model::RecordEnvelope<DiscussionRecord> =
+            work_operations::decode(&text).unwrap();
+        // Change valid record content without recalculating its published digest.
+        envelope.record.requests[0].text = "q".to_owned();
+        let edited = work_operations::encode(&envelope).unwrap();
         assert_ne!(text, edited);
         fs::write(&path, edited).unwrap();
         assert_eq!(
@@ -472,4 +484,360 @@ fn reviewed_dependency_is_re_read_under_the_write_lock() {
             .unwrap(),
         None
     );
+}
+
+fn correction(name: &str, target: &str) -> StoredRecord {
+    StoredRecord::Correction(CorrectionRecord {
+        schema: CORRECTION_SCHEMA.to_owned(),
+        id: id(name),
+        version: 1,
+        target: RecordRef {
+            kind: RecordKind::Source,
+            id: id(target),
+            version: 1,
+        },
+        statement: "corrected evidence".to_owned(),
+        reason: "recorded incorrectly".to_owned(),
+        origin: Origin {
+            source: OriginSource::Host,
+            reference: None,
+        },
+    })
+}
+
+#[test]
+fn collection_preconditions_detect_related_additions_not_unrelated_ones() {
+    let dir = Dir::new("related");
+    let store = FsStore::open(&dir.0);
+    create(&store, source("a", "first")).unwrap();
+    create(&store, source("b", "second")).unwrap();
+    let scope = CollectionScope::CorrectionsForRecord {
+        target_kind: RecordKind::Source,
+        target_id: id("a"),
+    };
+    let condition = CollectionPrecondition {
+        scope: scope.clone(),
+        expected: store.related_refs(&scope).unwrap(),
+    };
+    create(&store, correction("unrelated", "b")).unwrap();
+    store
+        .write_with_collections(&discussion("d", 1), &[], std::slice::from_ref(&condition))
+        .unwrap();
+    create(&store, correction("related", "a")).unwrap();
+    assert_eq!(
+        store
+            .write_with_collections(&discussion("d", 2), &[], &[condition])
+            .unwrap_err()
+            .reason,
+        Reason::VersionConflict
+    );
+    assert_eq!(
+        store
+            .latest_version(RecordKind::Discussion, &id("d"))
+            .unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        store.related_refs(&scope).unwrap(),
+        vec![RecordRef {
+            kind: RecordKind::Correction,
+            id: id("related"),
+            version: 1,
+        }]
+    );
+}
+
+#[test]
+fn different_acceptance_ids_cannot_both_satisfy_an_empty_owner_collection() {
+    let dir = Dir::new("owner-race");
+    let barrier = std::sync::Barrier::new(2);
+    let outcomes = std::thread::scope(|threads| {
+        let handles: Vec<_> = ["acc-a", "acc-b"]
+            .into_iter()
+            .map(|name| {
+                let barrier = &barrier;
+                let root = &dir.0;
+                threads.spawn(move || {
+                    let store = FsStore::open(root);
+                    let condition = CollectionPrecondition {
+                        scope: CollectionScope::TaskAcceptanceForTask {
+                            task_id: id("task"),
+                        },
+                        expected: Vec::new(),
+                    };
+                    let record = StoredRecord::TaskAcceptance(TaskAcceptanceRecord {
+                        schema: TASK_ACCEPTANCE_SCHEMA.to_owned(),
+                        id: id(name),
+                        version: 1,
+                        task_id: id("task"),
+                        conclusions: Vec::new(),
+                    });
+                    barrier.wait();
+                    store.write_with_collections(&record, &[], &[condition])
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(
+                |result| matches!(result, Err(error) if error.reason == Reason::VersionConflict)
+            )
+            .count(),
+        1
+    );
+}
+
+fn preview(name: &str) -> TaskPreview {
+    TaskPreview {
+        id: id(name),
+        discussion_refs: Vec::new(),
+        tasks: Vec::new(),
+        requirement_resolutions: Vec::new(),
+        reviewed_dependencies: ReviewedDependencies {
+            records: Vec::new(),
+            collections: Vec::new(),
+        },
+    }
+}
+
+#[test]
+fn preview_cas_checks_id_content_and_cleanup_without_touching_other_plans() {
+    let dir = Dir::new("preview-cas");
+    let store = FsStore::open(&dir.0);
+    let mut plan = preview("plan");
+    assert!(store.read_preview(&plan.id).unwrap().is_none());
+    let first = store.save_preview(&plan, None).unwrap();
+    assert_eq!(
+        first.digest,
+        "fdc45bb5e3b609e1e99299617e2d934e17e22588689580149d99784a30ad87cb"
+    );
+    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(first.clone()));
+
+    let other = store.save_preview(&preview("other"), None).unwrap();
+    assert_ne!(first.digest, other.digest);
+    let path = dir.0.join("preview").join("task").join("plan.json");
+    let text = work_operations::encode(&first).unwrap();
+    fs::write(&path, text.replace("\n  ", "\n")).unwrap();
+    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(first.clone()));
+    assert_eq!(
+        store.save_preview(&plan, None).unwrap_err().reason,
+        Reason::VersionConflict
+    );
+
+    plan.discussion_refs.push(PlanningDiscussionRef {
+        id: id("d"),
+        version: 1,
+        scope: PlanningScope::All,
+    });
+    let second = store.save_preview(&plan, Some(&first.digest)).unwrap();
+    assert_ne!(first.digest, second.digest);
+    assert_eq!(
+        store
+            .save_preview(&plan, Some(&first.digest))
+            .unwrap_err()
+            .reason,
+        Reason::VersionConflict
+    );
+    assert_eq!(
+        store
+            .remove_preview(&plan.id, &first.digest)
+            .unwrap_err()
+            .reason,
+        Reason::VersionConflict
+    );
+    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(second.clone()));
+    assert_eq!(
+        store.read_preview(&other.preview.id).unwrap(),
+        Some(other.clone())
+    );
+    store.remove_preview(&plan.id, &second.digest).unwrap();
+    assert!(store.read_preview(&plan.id).unwrap().is_none());
+    assert_eq!(store.read_preview(&other.preview.id).unwrap(), Some(other));
+}
+
+#[test]
+fn preview_rejects_tampering_and_preserves_published_record() {
+    let dir = Dir::new("preview-tamper");
+    let store = FsStore::open(&dir.0);
+    create(&store, source("source", "evidence")).unwrap();
+    let plan = preview("plan");
+    let mut envelope = store.save_preview(&plan, None).unwrap();
+    envelope.preview.id = id("other");
+    let path = dir.0.join("preview").join("task").join("plan.json");
+    fs::write(&path, work_operations::encode(&envelope).unwrap()).unwrap();
+    assert_eq!(
+        store.read_preview(&plan.id).unwrap_err().reason,
+        Reason::InvalidRecord
+    );
+    assert_eq!(
+        store
+            .remove_preview(&plan.id, &envelope.digest)
+            .unwrap_err()
+            .reason,
+        Reason::InvalidRecord
+    );
+    assert!(path.is_file());
+    assert_eq!(
+        store.read(RecordKind::Source, &id("source"), 1).unwrap(),
+        source("source", "evidence")
+    );
+}
+
+#[test]
+fn preview_interrupted_replacement_keeps_the_old_or_the_new_exact_candidate() {
+    let dir = Dir::new("preview-interrupted");
+    let store = FsStore::open(&dir.0);
+    let mut plan = preview("plan");
+    let first = store.save_preview(&plan, None).unwrap();
+    plan.discussion_refs.push(PlanningDiscussionRef {
+        id: id("d"),
+        version: 2,
+        scope: PlanningScope::All,
+    });
+    store.fault.set(Some(Fault::InterruptBeforePublish));
+    assert_eq!(
+        store
+            .save_preview(&plan, Some(&first.digest))
+            .unwrap_err()
+            .reason,
+        Reason::StorageFailure
+    );
+    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(first.clone()));
+    store.fault.set(Some(Fault::InterruptAfterPublish));
+    assert_eq!(
+        store
+            .save_preview(&plan, Some(&first.digest))
+            .unwrap_err()
+            .reason,
+        Reason::StorageFailure
+    );
+    store.fault.set(None);
+    let published = store.read_preview(&plan.id).unwrap().unwrap();
+    assert_eq!(published.preview, plan);
+    assert_ne!(published.digest, first.digest);
+    store.remove_preview(&plan.id, &published.digest).unwrap();
+}
+
+#[test]
+fn approved_publication_and_cleanup_recheck_the_preview_identity() {
+    let dir = Dir::new("approved-write");
+    let store = FsStore::open(&dir.0);
+    let plan = preview("plan");
+    let first = store.save_preview(&plan, None).unwrap();
+    let mut changed = plan.clone();
+    changed.discussion_refs.push(PlanningDiscussionRef {
+        id: id("d"),
+        version: 1,
+        scope: PlanningScope::All,
+    });
+    let second = store.save_preview(&changed, Some(&first.digest)).unwrap();
+    let item = source("source", "evidence");
+    assert_eq!(
+        store
+            .write_approved(&plan.id, &first.digest, &plan.reviewed_dependencies, &item)
+            .unwrap_err()
+            .reason,
+        Reason::ApprovalMismatch
+    );
+    assert!(
+        store
+            .latest_version(RecordKind::Source, &id("source"))
+            .unwrap()
+            .is_none()
+    );
+    store
+        .write_approved(
+            &plan.id,
+            &second.digest,
+            &changed.reviewed_dependencies,
+            &item,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .remove_approved(&plan.id, &first.digest, &plan.reviewed_dependencies)
+            .unwrap_err()
+            .reason,
+        Reason::ApprovalMismatch
+    );
+    assert!(store.read_preview(&plan.id).unwrap().is_some());
+    store
+        .remove_approved(&plan.id, &second.digest, &changed.reviewed_dependencies)
+        .unwrap();
+    assert!(store.read_preview(&plan.id).unwrap().is_none());
+    assert_eq!(
+        store.read(RecordKind::Source, &id("source"), 1).unwrap(),
+        item
+    );
+}
+
+#[test]
+fn incompatible_old_discussion_is_rejected_without_rewriting_or_removing_it() {
+    let dir = Dir::new("old-discussion");
+    let store = FsStore::open(&dir.0);
+    let directory = dir.0.join("records").join("discussion").join("legacy");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("v0001.json");
+    let old = r#"{"digest":"legacy","record":{"schema":"work-discussion-record","id":"legacy","version":1,"original_request":"old","status":"open","source_ids":[],"questions":[],"answers":[],"decisions":[],"pending":[]}}"#;
+    fs::write(&path, old).unwrap();
+    assert!(
+        store
+            .read(RecordKind::Discussion, &id("legacy"), 1)
+            .is_err()
+    );
+    assert!(append(&store, discussion("legacy", 2), 1).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+    assert!(!directory.join("v0002.json").exists());
+}
+
+#[test]
+fn concurrent_preview_replacements_cannot_both_use_the_same_digest() {
+    let dir = Dir::new("preview-race");
+    let store = FsStore::open(&dir.0);
+    let original = store.save_preview(&preview("plan"), None).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let outcomes = std::thread::scope(|threads| {
+        let handles: Vec<_> = [1, 2]
+            .into_iter()
+            .map(|version| {
+                let barrier = &barrier;
+                let root = &dir.0;
+                let expected = &original.digest;
+                threads.spawn(move || {
+                    let store = FsStore::open(root);
+                    let mut plan = preview("plan");
+                    plan.discussion_refs.push(PlanningDiscussionRef {
+                        id: id("d"),
+                        version,
+                        scope: PlanningScope::All,
+                    });
+                    barrier.wait();
+                    store.save_preview(&plan, Some(expected))
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(
+                |result| matches!(result, Err(error) if error.reason == Reason::VersionConflict)
+            )
+            .count(),
+        1
+    );
+    let winner = outcomes.into_iter().find_map(Result::ok).unwrap();
+    assert_eq!(store.read_preview(&id("plan")).unwrap(), Some(winner));
 }

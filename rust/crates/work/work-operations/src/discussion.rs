@@ -1,11 +1,11 @@
-//! Rules for Discussion rounds: answers must match the question and option
-//! they were given for, and every round yields a new immutable version.
+//! Pure rules for incremental, evidenced Discussion rounds.
 
 use std::collections::BTreeSet;
 
 use work_model::{
-    DISCUSSION_SCHEMA, Decision, DiscussionCreateRequest, DiscussionRecord, DiscussionRoundRequest,
-    DiscussionStatus, Pending, Question, Reason, RequiredText, VersionSummary, WorkError,
+    Answer, DISCUSSION_SCHEMA, DiscussionCreateRequest, DiscussionRecord, DiscussionRoundRequest,
+    DiscussionStatus, EvidenceRef, ItemChanges, Pending, Question, Reason, RequiredText,
+    RoundEvidence, StateTarget, VersionSummary, WorkError,
 };
 
 fn violation(message: impl Into<String>) -> WorkError {
@@ -18,9 +18,19 @@ fn require(field: &'static str, value: &str) -> Result<(), WorkError> {
         .map_err(WorkError::from)
 }
 
-/// Build version 1 of a Discussion. The original request is kept verbatim.
+/// Build an open Discussion; original inputs are never normalised.
 pub fn new_discussion(request: DiscussionCreateRequest) -> Result<DiscussionRecord, WorkError> {
-    require("original_request", &request.original_request)?;
+    if request.requests.is_empty() {
+        return Err(violation("a Discussion needs an original request"));
+    }
+    let mut seen = BTreeSet::new();
+    for input in &request.requests {
+        require("request.id", &input.id)?;
+        require("request.text", &input.text)?;
+        if !seen.insert(&input.id) {
+            return Err(violation("duplicate request ID"));
+        }
+    }
     let mut seen = BTreeSet::new();
     if !request.source_ids.iter().all(|id| seen.insert(id)) {
         return Err(violation("duplicate source link"));
@@ -29,31 +39,35 @@ pub fn new_discussion(request: DiscussionCreateRequest) -> Result<DiscussionReco
         schema: DISCUSSION_SCHEMA.to_owned(),
         id: request.id,
         version: 1,
-        original_request: request.original_request,
         status: DiscussionStatus::Open,
+        open_request_ids: request
+            .requests
+            .iter()
+            .map(|input| input.id.clone())
+            .collect(),
+        requests: request.requests,
+        current_state: Default::default(),
         source_ids: request.source_ids,
         questions: Vec::new(),
-        answers: Vec::new(),
-        decisions: Vec::new(),
         pending: Vec::new(),
+        round_evidence: Vec::new(),
     })
 }
 
-/// The question that still needs an answer, if any.
 pub fn outstanding_question(record: &DiscussionRecord) -> Option<&Question> {
-    record.questions.iter().find(|question| {
-        !record
-            .answers
-            .iter()
-            .any(|answer| answer.question_id == question.id)
-    })
+    record
+        .questions
+        .iter()
+        .find(|question| question.answer.is_none())
 }
 
 fn check_question(question: &Question, existing: &[Question]) -> Result<(), WorkError> {
     require("question.id", &question.id)?;
     require("question.text", &question.text)?;
-    if existing.iter().any(|item| item.id == question.id) {
-        return Err(violation(format!("duplicate question: {}", question.id)));
+    if question.answer.is_some() || existing.iter().any(|item| item.id == question.id) {
+        return Err(violation(
+            "a new question must have an unused ID and no answer",
+        ));
     }
     let mut ids = BTreeSet::new();
     for option in &question.options {
@@ -71,13 +85,98 @@ fn check_question(question: &Question, existing: &[Question]) -> Result<(), Work
     Ok(())
 }
 
-/// Produce the next version of a Discussion from one round.
-///
-/// Order inside a round: answer, decisions, pending, question, close. The base
-/// record is never modified.
+pub(crate) fn change_items<T: PartialEq>(
+    active: &mut Vec<T>,
+    changes: ItemChanges<T>,
+    id_of: fn(&T) -> &str,
+    text_of: fn(&T) -> &str,
+    historical_ids: BTreeSet<String>,
+) -> Result<Vec<String>, WorkError> {
+    let mut used: BTreeSet<String> = active.iter().map(|item| id_of(item).to_owned()).collect();
+    used.extend(historical_ids);
+    let mut touched = BTreeSet::new();
+    let mut targets = Vec::new();
+    for item in changes.add {
+        let id = id_of(&item).to_owned();
+        require("item.id", &id)?;
+        require("item.text", text_of(&item))?;
+        if used.contains(&id) || !touched.insert(id.clone()) {
+            return Err(violation(format!("item ID was already used: {id}")));
+        }
+        active.push(item);
+        targets.push(id);
+    }
+    for item in changes.update {
+        let id = id_of(&item).to_owned();
+        require("item.text", text_of(&item))?;
+        if !touched.insert(id.clone()) {
+            return Err(violation(format!("duplicate item change: {id}")));
+        }
+        let previous = active
+            .iter_mut()
+            .find(|old| id_of(old) == id.as_str())
+            .ok_or_else(|| violation(format!("unknown item: {id}")))?;
+        if *previous == item {
+            return Err(violation(format!("unchanged item: {id}")));
+        }
+        *previous = item;
+        targets.push(id);
+    }
+    for id in changes.remove {
+        if !touched.insert(id.clone()) {
+            return Err(violation(format!("duplicate item change: {id}")));
+        }
+        let position = active
+            .iter()
+            .position(|item| id_of(item) == id.as_str())
+            .ok_or_else(|| violation(format!("unknown item: {id}")))?;
+        active.remove(position);
+        targets.push(id);
+    }
+    Ok(targets)
+}
+
+fn check_evidence(
+    record: &DiscussionRecord,
+    targets: &BTreeSet<StateTarget>,
+    evidence: &[RoundEvidence],
+) -> Result<(), WorkError> {
+    let mut seen = BTreeSet::new();
+    for entry in evidence {
+        if !targets.contains(&entry.target)
+            || !seen.insert(entry.target.clone())
+            || entry.confirmed_by.is_empty()
+        {
+            return Err(violation(
+                "round evidence must cover each changed target exactly once",
+            ));
+        }
+        let mut refs = BTreeSet::new();
+        for reference in &entry.confirmed_by {
+            let exists = match reference {
+                EvidenceRef::Request { id } => record.requests.iter().any(|item| &item.id == id),
+                EvidenceRef::Answer { id } => record
+                    .questions
+                    .iter()
+                    .any(|question| &question.id == id && question.answer.is_some()),
+            };
+            if !exists || !refs.insert(reference) {
+                return Err(violation("invalid or duplicate confirmation reference"));
+            }
+        }
+    }
+    if &seen != targets {
+        return Err(violation("missing evidence for an effective state change"));
+    }
+    Ok(())
+}
+
+/// Apply all changes to an unpublished candidate. Earlier snapshots are used
+/// to reject reallocation of removed item IDs, not to reconstruct current state.
 pub fn apply_round(
     base: &DiscussionRecord,
     request: DiscussionRoundRequest,
+    history: &[DiscussionRecord],
 ) -> Result<DiscussionRecord, WorkError> {
     if request.expected_version != base.version {
         return Err(WorkError::new(
@@ -88,63 +187,148 @@ pub fn apply_round(
             ),
         ));
     }
-    if base.status == DiscussionStatus::Closed {
-        return Err(violation("a closed Discussion accepts no further rounds"));
+    if request.id != base.id {
+        return Err(violation("Discussion identity mismatch"));
     }
     let mut next = base.clone();
-    next.version = base.version + 1;
+    next.version = base
+        .version
+        .checked_add(1)
+        .ok_or_else(|| violation("version overflow"))?;
+    if request.reopen {
+        if base.status != DiscussionStatus::Closed {
+            return Err(violation("only a closed Discussion can reopen"));
+        }
+        next.status = DiscussionStatus::Open;
+    } else if base.status == DiscussionStatus::Closed {
+        return Err(violation(
+            "a closed Discussion must reopen before another round",
+        ));
+    }
+
+    for input in request.add_requests {
+        require("request.id", &input.id)?;
+        require("request.text", &input.text)?;
+        if next.requests.iter().any(|item| item.id == input.id) {
+            return Err(violation("duplicate request ID"));
+        }
+        next.open_request_ids.push(input.id.clone());
+        next.requests.push(input);
+    }
 
     if let Some(answer) = request.answer {
         let question = next
             .questions
-            .iter()
+            .iter_mut()
             .find(|item| item.id == answer.question_id)
             .ok_or_else(|| violation(format!("unknown question: {}", answer.question_id)))?;
-        if next
-            .answers
-            .iter()
-            .any(|item| item.question_id == answer.question_id)
-        {
-            return Err(violation(format!(
-                "question already answered: {}",
-                answer.question_id
-            )));
+        if question.answer.is_some() {
+            return Err(violation("question already answered"));
         }
         if let Some(option) = &answer.option_id
             && !question.options.iter().any(|item| &item.id == option)
         {
-            return Err(violation(format!(
-                "option {option} does not belong to question {}",
-                answer.question_id
-            )));
+            return Err(violation("answer option does not belong to the question"));
         }
-        let has_text = answer.text.as_deref().is_some_and(|t| !t.trim().is_empty());
-        if answer.option_id.is_none() && !has_text {
-            return Err(violation("an answer needs an option or text"));
+        if answer.text.is_some() && answer.request_id.is_some() {
+            return Err(violation(
+                "answer text and original request reference are mutually exclusive",
+            ));
         }
-        next.answers.push(answer);
-    }
-    for decision in request.decisions {
-        require("decision.id", &decision.id)?;
-        require("decision.text", &decision.text)?;
-        if next.decisions.iter().any(|item| item.id == decision.id) {
-            return Err(violation(format!("duplicate decision: {}", decision.id)));
+        if let Some(text) = &answer.text {
+            require("answer.text", text)?;
         }
-        if let Some(question_id) = &decision.question_id
-            && !next
-                .answers
-                .iter()
-                .any(|item| &item.question_id == question_id)
+        if let Some(id) = &answer.request_id
+            && !next.requests.iter().any(|input| &input.id == id)
         {
-            return Err(violation(format!(
-                "decision refers to unanswered question: {question_id}"
-            )));
+            return Err(violation("answer refers to an unknown original request"));
         }
-        next.decisions.push(Decision {
-            id: decision.id,
-            text: decision.text,
-            question_id: decision.question_id,
+        if answer.option_id.is_none() && answer.text.is_none() && answer.request_id.is_none() {
+            return Err(violation(
+                "an answer needs an option, text or original request",
+            ));
+        }
+        question.answer = Some(Answer {
+            option_id: answer.option_id,
+            text: answer.text,
+            request_id: answer.request_id,
         });
+    }
+
+    let changes = request.changes;
+    let mut targets = BTreeSet::new();
+    if let Some(goal) = changes.goal {
+        require("goal", &goal)?;
+        if next.current_state.goal != goal {
+            next.current_state.goal = goal;
+            targets.insert(StateTarget::Goal);
+        }
+    }
+    for id in change_items(
+        &mut next.current_state.requirements,
+        changes.requirements,
+        |item| &item.id,
+        |item| &item.text,
+        history
+            .iter()
+            .flat_map(|record| record.current_state.requirements.iter())
+            .map(|item| item.id.clone())
+            .collect(),
+    )? {
+        targets.insert(StateTarget::Requirement { id });
+    }
+    for id in change_items(
+        &mut next.current_state.constraints,
+        changes.constraints,
+        |item| &item.id,
+        |item| &item.text,
+        history
+            .iter()
+            .flat_map(|record| record.current_state.constraints.iter())
+            .map(|item| item.id.clone())
+            .collect(),
+    )? {
+        targets.insert(StateTarget::Constraint { id });
+    }
+    for id in change_items(
+        &mut next.current_state.decisions,
+        changes.decisions,
+        |item| &item.id,
+        |item| &item.text,
+        history
+            .iter()
+            .flat_map(|record| record.current_state.decisions.iter())
+            .map(|item| item.id.clone())
+            .collect(),
+    )? {
+        targets.insert(StateTarget::Decision { id });
+    }
+    for decision in &next.current_state.decisions {
+        let mut ids = BTreeSet::new();
+        for id in &decision.deferred_requirement_ids {
+            if !ids.insert(id)
+                || !next
+                    .current_state
+                    .requirements
+                    .iter()
+                    .any(|item| &item.id == id)
+            {
+                return Err(violation(
+                    "deferral must name distinct effective requirements",
+                ));
+            }
+        }
+    }
+    check_evidence(&next, &targets, &request.round_evidence)?;
+    next.round_evidence = request.round_evidence;
+
+    for id in request.resolve_requests {
+        let position = next
+            .open_request_ids
+            .iter()
+            .position(|open| open == &id)
+            .ok_or_else(|| violation(format!("request is not open: {id}")))?;
+        next.open_request_ids.remove(position);
     }
     for id in request.resolve_pending {
         let item = next
@@ -161,7 +345,7 @@ pub fn apply_round(
         require("pending.id", &item.id)?;
         require("pending.text", &item.text)?;
         if next.pending.iter().any(|existing| existing.id == item.id) {
-            return Err(violation(format!("duplicate pending item: {}", item.id)));
+            return Err(violation("duplicate pending ID"));
         }
         next.pending.push(Pending {
             id: item.id,
@@ -183,16 +367,19 @@ pub fn apply_round(
         next.questions.push(question);
     }
     if request.close {
-        if outstanding_question(&next).is_some() {
-            return Err(violation("cannot close with an unanswered question"));
-        }
-        if next.pending.iter().any(|item| !item.resolved) {
-            return Err(violation("cannot close with unresolved pending items"));
+        if outstanding_question(&next).is_some()
+            || next.pending.iter().any(|item| !item.resolved)
+            || !next.open_request_ids.is_empty()
+        {
+            return Err(violation(
+                "cannot close with unanswered questions, pending items or open requests",
+            ));
         }
         next.status = DiscussionStatus::Closed;
     }
     let mut unchanged = next.clone();
     unchanged.version = base.version;
+    unchanged.round_evidence.clone_from(&base.round_evidence);
     if unchanged == *base {
         return Err(WorkError::new(
             Reason::InvalidRequest,
@@ -202,14 +389,17 @@ pub fn apply_round(
     Ok(next)
 }
 
-/// Counts of one stored version, for history queries.
 pub fn summarise(record: &DiscussionRecord) -> VersionSummary {
     VersionSummary {
         version: record.version,
         status: record.status,
         questions: record.questions.len(),
-        answers: record.answers.len(),
-        decisions: record.decisions.len(),
+        answers: record
+            .questions
+            .iter()
+            .filter(|question| question.answer.is_some())
+            .count(),
+        decisions: record.current_state.decisions.len(),
         open_pending: record.pending.iter().filter(|item| !item.resolved).count(),
     }
 }

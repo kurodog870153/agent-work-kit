@@ -1,15 +1,22 @@
 use super::*;
-use work_model::{AttemptInput, AttemptResult, Origin, OriginSource, RecordKind, RecordRef};
+use work_model::{
+    AttemptInput, AttemptResult, Criterion, DiscussionRef, Origin, OriginSource, RecordKind,
+    RecordRef, TaskChanges,
+};
 
 fn id(value: &str) -> RecordId {
     RecordId::parse(value).unwrap()
 }
 
-fn criterion(name: &str, text: &str, required: bool) -> Criterion {
+fn criterion(name: &str, text: &str) -> Criterion {
     Criterion {
         id: name.to_owned(),
         text: text.to_owned(),
-        required,
+        deliverable_ids: if name == "c1" {
+            vec!["dl1".to_owned()]
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -17,18 +24,20 @@ fn create() -> TaskCreateRequest {
     TaskCreateRequest {
         schema: String::new(),
         id: id("t1"),
-        title: "Export".to_owned(),
-        goal: "Add export".to_owned(),
-        requirements: vec!["CSV".to_owned()],
-        constraints: Vec::new(),
-        decisions: Vec::new(),
-        criteria: vec![
-            criterion("c1", "csv works", true),
-            criterion("c2", "docs", false),
-        ],
-        discussion_ids: Vec::new(),
-        source_ids: Vec::new(),
-        notes: Vec::new(),
+        specification: TaskSpecification {
+            title: "Export".to_owned(),
+            goal: "Add export".to_owned(),
+            deliverables: vec![Item {
+                id: "dl1".to_owned(),
+                text: "CSV".to_owned(),
+            }],
+            constraints: Vec::new(),
+            decisions: Vec::new(),
+            criteria: vec![criterion("c1", "csv works"), criterion("c2", "docs")],
+            discussion_refs: Vec::new(),
+            source_ids: Vec::new(),
+            dependencies: Vec::new(),
+        },
     }
 }
 
@@ -38,17 +47,9 @@ fn revise(version: u32) -> TaskReviseRequest {
         id: id("t1"),
         expected_version: version,
         reason: "scope moved".to_owned(),
-        title: None,
-        goal: None,
-        requirements: None,
-        constraints: None,
-        decisions: None,
-        criteria: None,
-        notes: None,
-        link_discussions: Vec::new(),
-        link_sources: Vec::new(),
+        changes: TaskChanges::default(),
         reconfirm_criteria: Vec::new(),
-        reconfirm_requirement: false,
+        reconfirm_requirements: Vec::new(),
     }
 }
 
@@ -65,6 +66,9 @@ fn conclusion(criterion: &str, verdict: Verdict) -> ConclusionInput {
         verdict,
         evidence: "ran it".to_owned(),
         origin: origin(),
+        source_ids: Vec::new(),
+        correction_refs: Vec::new(),
+        dependency_refs: Vec::new(),
     }
 }
 
@@ -94,12 +98,23 @@ fn states(history: &[TaskRecord], acceptance: &TaskAcceptanceRecord) -> Vec<Crit
 fn a_task_needs_core_content() {
     assert!(new_task(create()).is_ok());
     for mutate in [
-        (|r: &mut TaskCreateRequest| r.goal = " ".to_owned()) as fn(&mut _),
-        |r| r.requirements.clear(),
-        |r| r.criteria.clear(),
-        |r| r.criteria[1].id = "c1".to_owned(),
-        |r| r.criteria[0].text = String::new(),
-        |r| r.discussion_ids = vec![id("d"), id("d")],
+        (|r: &mut TaskCreateRequest| r.specification.goal = " ".to_owned()) as fn(&mut _),
+        |r| r.specification.deliverables.clear(),
+        |r| r.specification.criteria.clear(),
+        |r| r.specification.criteria[1].id = "c1".to_owned(),
+        |r| r.specification.criteria[0].text = String::new(),
+        |r| {
+            r.specification.discussion_refs = vec![
+                DiscussionRef {
+                    id: id("d"),
+                    version: 1,
+                    requirements: Vec::new(),
+                    constraints: Vec::new(),
+                    decisions: Vec::new()
+                };
+                2
+            ]
+        },
     ] {
         let mut request = create();
         mutate(&mut request);
@@ -108,7 +123,7 @@ fn a_task_needs_core_content() {
 }
 
 #[test]
-fn completion_requires_every_required_criterion_to_pass() {
+fn completion_requires_all_criteria_to_pass() {
     let task = new_task(create()).unwrap();
     let none = criterion_states(std::slice::from_ref(&task), None);
     assert_eq!(
@@ -120,8 +135,22 @@ fn completion_requires_every_required_criterion_to_pass() {
     let current = criterion_states(std::slice::from_ref(&task), Some(&failed));
     assert!(complete_task(&task, 1, &current).is_err());
 
-    // The optional criterion does not gate completion.
-    let passed = accepted(&task, vec![conclusion("c1", Verdict::Passed)]);
+    let only_first = accepted(&task, vec![conclusion("c1", Verdict::Passed)]);
+    assert!(
+        complete_task(
+            &task,
+            1,
+            &criterion_states(std::slice::from_ref(&task), Some(&only_first))
+        )
+        .is_err()
+    );
+    let passed = accepted(
+        &task,
+        vec![
+            conclusion("c1", Verdict::Passed),
+            conclusion("c2", Verdict::Passed),
+        ],
+    );
     let current = criterion_states(std::slice::from_ref(&task), Some(&passed));
     let done = complete_task(&task, 1, &current).unwrap();
     assert_eq!((done.version, done.status), (2, TaskStatus::Completed));
@@ -174,12 +203,17 @@ fn revision_reopens_and_only_affected_criteria_need_reconfirmation() {
     .unwrap();
 
     let mut change = revise(2);
-    change.criteria = Some(vec![
-        criterion("c1", "csv works", true),
-        criterion("c2", "docs and examples", false),
-        criterion("c3", "pdf works", true),
-    ]);
-    let next = revise_task(&done, change).unwrap();
+    change
+        .changes
+        .criteria
+        .update
+        .push(criterion("c2", "docs and examples"));
+    change
+        .changes
+        .criteria
+        .add
+        .push(criterion("c3", "pdf works"));
+    let next = revise_task(&done, change, &[]).unwrap();
     let revision = next.revision.clone().unwrap();
     assert_eq!(revision.affected_criteria, ["c2", "c3"]);
     assert_eq!((next.version, next.status), (3, TaskStatus::Open));
@@ -201,20 +235,20 @@ fn unchanged_criteria_can_be_forced_back_into_review() {
     let record = accepted(&task, vec![conclusion("c1", Verdict::Passed)]);
     let mut change = revise(1);
     change.reconfirm_criteria = vec!["c1".to_owned()];
-    let next = revise_task(&task, change).unwrap();
+    let next = revise_task(&task, change, &[]).unwrap();
     assert_eq!(
         states(&[task.clone(), next.clone()], &record)[0],
         CriterionStatus::NeedsReconfirm
     );
     let mut unknown = revise(1);
     unknown.reconfirm_criteria = vec!["zz".to_owned()];
-    assert!(revise_task(&task, unknown).is_err());
+    assert!(revise_task(&task, unknown, &[]).is_err());
     assert_eq!(
-        revise_task(&task, revise(1)).unwrap_err().reason,
+        revise_task(&task, revise(1), &[]).unwrap_err().reason,
         Reason::InvalidRequest
     );
     assert_eq!(
-        revise_task(&task, revise(9)).unwrap_err().reason,
+        revise_task(&task, revise(9), &[]).unwrap_err().reason,
         Reason::VersionConflict
     );
 }
@@ -263,6 +297,11 @@ fn execution_request(attempt: &str) -> ExecutionRecordRequest {
         schema: String::new(),
         id: id("e1"),
         task_id: id("t1"),
+        task_version: if attempt == "a1" || attempt == " " {
+            1
+        } else {
+            2
+        },
         expected_version: None,
         attempt: AttemptInput {
             id: attempt.to_owned(),
@@ -300,6 +339,10 @@ fn requirement(verdict: Verdict, refs: Vec<RecordRef>) -> RequirementAcceptanceR
         schema: String::new(),
         id: id("r1"),
         discussion_id: id("d1"),
+        discussion_version: 2,
+        scope: RequirementScope::Discussion,
+        source_ids: Vec::new(),
+        correction_refs: Vec::new(),
         expected_version: None,
         verdict,
         evidence: "user confirmed".to_owned(),
@@ -321,7 +364,18 @@ fn task_ref(version: u32) -> RecordRef {
 
 #[test]
 fn requirement_state_ignores_task_completion_and_follows_revisions() {
-    let task = new_task(create()).unwrap();
+    let mut request = create();
+    request
+        .specification
+        .discussion_refs
+        .push(work_model::DiscussionRef {
+            id: id("d1"),
+            version: 1,
+            requirements: vec![],
+            constraints: vec![],
+            decisions: vec![],
+        });
+    let task = new_task(request).unwrap();
     // No conclusion: completed tasks do not make the requirement pass.
     assert_eq!(
         requirement_state(None, &[vec![task.clone()]]),
@@ -336,9 +390,14 @@ fn requirement_state_ignores_task_completion_and_follows_revisions() {
     assert!(!requirement_state(Some(&record), &[vec![task.clone()]]).needs_reconfirm);
 
     let mut change = revise(1);
-    change.goal = Some("bigger goal".to_owned());
-    change.reconfirm_requirement = true;
-    let next = revise_task(&task, change).unwrap();
+    change.changes.goal = Some("bigger goal".to_owned());
+    change
+        .reconfirm_requirements
+        .push(work_model::RequirementImpact {
+            discussion_id: id("d1"),
+            scope: RequirementScope::Discussion,
+        });
+    let next = revise_task(&task, change, &[]).unwrap();
     let history = vec![task, next];
     let state = requirement_state(Some(&record), std::slice::from_ref(&history));
     assert_eq!(state.verdict, Some(Verdict::Passed));
@@ -361,8 +420,109 @@ fn requirement_state_ignores_task_completion_and_follows_revisions() {
     assert!(
         new_requirement_acceptance(
             requirement(Verdict::Passed, vec![task_ref(1), task_ref(1)]),
-            1
+            2
         )
         .is_err()
     );
+}
+
+#[test]
+fn changed_deliverable_reconfirms_only_its_mapped_criteria_and_retire_is_terminal() {
+    let task = new_task(create()).unwrap();
+    let mut change = revise(1);
+    change.changes.deliverables.update.push(Item {
+        id: "dl1".to_owned(),
+        text: "PDF and CSV".to_owned(),
+    });
+    let revised = revise_task(&task, change, &[]).unwrap();
+    assert_eq!(revised.revision.as_ref().unwrap().affected_criteria, ["c1"]);
+    let retired = retire_task(
+        &revised,
+        TaskRetireRequest {
+            schema: String::new(),
+            id: id("t1"),
+            expected_version: 2,
+            reason: "cancelled".to_owned(),
+        },
+    )
+    .unwrap();
+    assert_eq!(retired.status, TaskStatus::Retired);
+    assert_eq!(retired.specification, revised.specification);
+    assert!(revise_task(&retired, revise(3), &[]).is_err());
+    assert!(complete_task(&retired, 3, &[]).is_err());
+}
+
+#[test]
+fn dependency_graph_rejects_missing_cycles_and_retired_prerequisites() {
+    let mut upstream = new_task(create()).unwrap();
+    let mut request = create();
+    request.id = id("t2");
+    request.specification.dependencies = vec![id("t1")];
+    let downstream = new_task(request).unwrap();
+    assert!(validate_task_graph(std::slice::from_ref(&downstream)).is_err());
+    assert!(validate_task_graph(&[upstream.clone(), downstream.clone()]).is_ok());
+    upstream.specification.dependencies = vec![id("t2")];
+    assert!(validate_task_graph(&[upstream.clone(), downstream.clone()]).is_err());
+    upstream.specification.dependencies.clear();
+    upstream.status = TaskStatus::Retired;
+    assert!(validate_task_graph(&[upstream, downstream]).is_err());
+}
+
+#[test]
+fn acceptance_scopes_do_not_overwrite_each_other() {
+    let mut individual = requirement(Verdict::Passed, Vec::new());
+    individual.scope = RequirementScope::Requirement {
+        requirement_id: "R01".into(),
+    };
+    let scope = individual.scope.clone();
+    let first = new_requirement_acceptance(individual, 2).unwrap();
+    let second =
+        append_requirement_acceptance(&first, requirement(Verdict::Failed, Vec::new()), 1, 2)
+            .unwrap();
+    assert_eq!(
+        scoped_requirement_state(Some(&second), &[], &scope, &[]).verdict,
+        Some(Verdict::Passed)
+    );
+    assert_eq!(
+        requirement_state(Some(&second), &[]).verdict,
+        Some(Verdict::Failed)
+    );
+}
+
+#[test]
+fn deliverable_coverage_is_many_to_many_and_task_level_does_not_replace_it() {
+    let mut request = create();
+    request.specification.deliverables.push(Item {
+        id: "dl2".to_owned(),
+        text: "PDF".to_owned(),
+    });
+    assert!(new_task(request.clone()).is_err());
+    request.specification.criteria[0]
+        .deliverable_ids
+        .push("dl2".to_owned());
+    request.specification.criteria[1].deliverable_ids = vec!["dl1".to_owned()];
+    assert!(new_task(request.clone()).is_ok());
+    request.specification.criteria[1]
+        .deliverable_ids
+        .push("missing".to_owned());
+    assert!(new_task(request).is_err());
+}
+
+#[test]
+fn removed_task_item_ids_cannot_be_reused() {
+    let mut request = create();
+    request.specification.constraints.push(Item {
+        id: "C01".to_owned(),
+        text: "original".to_owned(),
+    });
+    let first = new_task(request).unwrap();
+    let mut remove = revise(1);
+    remove.changes.constraints.remove.push("C01".to_owned());
+    let second = revise_task(&first, remove, std::slice::from_ref(&first)).unwrap();
+    let mut add = revise(2);
+    add.changes.constraints.add.push(Item {
+        id: "C01".to_owned(),
+        text: "different".to_owned(),
+    });
+    assert!(revise_task(&second, add, &[first]).is_err());
 }

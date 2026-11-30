@@ -1,8 +1,9 @@
 //! Port to the formal record store. Implemented by `work-infrastructure`.
 
 use work_model::{
-    CorrectionRecord, DiscussionRecord, ExecutionRecord, RecordId, RecordKind,
-    RequirementAcceptanceRecord, SourceRecord, TaskAcceptanceRecord, TaskRecord, WorkError,
+    CollectionPrecondition, CollectionScope, CorrectionRecord, DiscussionRecord, ExecutionRecord,
+    RecordId, RecordKind, RecordRef, RequirementAcceptanceRecord, ReviewedDependencies,
+    SourceRecord, TaskAcceptanceRecord, TaskPreview, TaskPreviewEnvelope, TaskRecord, WorkError,
 };
 
 /// One published version of a record, typed by kind.
@@ -55,20 +56,49 @@ impl StoredRecord {
     pub fn schema(&self) -> &str {
         each_record!(self, record => &record.schema)
     }
+
+    /// Match only the structured association selected by the feature.
+    pub fn belongs_to(&self, scope: &CollectionScope) -> bool {
+        match (self, scope) {
+            (Self::Task(record), CollectionScope::TasksForDiscussion { discussion_id }) => {
+                record.references_discussion(discussion_id)
+            }
+            (Self::Task(record), CollectionScope::TasksDependingOnTask { task_id }) => {
+                record.specification.dependencies.contains(task_id)
+            }
+            (Self::Execution(record), CollectionScope::ExecutionsForTask { task_id }) => {
+                &record.task_id == task_id
+            }
+            (Self::TaskAcceptance(record), CollectionScope::TaskAcceptanceForTask { task_id }) => {
+                &record.task_id == task_id
+            }
+            (
+                Self::RequirementAcceptance(record),
+                CollectionScope::RequirementAcceptanceForDiscussion { discussion_id },
+            ) => &record.discussion_id == discussion_id,
+            (
+                Self::Correction(record),
+                CollectionScope::CorrectionsForRecord {
+                    target_kind,
+                    target_id,
+                },
+            ) => record.target.kind == *target_kind && &record.target.id == target_id,
+            _ => false,
+        }
+    }
+
+    pub fn reference(&self) -> RecordRef {
+        RecordRef {
+            kind: self.kind(),
+            id: self.id().clone(),
+            version: self.version(),
+        }
+    }
 }
 
-/// Latest version a record must still have when the plan is applied.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Precondition {
-    pub kind: RecordKind,
-    pub id: RecordId,
-    pub latest: Option<u32>,
-}
+pub use work_model::Precondition;
 
 pub trait RecordStore {
-    /// Compute the digest of raw Source bytes in the technical adapter.
-    fn content_digest(&self, bytes: &[u8]) -> String;
-
     /// Latest published version, or `None` when the record does not exist.
     fn latest_version(&self, kind: RecordKind, id: &RecordId) -> Result<Option<u32>, WorkError>;
 
@@ -83,8 +113,63 @@ pub trait RecordStore {
     /// Identifiers of every existing record of one kind, in stable order.
     fn ids(&self, kind: RecordKind) -> Result<Vec<RecordId>, WorkError>;
 
-    /// Publish one new version atomically, checking all preconditions under the write lock.
-    /// A failure after publication does not undo the published version.
-    fn write(&self, record: &StoredRecord, preconditions: &[Precondition])
-    -> Result<(), WorkError>;
+    /// Latest related records, including their actual versions, in stable ID order.
+    fn related_refs(&self, scope: &CollectionScope) -> Result<Vec<RecordRef>, WorkError>;
+
+    /// Read the current non-formal plan, verifying its identity and digest.
+    fn read_preview(&self, id: &RecordId) -> Result<Option<TaskPreviewEnvelope>, WorkError>;
+
+    /// Replace a reviewed working file atomically, or create it when absent.
+    fn save_preview(
+        &self,
+        preview: &TaskPreview,
+        expected_digest: Option<&str>,
+    ) -> Result<TaskPreviewEnvelope, WorkError>;
+
+    /// Remove only the exact working file selected for cleanup.
+    fn remove_preview(&self, id: &RecordId, expected_digest: &str) -> Result<(), WorkError>;
+
+    /// Recheck the approved plan and its dependencies in one lock boundary.
+    fn check_approved(
+        &self,
+        id: &RecordId,
+        digest: &str,
+        expected: &ReviewedDependencies,
+    ) -> Result<(), WorkError>;
+
+    /// Publish one record under the same lock as the approval/dependency checks.
+    fn write_approved(
+        &self,
+        id: &RecordId,
+        digest: &str,
+        expected: &ReviewedDependencies,
+        record: &StoredRecord,
+    ) -> Result<(), WorkError>;
+
+    /// Recheck the formal results and the exact plan before cleanup.
+    fn remove_approved(
+        &self,
+        id: &RecordId,
+        digest: &str,
+        expected: &ReviewedDependencies,
+    ) -> Result<(), WorkError>;
+
+    /// Publish one new version atomically. A failure after publication does not
+    /// undo the published version.
+    fn write(
+        &self,
+        record: &StoredRecord,
+        preconditions: &[Precondition],
+    ) -> Result<(), WorkError> {
+        self.write_with_collections(record, preconditions, &[])
+    }
+
+    /// Check record versions and exact related collections under the same lock
+    /// as publication and readback. Do not publish if any condition changed.
+    fn write_with_collections(
+        &self,
+        record: &StoredRecord,
+        preconditions: &[Precondition],
+        collections: &[CollectionPrecondition],
+    ) -> Result<(), WorkError>;
 }

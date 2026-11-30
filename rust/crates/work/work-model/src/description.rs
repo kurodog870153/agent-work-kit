@@ -10,12 +10,16 @@ use contract_core::model::{
 
 use crate::{
     APPLY_REQUEST_SCHEMA, CORRECTION_LIST_RESPONSE, CORRECTION_PREVIEW_RESPONSE,
-    DISCUSSION_CREATE_SCHEMA, DISCUSSION_RESPONSE, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
-    EXECUTION_RECORD_SCHEMA, EXECUTION_RESPONSE, HISTORY_RESPONSE, PROGRESS_RESPONSE,
-    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RESPONSE, SOURCE_CREATE_SCHEMA,
+    DISCUSSION_CREATE_SCHEMA, DISCUSSION_ITEM_RESPONSE, DISCUSSION_ITEM_SCHEMA,
+    DISCUSSION_RESPONSE, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA, EXECUTION_RECORD_SCHEMA,
+    EXECUTION_RESPONSE, HISTORY_RESPONSE, PLANNING_CONTEXT_RESPONSE, PLANNING_CONTEXT_SCHEMA,
+    PREVIEW_CONTEXT_RESPONSE, PROGRESS_RESPONSE, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA,
+    REQUIREMENT_ACCEPTANCE_RESPONSE, REQUIREMENT_CONTEXT_RESPONSE, SOURCE_CREATE_SCHEMA,
     SOURCE_RESPONSE, STATUS_RESPONSE, TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RESPONSE,
-    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA, TASK_PREVIEW_RESPONSE,
-    TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TASK_REVISE_SCHEMA, TRACE_RESPONSE, WRITE_RESPONSE,
+    TASK_APPLY_RESPONSE, TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CONTEXT_RESPONSE,
+    TASK_CREATE_SCHEMA, TASK_PLAN_RESPONSE, TASK_PLAN_SCHEMA, TASK_PREVIEW_RESPONSE,
+    TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA, TRACE_RESPONSE,
+    WRITE_RESPONSE,
 };
 
 /// Domain name served by the Work CLI.
@@ -25,7 +29,16 @@ fn field(name: &str, field_type: FieldType, required: bool) -> FieldDescription 
     FieldDescription {
         name: name.to_owned(),
         field_type,
-        nullable: false,
+        nullable: matches!(
+            name,
+            "expected_digest"
+                | "preview_id"
+                | "working_preview"
+                | "acceptance"
+                | "conflict"
+                | "outstanding_question"
+                | "item"
+        ),
         required,
         reference: None,
         constant: None,
@@ -145,7 +158,7 @@ pub fn contract_records() -> Vec<ContractRecord> {
             DISCUSSION_CREATE_SCHEMA,
             &[
                 ("id", String, true),
-                ("original_request", String, true),
+                ("requests", Array, true),
                 ("source_ids", Array, false),
             ],
         ),
@@ -154,13 +167,33 @@ pub fn contract_records() -> Vec<ContractRecord> {
             &[
                 ("id", String, true),
                 ("expected_version", Integer, true),
+                ("add_requests", Array, false),
+                ("resolve_requests", Array, false),
                 ("answer", Object, false),
-                ("decisions", Array, false),
+                ("changes", Object, false),
+                ("round_evidence", Array, false),
                 ("add_pending", Array, false),
                 ("resolve_pending", Array, false),
                 ("link_sources", Array, false),
                 ("ask", Object, false),
+                ("reopen", Boolean, false),
                 ("close", Boolean, false),
+            ],
+        ),
+        request(
+            DISCUSSION_ITEM_SCHEMA,
+            &[
+                ("id", String, true),
+                ("version", Integer, false),
+                ("selector", Object, true),
+            ],
+        ),
+        response(
+            DISCUSSION_ITEM_RESPONSE,
+            &[
+                ("reference", Object),
+                ("item", Object),
+                ("round_evidence", Array),
             ],
         ),
         request(
@@ -212,7 +245,10 @@ pub fn contract_records() -> Vec<ContractRecord> {
                 ("answered", Integer),
                 ("outstanding_question", Object),
                 ("open_pending", Array),
-                ("decisions", Array),
+                ("current_state", Object),
+                ("open_requests", Array),
+                ("source_ids", Array),
+                ("corrections", Array),
             ],
         ),
         response(STATUS_RESPONSE, &[("records", Array)]),
@@ -223,18 +259,7 @@ pub fn contract_records() -> Vec<ContractRecord> {
         response(CORRECTION_LIST_RESPONSE, &[("corrections", Array)]),
         request(
             TASK_CREATE_SCHEMA,
-            &[
-                ("id", String, true),
-                ("title", String, true),
-                ("goal", String, true),
-                ("requirements", Array, true),
-                ("constraints", Array, false),
-                ("decisions", Array, false),
-                ("criteria", Array, true),
-                ("discussion_ids", Array, false),
-                ("source_ids", Array, false),
-                ("notes", Array, false),
-            ],
+            &[("id", String, true), ("specification", Object, true)],
         ),
         request(
             TASK_REVISE_SCHEMA,
@@ -242,32 +267,97 @@ pub fn contract_records() -> Vec<ContractRecord> {
                 ("id", String, true),
                 ("expected_version", Integer, true),
                 ("reason", String, true),
-                ("title", String, false),
-                ("goal", String, false),
-                ("requirements", Array, false),
-                ("constraints", Array, false),
-                ("decisions", Array, false),
-                ("criteria", Array, false),
-                ("notes", Array, false),
-                ("link_discussions", Array, false),
-                ("link_sources", Array, false),
+                ("changes", Object, false),
                 ("reconfirm_criteria", Array, false),
-                ("reconfirm_requirement", Boolean, false),
+                ("reconfirm_requirements", Array, false),
             ],
         ),
-        request(TASK_PREVIEW_SCHEMA, &[("draft", Object, true)]),
         request(
-            TASK_APPLY_SCHEMA,
+            TASK_RETIRE_SCHEMA,
             &[
-                ("draft", Object, true),
-                ("approved_candidate", String, true),
-                ("reviewed_dependencies", Array, true),
+                ("id", String, true),
+                ("expected_version", Integer, true),
+                ("reason", String, true),
+            ],
+        ),
+        request(
+            TASK_PLAN_SCHEMA,
+            &[
+                ("id", String, true),
+                ("discussion_refs", Array, false),
+                ("drafts", Array, true),
+                ("requirement_resolutions", Array, false),
+            ],
+        ),
+        response(TASK_PLAN_RESPONSE, &[("preview", Object)]),
+        request(
+            PLANNING_CONTEXT_SCHEMA,
+            &[
+                ("discussion_refs", Array, false),
+                ("preview_id", String, false),
             ],
         ),
         response(
-            TASK_PREVIEW_RESPONSE,
-            &[("candidate", String), ("reviewed_dependencies", Array)],
+            PLANNING_CONTEXT_RESPONSE,
+            &[
+                ("discussions", Array),
+                ("tasks", Array),
+                ("working_preview", Object),
+            ],
         ),
+        response(
+            PREVIEW_CONTEXT_RESPONSE,
+            &[
+                ("envelope", Object),
+                ("candidates", Array),
+                ("resolutions", Array),
+                ("corrections", Array),
+                ("consistent", Boolean),
+                ("conflict", String),
+            ],
+        ),
+        response(
+            TASK_CONTEXT_RESPONSE,
+            &[
+                ("task", Object),
+                ("discussions", Array),
+                ("criteria", Array),
+                ("conclusions", Array),
+                ("dependencies", Array),
+                ("executions", Array),
+                ("corrections", Array),
+                ("execution_blockers", Array),
+                ("completion_blockers", Array),
+                ("completable", Boolean),
+            ],
+        ),
+        response(
+            REQUIREMENT_CONTEXT_RESPONSE,
+            &[
+                ("discussion", Object),
+                ("current_state", Object),
+                ("source_ids", Array),
+                ("acceptance", Object),
+                ("overall", Object),
+                ("requirements", Array),
+                ("conclusions", Array),
+                ("corrections", Array),
+            ],
+        ),
+        request(
+            TASK_PREVIEW_SCHEMA,
+            &[
+                ("plan", Object, true),
+                ("expected_digest", String, false),
+                ("reviewed_dependencies", Object, true),
+            ],
+        ),
+        request(
+            TASK_APPLY_SCHEMA,
+            &[("id", String, true), ("approved_digest", String, true)],
+        ),
+        response(TASK_PREVIEW_RESPONSE, &[("envelope", Object)]),
+        response(TASK_APPLY_RESPONSE, &[("records", Array)]),
         request(
             TASK_COMPLETE_SCHEMA,
             &[("id", String, true), ("expected_version", Integer, true)],
@@ -277,6 +367,7 @@ pub fn contract_records() -> Vec<ContractRecord> {
             &[
                 ("id", String, true),
                 ("task_id", String, true),
+                ("task_version", Integer, true),
                 ("expected_version", Integer, false),
                 ("attempt", Object, true),
             ],
@@ -296,11 +387,15 @@ pub fn contract_records() -> Vec<ContractRecord> {
             &[
                 ("id", String, true),
                 ("discussion_id", String, true),
+                ("discussion_version", Integer, true),
+                ("scope", Object, true),
                 ("expected_version", Integer, false),
                 ("verdict", String, true),
                 ("evidence", String, true),
                 ("origin", Object, true),
                 ("task_refs", Array, false),
+                ("source_ids", Array, false),
+                ("correction_refs", Array, false),
             ],
         ),
         response(
@@ -338,6 +433,7 @@ pub fn contract_records() -> Vec<ContractRecord> {
                 ("record", Object),
                 ("latest_version", Integer),
                 ("state", Object),
+                ("requirements", Array),
                 ("corrections", Array),
             ],
         ),

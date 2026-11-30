@@ -62,6 +62,20 @@ fn success<T: Serialize>(data: T) -> Output {
     emit(&Envelope::Ok { data })
 }
 
+fn compact<T: Serialize>(data: T) -> Output {
+    match serde_json::to_string(&Envelope::Ok { data }) {
+        Ok(text) => Output {
+            code: OK,
+            stdout: format!("{text}\n"),
+            stderr: String::new(),
+        },
+        Err(error) => failure(ErrorData {
+            reason: "serialize".to_owned(),
+            message: error.to_string(),
+        }),
+    }
+}
+
 fn failure(error: ErrorData) -> Output {
     emit::<()>(&Envelope::Error { error })
 }
@@ -281,11 +295,15 @@ fn run_record_command(
                     &record_id(leaf_matches)?,
                     version(leaf_matches)?,
                 )?),
+                ("discussion", "item") => compact(work_flow::discussion_item(
+                    &store,
+                    read_request(request()?, stdin)?,
+                )?),
                 ("discussion", "history") => success(work_flow::discussion_history(
                     &store,
                     &record_id(leaf_matches)?,
                 )?),
-                ("discussion", "progress") => success(work_flow::discussion_progress(
+                ("discussion", "progress") => compact(work_flow::discussion_progress(
                     &store,
                     &record_id(leaf_matches)?,
                 )?),
@@ -300,6 +318,29 @@ fn run_record_command(
                 ("correction", "list") => success(work_flow::correction_list(
                     &store,
                     record_kind(leaf_matches)?,
+                    &record_id(leaf_matches)?,
+                )?),
+                ("task", "plan") => compact(work_flow::task_plan(
+                    &store,
+                    read_request(request()?, stdin)?,
+                )?),
+                ("task", "planning-context") => compact(work_flow::planning_context(
+                    &store,
+                    read_request(request()?, stdin)?,
+                )?),
+                ("task", "preview-context") => compact(work_flow::preview_context(
+                    &store,
+                    &record_id(leaf_matches)?,
+                )?),
+                ("task", "context") => {
+                    compact(work_flow::task_context(&store, &record_id(leaf_matches)?)?)
+                }
+                ("acceptance", "requirement-context") => compact(work_flow::requirement_context(
+                    &store,
+                    &record_id(leaf_matches)?,
+                )?),
+                ("task", "preview-show") => success(work_flow::task_preview_show(
+                    &store,
                     &record_id(leaf_matches)?,
                 )?),
                 ("task", "preview") => success(work_flow::task_preview(

@@ -34,7 +34,7 @@ flowchart LR
 
 Work 驗證正式紀錄的格式、來源與關聯、版本、保存完整性及狀態規則，保存原始需求、確認決策、外部回報及驗收結論；外部執行、AI 審查及指定使用者確認須有明確來源。Work 不自行判斷外部執行真實性或外部驗收是否通過；正式紀錄操作限制不等同 Host 工具授權。移除強制 Hierarchy Selection、Instruction Selection、Skill Selection 正式綁定、衍生指紋與 Routing Catalog；正式需求中指定的技術或規範限制仍須保存，實際使用來源可作為必要證據。
 
-Work 正式狀態與歷史查詢以已保存的正式紀錄為唯一權威。已發布的正式歷史不可覆寫，目前狀態依領域契約更新，錯誤結果以新增修正紀錄處理。Work 管理 Source、Discussion、TASK、Execution、Attempt、Requirement／TASK Acceptance、Revise 及 Correction，各紀錄的職責與規則見 [Skill 架構](../skills/architecture.md) 第 4 節；Work 不提供資料 Migration 功能或公開契約，也不支援舊版 CLI、Schema 或資料格式。Skill 的指令操作不建立或變更 Work 正式紀錄，失效來源僅影響相依操作。
+Work 正式狀態與歷史查詢以已保存的正式紀錄為唯一權威。Host 自主選擇 Discussion／TASK／Preview 關聯及工作順序；固定版本 TaskSpecification 與兩層驗收分離。Core + On-demand Context 為共享 Resolver 的非持久化階段投影，Context CLI 採 Compact JSON，正式及 Preview 儲存採 Pretty JSON；不以衍生狀態取代原紀錄。已發布的正式歷史不可覆寫，目前狀態依領域契約更新，錯誤結果以新增修正紀錄處理。Work 管理 Source、Discussion、TASK、Execution、Attempt、Requirement／TASK Acceptance、Revise 及 Correction，各紀錄的職責與規則見 [Skill 架構](../skills/architecture.md) 第 4 節；Work 不提供資料 Migration 功能或公開契約，也不支援舊版 CLI、Schema 或資料格式。Skill 的指令操作不建立或變更 Work 正式紀錄，失效來源僅影響相依操作。
 
 Skill 使用統一 Root／Node／Reference 階層模型及文件格式契約，每個採用指令階層的 Skill 只有直接位於其 `instructions/` 的單一 Root；Work 的 Task、Execute 為子節點，不保留 Work 的 general 特殊 Root、模式專屬 Root 或 Workflow 專屬載入機制。普通 Runtime 探索只讀直接子節點 Metadata，不全樹掃描或建立持久化 Metadata Index。按選取集合解析完整祖先、適用 Reference 與 Module，驗證來源、去重與增量載入；集合異動須重新驗證完整候選，不強制 SHA 或 Fingerprint。
 
@@ -78,7 +78,7 @@ Flow 不直接呼叫 Operations 或 Infrastructure。重新匯出、測試、bui
 
 ### 3.3 Port／Adapter
 
-Feature 依業務需要定義 Port，透過 Port 使用外部能力，不直接依賴 Infrastructure。Infrastructure 實作 Port，由 CLI 組裝及注入；Infrastructure 可使用 Operations 的純規則處理技術資料，但不接管業務授權、交易內容、狀態政策或反向呼叫 Feature 取得業務決策。Infrastructure 內部技術操作不強制抽象化。
+Feature 依業務需要定義 Port，透過 Port 使用外部能力，不直接依賴 Infrastructure。Infrastructure 實作 Port，由 CLI 組裝及注入；Infrastructure 可使用 Operations 的純規則處理技術資料，但不接管業務授權、交易內容、狀態政策或反向呼叫 Feature 取得業務決策。Work 的 SHA-256 與 Approval Digest 純運算由 Operations 統一提供，正式 FsStore 與測試 MemoryStore 使用同一實作；檔案鎖、原子發布、Record Envelope 及完整性驗證仍由 Infrastructure 負責。Infrastructure 內部技術操作不強制抽象化。
 
 ```mermaid
 flowchart LR
@@ -104,8 +104,9 @@ flowchart LR
 
 1. Feature 決定單筆正式紀錄、必要 Precondition 與候選；RecordStore 直接接收紀錄及 Precondition，不提供多筆寫入或額外寫入計畫型別。Infrastructure 僅執行互斥、原子寫入及回讀，不修改業務內容。
 2. 每次只原子發布一個新版本；Work Root 的 lock 與單一 write.tmp 由 Infrastructure 管理，暫存與正式目標須位於相同檔案系統。保留版本、相依完整性與 Digest 驗證，禁止覆寫既有版本。發布前失敗不得產生正式版本，遺留暫存檔在後續寫入時於鎖內清理；發布後失敗不得刪除已發布版本或回報未確認成功。Windows／macOS 維持一致的原子不覆寫語意。
-3. Preview／Apply 僅適用既有需要批准候選的流程，保留批准與實際審查候選的明確綁定、版本與候選一致性、必要短鎖及 Readback。不強制使用 Fingerprint、SHA 或特定綁定技術；不得以可變候選識別代替實際批准內容及相依資料的重驗。重讀、核對、寫入及回讀須在同一必要互斥保護範圍內完成；批准、候選或版本衝突時拒絕套用。
-4. 不因寫入或資料一致性需求，強制所有操作使用 Preview／Apply、通用交易框架；Work 不提供獨立復原指令或舊版交易 Migration。
+3. TASK Preview／Apply 以獨立 Preview ID 及 SHA-256 Approval Digest 綁定整體 Canonical Candidate、明確實際 Reviewed Dependencies（含不存在及相關集合）；Record Digest 及 Approval Digest 語意分離。Correction 沿用獨立候選批准契約。Feature 決定候選、相關集合及安全發布順序，Port 表達固定型別條件；Infrastructure 於同一短鎖重讀、核對候選、版本、集合、單筆發布與 Readback，不接管規劃／授權語意。禁止過時批准與強制覆寫。
+4. 整體計畫須 Preflight，逐筆原子發布並維持合法依賴。失敗停止，不回滾；以正式狀態與精確 expected-before／approved-after 恢復，允許計畫內相依異動，不允許外部相關衝突。Preview 安全儲存、替換及完成後清理均使用 CLI／CAS；不另存發布進度、Journal、持久化圖或 Cache。
+5. 不因寫入或資料一致性需求，強制所有操作使用 Preview／Apply、通用交易框架；Work 不提供獨立復原指令或舊版交易 Migration。個別 TASK Acceptance 保存實際引用的 prerequisite TASK 版本，由 Feature 對已完成成果、歷史實質異動及相關驗收／修正證據進行有效性與集合一致性檢查；未引用該成果的結論不因其版本變動一律失效。Host 負責尚未確定的間接語意影響，不增加批准或修正 Registry。
 
 ## 6. 模組與測試
 

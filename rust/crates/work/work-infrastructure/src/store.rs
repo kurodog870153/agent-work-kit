@@ -13,16 +13,16 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work_feature::{Precondition, RecordStore, StoredRecord};
 use work_model::{
-    CORRECTION_SCHEMA, DISCUSSION_SCHEMA, EXECUTION_SCHEMA, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason,
-    RecordEnvelope, RecordId, RecordKind, SOURCE_SCHEMA, SourceRecord, TASK_ACCEPTANCE_SCHEMA,
-    TASK_SCHEMA, WorkError,
+    CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, DISCUSSION_SCHEMA,
+    EXECUTION_SCHEMA, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordEnvelope, RecordId, RecordKind,
+    RecordRef, ReviewedDependencies, SOURCE_SCHEMA, SourceRecord, TASK_ACCEPTANCE_SCHEMA,
+    TASK_PREVIEW_FILE_SCHEMA, TASK_SCHEMA, TaskPreview, TaskPreviewEnvelope, WorkError,
 };
-use work_operations::{decode, encode};
-
-use crate::digest::digest;
+use work_operations::{approval_digest, decode, digest, encode};
 
 const LOCK_FILE: &str = "lock";
 const RECORDS: &str = "records";
+const PREVIEW: &str = "preview";
 const WRITE_TMP: &str = "write.tmp";
 const LOCK_ATTEMPTS: u32 = 100;
 const LOCK_WAIT: Duration = Duration::from_millis(20);
@@ -76,6 +76,37 @@ fn validate_source(record: &SourceRecord) -> Result<(), WorkError> {
         return Err(WorkError::new(
             Reason::InvalidRecord,
             "Source content length or digest does not match its original bytes",
+        ));
+    }
+    Ok(())
+}
+
+// Never follow an existing alias or accept the wrong entry type inside the
+// managed preview path. A missing entry is allowed before creation.
+fn physical_entry(path: &Path, directory: bool) -> Result<(), WorkError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(storage(&error, "inspect preview path")),
+    };
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    if reparse
+        || metadata.file_type().is_symlink()
+        || if directory {
+            !metadata.is_dir()
+        } else {
+            !metadata.is_file()
+        }
+    {
+        return Err(WorkError::new(
+            Reason::InvalidRecord,
+            format!("unsafe preview path: {}", path.display()),
         ));
     }
     Ok(())
@@ -228,116 +259,7 @@ impl FsStore {
         Ok(record)
     }
 
-    fn clear_temporary(&self) -> Result<(), WorkError> {
-        match fs::remove_file(self.root.join(WRITE_TMP)) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(storage(&error, "remove temporary write")),
-        }
-    }
-
-    // Caller holds the root exclusive lock. A hard link publishes a complete
-    // file in one operation without replacing an existing destination on
-    // either Windows or macOS. Unsupported/cross-volume filesystems fail closed.
-    fn publish(&self, target: &Path, text: &str) -> Result<(), WorkError> {
-        let temporary = self.root.join(WRITE_TMP);
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)
-                .map_err(|e| storage(&e, "create temporary write"))?;
-            file.write_all(text.as_bytes())
-                .and_then(|()| file.sync_all())
-                .map_err(|e| storage(&e, "sync temporary write"))?;
-            drop(file);
-            let staged = fs::read_to_string(&temporary)
-                .map_err(|e| storage(&e, "verify temporary write"))?;
-            if staged != text {
-                return Err(WorkError::new(
-                    Reason::StorageFailure,
-                    "temporary write mismatch",
-                ));
-            }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| storage(&e, "create record dir"))?;
-            }
-            #[cfg(test)]
-            if self.fault.get() == Some(Fault::InterruptBeforePublish) {
-                return Err(WorkError::new(
-                    Reason::StorageFailure,
-                    "interrupted before publication",
-                ));
-            }
-            fs::hard_link(&temporary, target).map_err(|error| {
-                if error.kind() == std::io::ErrorKind::AlreadyExists {
-                    WorkError::new(Reason::AlreadyExists, "published history is immutable")
-                } else {
-                    storage(&error, "publish record")
-                }
-            })?;
-            #[cfg(test)]
-            if self.fault.get() == Some(Fault::InterruptAfterPublish) {
-                return Err(WorkError::new(
-                    Reason::StorageFailure,
-                    "interrupted after publication",
-                ));
-            }
-            let stored = fs::read_to_string(target).map_err(|e| storage(&e, "read back"))?;
-            #[cfg(test)]
-            let stored = if self.fault.get() == Some(Fault::CorruptReadback) {
-                format!("{stored}!")
-            } else {
-                stored
-            };
-            if stored != text {
-                return Err(WorkError::new(Reason::StorageFailure, "readback mismatch"));
-            }
-            Ok(())
-        })();
-        #[cfg(test)]
-        if matches!(
-            self.fault.get(),
-            Some(Fault::InterruptBeforePublish | Fault::InterruptAfterPublish)
-        ) {
-            return result;
-        }
-        let cleanup = self.clear_temporary();
-        result.and(cleanup)
-    }
-}
-
-impl RecordStore for FsStore {
-    fn content_digest(&self, bytes: &[u8]) -> String {
-        digest(bytes)
-    }
-
-    fn latest_version(&self, kind: RecordKind, id: &RecordId) -> Result<Option<u32>, WorkError> {
-        let Some(_guard) = self.lock(false)? else {
-            return Ok(None);
-        };
-        Ok(self.versions_of(kind, id)?.last().copied())
-    }
-
-    fn read(
-        &self,
-        kind: RecordKind,
-        id: &RecordId,
-        version: u32,
-    ) -> Result<StoredRecord, WorkError> {
-        let Some(_guard) = self.lock(false)? else {
-            return Err(WorkError::new(
-                Reason::NotFound,
-                format!("{} not found: {}", kind.code(), id.as_str()),
-            ));
-        };
-        self.read_unlocked(kind, id, version)
-    }
-
-    fn ids(&self, kind: RecordKind) -> Result<Vec<RecordId>, WorkError> {
-        let Some(_guard) = self.lock(false)? else {
-            return Ok(Vec::new());
-        };
+    fn ids_unlocked(&self, kind: RecordKind) -> Result<Vec<RecordId>, WorkError> {
         let entries = match fs::read_dir(self.root.join(RECORDS).join(kind.code())) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -361,12 +283,64 @@ impl RecordStore for FsStore {
         Ok(ids)
     }
 
-    fn write(
+    fn related_refs_unlocked(&self, scope: &CollectionScope) -> Result<Vec<RecordRef>, WorkError> {
+        let kind = scope.record_kind();
+        let mut related = Vec::new();
+        for id in self.ids_unlocked(kind)? {
+            let version = self
+                .versions_of(kind, &id)?
+                .last()
+                .copied()
+                .ok_or_else(|| {
+                    WorkError::new(Reason::InvalidRecord, "collection member disappeared")
+                })?;
+            let record = self.read_unlocked(kind, &id, version)?;
+            if record.belongs_to(scope) {
+                related.push(record.reference());
+            }
+        }
+        Ok(related)
+    }
+
+    fn preview_path(&self, id: &RecordId) -> Result<PathBuf, WorkError> {
+        let preview = self.root.join(PREVIEW);
+        let tasks = preview.join(RecordKind::Task.code());
+        let file = tasks.join(format!("{}.json", id.as_str()));
+        physical_entry(&self.root, true)?;
+        physical_entry(&preview, true)?;
+        physical_entry(&tasks, true)?;
+        physical_entry(&file, false)?;
+        Ok(file)
+    }
+
+    fn read_preview_unlocked(
         &self,
-        record: &StoredRecord,
+        id: &RecordId,
+    ) -> Result<Option<TaskPreviewEnvelope>, WorkError> {
+        let path = self.preview_path(id)?;
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(storage(&error, "read preview")),
+        };
+        let envelope: TaskPreviewEnvelope = decode(&text)?;
+        if envelope.schema != TASK_PREVIEW_FILE_SCHEMA
+            || &envelope.preview.id != id
+            || approval_digest(&envelope.preview)? != envelope.digest
+        {
+            return Err(WorkError::new(
+                Reason::InvalidRecord,
+                "preview identity or approval digest does not match",
+            ));
+        }
+        Ok(Some(envelope))
+    }
+
+    fn check_dependencies_unlocked(
+        &self,
         preconditions: &[Precondition],
+        collections: &[CollectionPrecondition],
     ) -> Result<(), WorkError> {
-        let _guard = self.lock(true)?;
         for condition in preconditions {
             let actual = self
                 .versions_of(condition.kind, &condition.id)?
@@ -399,6 +373,36 @@ impl RecordStore for FsStore {
                 self.read_unlocked(condition.kind, &condition.id, version)?;
             }
         }
+        for condition in collections {
+            if self.related_refs_unlocked(&condition.scope)? != condition.expected {
+                return Err(WorkError::new(
+                    Reason::VersionConflict,
+                    "reviewed related record collection changed",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn approved_unlocked(
+        &self,
+        id: &RecordId,
+        digest: &str,
+        expected: &ReviewedDependencies,
+    ) -> Result<(), WorkError> {
+        let current = self
+            .read_preview_unlocked(id)?
+            .ok_or_else(|| WorkError::new(Reason::NotFound, "working Preview not found"))?;
+        if current.digest != digest {
+            return Err(WorkError::new(
+                Reason::ApprovalMismatch,
+                "approved Preview digest differs",
+            ));
+        }
+        self.check_dependencies_unlocked(&expected.records, &expected.collections)
+    }
+
+    fn write_unlocked(&self, record: &StoredRecord) -> Result<(), WorkError> {
         let latest = self
             .versions_of(record.kind(), record.id())?
             .last()
@@ -426,7 +430,235 @@ impl RecordStore for FsStore {
             StoredRecord::RequirementAcceptance(value) => seal(value)?,
         };
         self.clear_temporary()?;
-        self.publish(&target, &text)
+        self.publish(&target, &text, false)
+    }
+
+    fn clear_temporary(&self) -> Result<(), WorkError> {
+        match fs::remove_file(self.root.join(WRITE_TMP)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(storage(&error, "remove temporary write")),
+        }
+    }
+
+    // Caller holds the root exclusive lock. Formal records are published with
+    // an atomic non-replacing hard link. Only non-formal previews can be replaced
+    // with a same-filesystem atomic rename.
+    fn publish(&self, target: &Path, text: &str, replace: bool) -> Result<(), WorkError> {
+        let temporary = self.root.join(WRITE_TMP);
+        let result = (|| {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+                .map_err(|e| storage(&e, "create temporary write"))?;
+            file.write_all(text.as_bytes())
+                .and_then(|()| file.sync_all())
+                .map_err(|e| storage(&e, "sync temporary write"))?;
+            drop(file);
+            let staged = fs::read_to_string(&temporary)
+                .map_err(|e| storage(&e, "verify temporary write"))?;
+            if staged != text {
+                return Err(WorkError::new(
+                    Reason::StorageFailure,
+                    "temporary write mismatch",
+                ));
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| storage(&e, "create record dir"))?;
+            }
+            #[cfg(test)]
+            if self.fault.get() == Some(Fault::InterruptBeforePublish) {
+                return Err(WorkError::new(
+                    Reason::StorageFailure,
+                    "interrupted before publication",
+                ));
+            }
+            if replace {
+                fs::rename(&temporary, target)
+                    .map_err(|error| storage(&error, "replace preview"))?;
+            } else {
+                fs::hard_link(&temporary, target).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::AlreadyExists {
+                        WorkError::new(Reason::AlreadyExists, "published history is immutable")
+                    } else {
+                        storage(&error, "publish record")
+                    }
+                })?;
+            }
+            #[cfg(test)]
+            if self.fault.get() == Some(Fault::InterruptAfterPublish) {
+                return Err(WorkError::new(
+                    Reason::StorageFailure,
+                    "interrupted after publication",
+                ));
+            }
+            let stored = fs::read_to_string(target).map_err(|e| storage(&e, "read back"))?;
+            #[cfg(test)]
+            let stored = if self.fault.get() == Some(Fault::CorruptReadback) {
+                format!("{stored}!")
+            } else {
+                stored
+            };
+            if stored != text {
+                return Err(WorkError::new(Reason::StorageFailure, "readback mismatch"));
+            }
+            Ok(())
+        })();
+        #[cfg(test)]
+        if matches!(
+            self.fault.get(),
+            Some(Fault::InterruptBeforePublish | Fault::InterruptAfterPublish)
+        ) {
+            return result;
+        }
+        let cleanup = self.clear_temporary();
+        result.and(cleanup)
+    }
+}
+
+impl RecordStore for FsStore {
+    fn latest_version(&self, kind: RecordKind, id: &RecordId) -> Result<Option<u32>, WorkError> {
+        let Some(_guard) = self.lock(false)? else {
+            return Ok(None);
+        };
+        Ok(self.versions_of(kind, id)?.last().copied())
+    }
+
+    fn read(
+        &self,
+        kind: RecordKind,
+        id: &RecordId,
+        version: u32,
+    ) -> Result<StoredRecord, WorkError> {
+        let Some(_guard) = self.lock(false)? else {
+            return Err(WorkError::new(
+                Reason::NotFound,
+                format!("{} not found: {}", kind.code(), id.as_str()),
+            ));
+        };
+        self.read_unlocked(kind, id, version)
+    }
+
+    fn ids(&self, kind: RecordKind) -> Result<Vec<RecordId>, WorkError> {
+        let Some(_guard) = self.lock(false)? else {
+            return Ok(Vec::new());
+        };
+        self.ids_unlocked(kind)
+    }
+
+    fn related_refs(&self, scope: &CollectionScope) -> Result<Vec<RecordRef>, WorkError> {
+        let Some(_guard) = self.lock(false)? else {
+            return Ok(Vec::new());
+        };
+        self.related_refs_unlocked(scope)
+    }
+
+    fn read_preview(&self, id: &RecordId) -> Result<Option<TaskPreviewEnvelope>, WorkError> {
+        let Some(_guard) = self.lock(false)? else {
+            return Ok(None);
+        };
+        self.read_preview_unlocked(id)
+    }
+
+    fn save_preview(
+        &self,
+        preview: &TaskPreview,
+        expected_digest: Option<&str>,
+    ) -> Result<TaskPreviewEnvelope, WorkError> {
+        let _guard = self.lock(true)?;
+        let current = self.read_preview_unlocked(&preview.id)?;
+        if current.as_ref().map(|value| value.digest.as_str()) != expected_digest {
+            return Err(WorkError::new(Reason::VersionConflict, "preview changed"));
+        }
+        self.check_dependencies_unlocked(
+            &preview.reviewed_dependencies.records,
+            &preview.reviewed_dependencies.collections,
+        )?;
+        let envelope = TaskPreviewEnvelope {
+            schema: TASK_PREVIEW_FILE_SCHEMA.to_owned(),
+            digest: approval_digest(preview)?,
+            preview: preview.clone(),
+        };
+        let target = self.preview_path(&preview.id)?;
+        self.clear_temporary()?;
+        self.publish(&target, &encode(&envelope)?, current.is_some())?;
+        if self.read_preview_unlocked(&preview.id)?.as_ref() != Some(&envelope) {
+            return Err(WorkError::new(
+                Reason::StorageFailure,
+                "preview readback mismatch",
+            ));
+        }
+        Ok(envelope)
+    }
+
+    fn remove_preview(&self, id: &RecordId, expected_digest: &str) -> Result<(), WorkError> {
+        let _guard = self.lock(true)?;
+        let current = self.read_preview_unlocked(id)?;
+        if current.as_ref().map(|value| value.digest.as_str()) != Some(expected_digest) {
+            return Err(WorkError::new(Reason::VersionConflict, "preview changed"));
+        }
+        fs::remove_file(self.preview_path(id)?)
+            .map_err(|error| storage(&error, "remove preview"))?;
+        if self.read_preview_unlocked(id)?.is_some() {
+            return Err(WorkError::new(
+                Reason::StorageFailure,
+                "preview cleanup mismatch",
+            ));
+        }
+        Ok(())
+    }
+
+    fn write_with_collections(
+        &self,
+        record: &StoredRecord,
+        preconditions: &[Precondition],
+        collections: &[CollectionPrecondition],
+    ) -> Result<(), WorkError> {
+        let _guard = self.lock(true)?;
+        self.check_dependencies_unlocked(preconditions, collections)?;
+        self.write_unlocked(record)
+    }
+
+    fn check_approved(
+        &self,
+        id: &RecordId,
+        digest: &str,
+        expected: &ReviewedDependencies,
+    ) -> Result<(), WorkError> {
+        let _guard = self.lock(true)?;
+        self.approved_unlocked(id, digest, expected)
+    }
+
+    fn write_approved(
+        &self,
+        id: &RecordId,
+        digest: &str,
+        expected: &ReviewedDependencies,
+        record: &StoredRecord,
+    ) -> Result<(), WorkError> {
+        let _guard = self.lock(true)?;
+        self.approved_unlocked(id, digest, expected)?;
+        self.write_unlocked(record)
+    }
+
+    fn remove_approved(
+        &self,
+        id: &RecordId,
+        digest: &str,
+        expected: &ReviewedDependencies,
+    ) -> Result<(), WorkError> {
+        let _guard = self.lock(true)?;
+        self.approved_unlocked(id, digest, expected)?;
+        fs::remove_file(self.preview_path(id)?)
+            .map_err(|error| storage(&error, "remove approved preview"))?;
+        if self.read_preview_unlocked(id)?.is_some() {
+            return Err(WorkError::new(
+                Reason::StorageFailure,
+                "preview cleanup mismatch",
+            ));
+        }
+        Ok(())
     }
 }
 

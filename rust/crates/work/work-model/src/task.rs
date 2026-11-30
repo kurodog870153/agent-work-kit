@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CorrectionRecord, Origin, RecordId, RecordRef};
+use crate::{CorrectionRecord, Item, ItemChanges, Origin, RecordId, RecordRef};
 
 pub const TASK_SCHEMA: &str = "work-task";
 pub const EXECUTION_SCHEMA: &str = "work-execution";
@@ -12,6 +12,7 @@ pub const REQUIREMENT_ACCEPTANCE_SCHEMA: &str = "work-requirement-acceptance";
 
 pub const TASK_CREATE_SCHEMA: &str = "work-task-create-request";
 pub const TASK_REVISE_SCHEMA: &str = "work-task-revise-request";
+pub const TASK_RETIRE_SCHEMA: &str = "work-task-retire-request";
 pub const TASK_PREVIEW_SCHEMA: &str = "work-task-preview-request";
 pub const TASK_APPLY_SCHEMA: &str = "work-task-apply-request";
 pub const TASK_PREVIEW_RESPONSE: &str = "work-task-preview-response";
@@ -26,18 +27,13 @@ pub const TASK_ACCEPTANCE_RESPONSE: &str = "work-task-acceptance-response";
 pub const REQUIREMENT_ACCEPTANCE_RESPONSE: &str = "work-requirement-acceptance-response";
 pub const TRACE_RESPONSE: &str = "work-trace-response";
 
-const fn yes() -> bool {
-    true
-}
-
-/// One acceptance condition of a TASK. Only required criteria gate completion.
+/// Every formal criterion gates completion. Empty deliverable_ids means TASK-wide.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Criterion {
     pub id: String,
     pub text: String,
-    #[serde(default = "yes")]
-    pub required: bool,
+    pub deliverable_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,44 +41,83 @@ pub struct Criterion {
 pub enum TaskStatus {
     Open,
     Completed,
+    Retired,
 }
 
-/// Why a TASK version exists and which acceptance it put back in question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Revision {
     pub reason: String,
-    /// Criteria whose earlier conclusions no longer count from this version on.
     pub affected_criteria: Vec<String>,
-    /// Whether the Requirement Acceptance must be confirmed again.
-    pub reconfirm_requirement: bool,
+    pub reconfirm_requirements: Vec<RequirementImpact>,
 }
 
-/// Snapshot of a TASK. Goal, requirements, constraints, decisions and criteria
-/// are the core; everything else is recorded only when needed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retirement {
+    pub reason: String,
+}
+
+/// A scoped reference to an exact Discussion snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscussionRef {
+    pub id: RecordId,
+    pub version: u32,
+    pub requirements: Vec<String>,
+    pub constraints: Vec<String>,
+    pub decisions: Vec<String>,
+}
+
+/// Shared delivery specification; no required Discussion ownership.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSpecification {
+    pub title: String,
+    pub goal: String,
+    #[serde(default)]
+    pub discussion_refs: Vec<DiscussionRef>,
+    pub deliverables: Vec<Item>,
+    #[serde(default)]
+    pub constraints: Vec<Item>,
+    #[serde(default)]
+    pub decisions: Vec<Item>,
+    #[serde(default)]
+    pub dependencies: Vec<RecordId>,
+    pub criteria: Vec<Criterion>,
+    #[serde(default)]
+    pub source_ids: Vec<RecordId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRecord {
     pub schema: String,
     pub id: RecordId,
     pub version: u32,
-    pub title: String,
-    pub goal: String,
-    pub requirements: Vec<String>,
-    #[serde(default)]
-    pub constraints: Vec<String>,
-    #[serde(default)]
-    pub decisions: Vec<String>,
-    pub criteria: Vec<Criterion>,
-    #[serde(default)]
-    pub discussion_ids: Vec<RecordId>,
-    #[serde(default)]
-    pub source_ids: Vec<RecordId>,
-    #[serde(default)]
-    pub notes: Vec<String>,
+    pub specification: TaskSpecification,
     pub status: TaskStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<Revision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retirement: Option<Retirement>,
+}
+
+impl TaskRecord {
+    pub fn references_discussion(&self, id: &RecordId) -> bool {
+        self.specification
+            .discussion_refs
+            .iter()
+            .any(|reference| &reference.id == id)
+    }
+
+    pub fn discussion_ids(&self) -> Vec<RecordId> {
+        self.specification
+            .discussion_refs
+            .iter()
+            .map(|reference| reference.id.clone())
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +186,13 @@ pub struct ConclusionInput {
     pub verdict: Verdict,
     pub evidence: String,
     pub origin: Origin,
+    #[serde(default)]
+    pub source_ids: Vec<RecordId>,
+    #[serde(default)]
+    pub correction_refs: Vec<RecordRef>,
+    /// Exact prerequisite results this individual conclusion relies on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependency_refs: Vec<RecordRef>,
 }
 
 /// Stored conclusion; `task_version` is the TASK version it was judged on.
@@ -162,6 +204,13 @@ pub struct TaskConclusion {
     pub verdict: Verdict,
     pub evidence: String,
     pub origin: Origin,
+    #[serde(default)]
+    pub source_ids: Vec<RecordId>,
+    #[serde(default)]
+    pub correction_refs: Vec<RecordRef>,
+    /// Exact prerequisite results this individual conclusion relies on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependency_refs: Vec<RecordRef>,
 }
 
 /// All conclusions of one TASK, oldest first; later versions only append.
@@ -175,17 +224,38 @@ pub struct TaskAcceptanceRecord {
     pub conclusions: Vec<TaskConclusion>,
 }
 
-/// Overall conclusion on the requirement a Discussion holds.
+/// Independent acceptance scope, relative to the owner Discussion.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RequirementScope {
+    Discussion,
+    Requirement { requirement_id: String },
+}
+
+/// Explicit semantic impact selected by the Host when revising a TASK.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequirementImpact {
+    pub discussion_id: RecordId,
+    pub scope: RequirementScope,
+}
+
+/// A conclusion on one exact Discussion version and acceptance scope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequirementConclusion {
     pub discussion_version: u32,
+    pub scope: RequirementScope,
     pub verdict: Verdict,
     pub evidence: String,
     pub origin: Origin,
     /// TASK versions the conclusion was judged against.
     #[serde(default)]
     pub task_refs: Vec<RecordRef>,
+    #[serde(default)]
+    pub source_ids: Vec<RecordId>,
+    #[serde(default)]
+    pub correction_refs: Vec<RecordRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,24 +273,30 @@ pub struct RequirementAcceptanceRecord {
 pub struct TaskCreateRequest {
     pub schema: String,
     pub id: RecordId,
-    pub title: String,
-    pub goal: String,
-    pub requirements: Vec<String>,
-    #[serde(default)]
-    pub constraints: Vec<String>,
-    #[serde(default)]
-    pub decisions: Vec<String>,
-    pub criteria: Vec<Criterion>,
-    #[serde(default)]
-    pub discussion_ids: Vec<RecordId>,
-    #[serde(default)]
-    pub source_ids: Vec<RecordId>,
-    #[serde(default)]
-    pub notes: Vec<String>,
+    pub specification: TaskSpecification,
 }
 
-/// Revise an existing TASK. Omitted fields keep their value; a given list
-/// replaces the whole list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReferenceChanges {
+    pub add: Vec<RecordId>,
+    pub remove: Vec<RecordId>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TaskChanges {
+    pub title: Option<String>,
+    pub goal: Option<String>,
+    pub discussion_refs: ItemChanges<DiscussionRef>,
+    pub deliverables: ItemChanges<Item>,
+    pub constraints: ItemChanges<Item>,
+    pub decisions: ItemChanges<Item>,
+    pub dependencies: ReferenceChanges,
+    pub criteria: ItemChanges<Criterion>,
+    pub source_ids: ReferenceChanges,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskReviseRequest {
@@ -229,60 +305,30 @@ pub struct TaskReviseRequest {
     pub expected_version: u32,
     pub reason: String,
     #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub goal: Option<String>,
-    #[serde(default)]
-    pub requirements: Option<Vec<String>>,
-    #[serde(default)]
-    pub constraints: Option<Vec<String>>,
-    #[serde(default)]
-    pub decisions: Option<Vec<String>>,
-    #[serde(default)]
-    pub criteria: Option<Vec<Criterion>>,
-    #[serde(default)]
-    pub notes: Option<Vec<String>>,
-    #[serde(default)]
-    pub link_discussions: Vec<RecordId>,
-    #[serde(default)]
-    pub link_sources: Vec<RecordId>,
-    /// Unchanged criteria whose earlier conclusions must still be redone.
+    pub changes: TaskChanges,
     #[serde(default)]
     pub reconfirm_criteria: Vec<String>,
     #[serde(default)]
-    pub reconfirm_requirement: bool,
+    pub reconfirm_requirements: Vec<RequirementImpact>,
 }
 
-/// A proposed creation or revision, never directly published.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskRetireRequest {
+    pub schema: String,
+    pub id: RecordId,
+    pub expected_version: u32,
+    pub reason: String,
+}
+
+/// A proposed creation, revision or retirement, never directly published.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "request", rename_all = "snake_case")]
 pub enum TaskDraft {
     Create(TaskCreateRequest),
-    Revise(TaskReviseRequest),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TaskPreviewRequest {
-    pub schema: String,
-    pub draft: TaskDraft,
-}
-
-/// Approval binds the exact reviewed candidate and every dependency version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TaskApplyRequest {
-    pub schema: String,
-    pub draft: TaskDraft,
-    pub approved_candidate: String,
-    pub reviewed_dependencies: Vec<RecordRef>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TaskPreviewData {
-    pub schema: &'static str,
-    pub candidate: String,
-    pub reviewed_dependencies: Vec<RecordRef>,
+    Revise(Box<TaskReviseRequest>),
+    Retire(TaskRetireRequest),
+    Keep(RecordRef),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,6 +346,7 @@ pub struct ExecutionRecordRequest {
     pub schema: String,
     pub id: RecordId,
     pub task_id: RecordId,
+    pub task_version: u32,
     #[serde(default)]
     pub expected_version: Option<u32>,
     pub attempt: AttemptInput,
@@ -325,6 +372,8 @@ pub struct RequirementAcceptanceRecordRequest {
     pub schema: String,
     pub id: RecordId,
     pub discussion_id: RecordId,
+    pub discussion_version: u32,
+    pub scope: RequirementScope,
     #[serde(default)]
     pub expected_version: Option<u32>,
     pub verdict: Verdict,
@@ -332,6 +381,10 @@ pub struct RequirementAcceptanceRecordRequest {
     pub origin: Origin,
     #[serde(default)]
     pub task_refs: Vec<RecordRef>,
+    #[serde(default)]
+    pub source_ids: Vec<RecordId>,
+    #[serde(default)]
+    pub correction_refs: Vec<RecordRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -348,7 +401,6 @@ pub enum CriterionStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CriterionState {
     pub criterion_id: String,
-    pub required: bool,
     pub status: CriterionStatus,
 }
 
@@ -390,11 +442,18 @@ pub struct RequirementState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RequirementItemState {
+    pub requirement_id: String,
+    pub state: RequirementState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RequirementAcceptanceData {
     pub schema: &'static str,
     pub record: RequirementAcceptanceRecord,
     pub latest_version: u32,
     pub state: RequirementState,
+    pub requirements: Vec<RequirementItemState>,
     pub corrections: Vec<CorrectionRecord>,
 }
 

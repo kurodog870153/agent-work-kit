@@ -31,7 +31,9 @@ def load_workspace_result(directory, commit, platform, run_id, attempt):
 
 
 REQUIRED_EVIDENCE = ("work_contracts", "skill_contracts", "on_demand_sources", "discussion_versions",
-                     "trace_anchors", "independent_skills")
+                     "trace_anchors", "independent_skills", "host_association_and_scoped_planning",
+                     "host_scoped_acceptance_isolation", "host_impact_and_authorization",
+                     "host_retire_external_stop", "host_criteria_and_resolved_review")
 
 
 def load_installed_host_evidence(directory, platform, commit, run_id, attempt):

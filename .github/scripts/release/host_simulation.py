@@ -127,7 +127,7 @@ def requirement_clarification(work, root, evidence):
                           origin={"source": "external"}))
     work.ok("discussion", "create", "--root", root, "--request", "-",
             stdin=request(schema="work-discussion-create-request", id="disc-1",
-                          original_request="Add export", source_ids=["src-1"]))
+                          requests=[{"id": "request-1", "text": "Add export"}], source_ids=["src-1"]))
     ask = request(schema="work-discussion-round-request", id="disc-1", expected_version=1,
                   ask={"id": "q1", "text": "Format?", "options": [{"id": "1", "text": "CSV"}, {"id": "2", "text": "PDF"}],
                        "recommendation": "1", "reason": "simple"})
@@ -145,7 +145,10 @@ def requirement_clarification(work, root, evidence):
     work.ok("discussion", "round", "--root", root, "--request", "-",
             stdin=request(schema="work-discussion-round-request", id="disc-1", expected_version=2,
                           answer={"question_id": "q1", "option_id": "2"},
-                          decisions=[{"id": "dec1", "text": "Use PDF", "question_id": "q1"}]))
+                          changes={"decisions": {"add": [{"id": "dec1", "text": "Use PDF"}]}},
+                          round_evidence=[{"target": {"kind": "decision", "id": "dec1"},
+                                           "confirmed_by": [{"kind": "answer", "id": "q1"}]}],
+                          resolve_requests=["request-1"]))
     done = work.ok("discussion", "progress", "--root", root, "--id", "disc-1")
     check(not done.get("outstanding_question"), done)
     history = work.ok("discussion", "history", "--root", root, "--id", "disc-1")
@@ -159,26 +162,31 @@ def requirement_clarification(work, root, evidence):
 def task_and_acceptance(work, root, evidence):
     """TASK, Execution/Attempt, two-level Acceptance, Revise and trace."""
     send = lambda *command, body: work.ok(*command, "--root", root, "--request", "-", stdin=body)  # noqa: E731
-    task = request(schema="work-task-create-request", id="task-1", title="Export", goal="Users can export",
-                   requirements=["Export as PDF"], discussion_ids=["disc-1"], source_ids=["src-1"],
-                   criteria=[{"id": "c1", "text": "PDF opens"}, {"id": "c2", "text": "Docs updated", "required": False}])
+    task = request(schema="work-task-create-request", id="task-1", specification={
+        "title": "Export", "goal": "Users can export",
+        "deliverables": [{"id": "dl1", "text": "Export as PDF"}],
+        "discussion_refs": [{"id": "disc-1", "version": 3, "requirements": [], "constraints": [], "decisions": ["dec1"]}],
+        "source_ids": ["src-1"],
+        "criteria": [{"id": "c1", "text": "PDF opens", "deliverable_ids": ["dl1"]},
+                     {"id": "c2", "text": "Docs updated", "deliverable_ids": []}]})
     def reviewed_task(operation, draft):
         proposal = {"operation": operation, "request": json.loads(draft)}
-        preview = send("task", "preview", body=request(schema="work-task-preview-request", draft=proposal))
-        path = Path(root) / "preview" / "task" / (proposal["request"]["id"] + ".json")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(request(**preview), encoding="utf-8")
-        preview = send("task", "preview", body=request(schema="work-task-preview-request", draft=proposal))
-        path.write_text(request(**preview), encoding="utf-8")
+        plan = dict(schema="work-task-plan-request", id="plan-1", drafts=[proposal])
+        observed = send("task", "plan", body=request(**plan))["preview"]
+        fields = dict(schema="work-task-preview-request", plan=plan,
+                      reviewed_dependencies=observed["reviewed_dependencies"])
+        first = send("task", "preview", body=request(**fields))["envelope"]
+        path = Path(root) / "preview" / "task" / "plan-1.json"
+        check(path.exists(), "Preview not stored")
+        second = send("task", "preview", body=request(**{**fields, "expected_digest": first["digest"]}))["envelope"]
         reviewed = json.loads(path.read_text(encoding="utf-8"))
+        check(reviewed == second, "stored Preview differs from returned envelope")
         check(list(path.parent.iterdir()) == [path], "duplicate Preview file")
-        apply = dict(schema="work-task-apply-request", draft=proposal,
-                     approved_candidate=reviewed["candidate"], reviewed_dependencies=reviewed["reviewed_dependencies"])
+        apply = dict(schema="work-task-apply-request", id="plan-1", approved_digest=reviewed["digest"])
         work.reject("approval_mismatch", "task", "apply", "--root", root, "--request", "-",
-                    stdin=request(**{**apply, "approved_candidate": "not approved"}))
+                    stdin=request(**{**apply, "approved_digest": "not approved"}))
         check(path.exists(), "failed Apply lost Preview")
         send("task", "apply", body=request(**apply))
-        path.unlink()
         check(not path.exists(), "successful Apply retained Preview")
 
     reviewed_task("create", task)
@@ -188,10 +196,10 @@ def task_and_acceptance(work, root, evidence):
     (log / "retry").mkdir()
     (log / "retry" / "test.log").write_text("export test passed", encoding="utf-8")
     send("execution", "record", body=request(
-        schema="work-execution-record-request", id="exec-1", task_id="task-1",
+        schema="work-execution-record-request", id="exec-1", task_id="task-1", task_version=1,
         attempt={"id": "at-1", "result": "failed", "changes": ["added button"], "anomalies": ["timeout"]}))
     send("execution", "record", body=request(
-        schema="work-execution-record-request", id="exec-1", task_id="task-1", expected_version=1,
+        schema="work-execution-record-request", id="exec-1", task_id="task-1", task_version=1, expected_version=1,
         attempt={"id": "at-2", "result": "succeeded", "changes": ["fixed timeout"], "verification": ["export test"]}))
     complete = lambda version: request(schema="work-task-complete-request", id="task-1", expected_version=version)  # noqa: E731
 
@@ -199,6 +207,9 @@ def task_and_acceptance(work, root, evidence):
         fields = dict(schema="work-task-acceptance-record-request", id="acc-1", task_id="task-1", task_version=version,
                       conclusions=[{"criterion_id": "c1", "verdict": verdict, "evidence": "checked",
                                     "origin": {"source": "host"}}])
+        if version == 1 and verdict == "passed":
+            fields["conclusions"].append({"criterion_id": "c2", "verdict": "passed", "evidence": "docs checked",
+                                          "origin": {"source": "host"}})
         if expected:
             fields["expected_version"] = expected
         return request(**fields)
@@ -213,7 +224,7 @@ def task_and_acceptance(work, root, evidence):
     # Requirement Acceptance is a separate record that completion did not create.
     work.reject("not_found", "acceptance", "requirement-show", "--root", root, "--id", "req-1")
     requirement = lambda expected, version: request(  # noqa: E731
-        **{"schema": "work-requirement-acceptance-record-request", "id": "req-1", "discussion_id": "disc-1",
+        **{"schema": "work-requirement-acceptance-record-request", "id": "req-1", "discussion_id": "disc-1", "discussion_version": 3, "scope": {"kind": "discussion"},
            **({"expected_version": expected} if expected else {}), "verdict": "passed", "evidence": "user confirmed",
            "origin": {"source": "user"}, "task_refs": [{"kind": "task", "id": "task-1", "version": version}]})
     send("acceptance", "requirement-record", body=requirement(None, 2))
@@ -221,8 +232,9 @@ def task_and_acceptance(work, root, evidence):
     # Revise: affected Acceptance must be confirmed again and history is kept.
     reviewed_task("revise", request(
         schema="work-task-revise-request", id="task-1", expected_version=2, reason="also CSV",
-        requirements=["Export as PDF and CSV"], reconfirm_requirement=True,
-        criteria=[{"id": "c1", "text": "PDF and CSV open"}, {"id": "c2", "text": "Docs updated", "required": False}]))
+        changes={"deliverables": {"update": [{"id": "dl1", "text": "Export as PDF and CSV"}]},
+                 "criteria": {"update": [{"id": "c1", "text": "PDF and CSV open", "deliverable_ids": ["dl1"]}]}},
+        reconfirm_requirements=[{"discussion_id": "disc-1", "scope": {"kind": "discussion"}}]))
     work.reject("rule_violation", "task", "complete", "--root", root, "--request", "-", stdin=complete(3))
     check(work.ok("acceptance", "requirement-show", "--root", root, "--id", "req-1")["needs_reconfirm"] is True
           if "needs_reconfirm" in work.ok("acceptance", "requirement-show", "--root", root, "--id", "req-1")
@@ -249,6 +261,242 @@ def task_and_acceptance(work, root, evidence):
           "formal verification depended on disposable Log")
     evidence["trace_anchors"] = 6
     evidence["host_task_preview_and_log"] = True
+
+
+def association_planning(work, root, evidence):
+    """Exercise qualified scopes and approval recovery through fresh CLI processes."""
+    def send(*command, fields):
+        return work.ok(*command, "--root", root, "--request", "-", stdin=request(**fields))
+
+    def reject(reason, *command, fields):
+        work.reject(reason, *command, "--root", root, "--request", "-", stdin=request(**fields))
+
+    def save(plan, previous=None):
+        observed = send("task", "plan", fields=plan)["preview"]
+        return send("task", "preview", fields=dict(
+            schema="work-task-preview-request", plan=plan, expected_digest=previous,
+            reviewed_dependencies=observed["reviewed_dependencies"]))["envelope"]
+
+    def apply_fields(envelope):
+        return dict(schema="work-task-apply-request", id=envelope["preview"]["id"],
+                    approved_digest=envelope["digest"])
+
+    def reference(kind, id, version):
+        return dict(kind=kind, id=id, version=version)
+
+    def scope(id, version, items=None):
+        return dict(id=id, version=version, scope={"kind": "all"} if items is None else
+                    {"kind": "requirements", "requirement_ids": items})
+
+    def make_task(id, title, refs, sources):
+        return dict(schema="work-task-create-request", id=id, specification=dict(
+            title=title, goal="Deliver the requested export", discussion_refs=refs,
+            source_ids=sources, deliverables=[{"id": "dl1", "text": title}],
+            criteria=[{"id": "c1", "text": "Export opens and follows the selected scope",
+                       "deliverable_ids": ["dl1"]}]))
+
+    for id, requirement in (("scope-a", "CSV"), ("scope-b", "PDF")):
+        send("discussion", "create", fields=dict(
+            schema="work-discussion-create-request", id=id,
+            requests=[{"id": "input-1", "text": requirement}]))
+        constraint = "UTF-8 only" if id == "scope-a" else "No network"
+        decision = "CSV header required" if id == "scope-a" else "PDF opens locally"
+        changes = {"requirements": {"add": [{"id": "R01", "text": requirement}]},
+                   "constraints": {"add": [{"id": "C01", "text": constraint}]},
+                   "decisions": {"add": [{"id": "D02", "text": decision}]}}
+        targets = [{"kind": "requirement", "id": "R01"}, {"kind": "constraint", "id": "C01"},
+                   {"kind": "decision", "id": "D02"}]
+        if id == "scope-a":
+            changes["requirements"]["add"].append({"id": "R02", "text": "Other export"})
+            changes["decisions"]["add"].append({"id": "D01", "text": "Defer other export",
+                                               "deferred_requirement_ids": ["R02"]})
+            targets += [{"kind": "requirement", "id": "R02"}, {"kind": "decision", "id": "D01"}]
+        send("discussion", "round", fields=dict(
+            schema="work-discussion-round-request", id=id, expected_version=1,
+            changes=changes, round_evidence=[{"target": target,
+                    "confirmed_by": [{"kind": "request", "id": "input-1"}]} for target in targets]))
+    direct_source = "direct-request"
+    send("source", "create", fields=dict(schema="work-source-create-request", id=direct_source,
+         title="Direct request", locator="user:direct", content={"kind": "text", "text": "Direct export"},
+         origin={"source": "user"}))
+    direct = make_task("direct-task", "Direct export", [], [direct_source])
+    combined = make_task("combined-task", "CSV and PDF", [
+        dict(id=id, version=2, requirements=["R01"], constraints=["C01"], decisions=["D02"])
+        for id in ("scope-a", "scope-b")], [])
+    combined["specification"]["deliverables"] = [
+        {"id": "dl-csv", "text": "CSV export"}, {"id": "dl-pdf", "text": "PDF export"}]
+    combined["specification"]["criteria"] = [
+        {"id": "c-csv", "text": "CSV decodes as UTF-8 and includes a header", "deliverable_ids": ["dl-csv"]},
+        {"id": "c-pdf", "text": "PDF opens locally with network disabled", "deliverable_ids": ["dl-pdf"]},
+        {"id": "c-regression", "text": "Existing exports remain unchanged", "deliverable_ids": []}]
+    resolution = dict(discussion_ref=reference("discussion", "scope-a", 2), requirement_id="R02",
+                      resolution={"kind": "deferred", "decision_id": "D01"})
+    plan = dict(schema="work-task-plan-request", id="association-plan",
+                discussion_refs=[scope("scope-a", 2), scope("scope-b", 2)],
+                drafts=[dict(operation="create", request=direct), dict(operation="create", request=combined)],
+                requirement_resolutions=[resolution])
+    # A task-level criterion cannot substitute for delivery coverage.
+    broken = json.loads(json.dumps(plan))
+    broken["drafts"][1]["request"]["specification"]["criteria"].pop(1)
+    reject("rule_violation", "task", "plan", fields=broken)
+    wrong_ref = json.loads(json.dumps(plan))
+    wrong_ref["drafts"][1]["request"]["specification"]["discussion_refs"][1]["decisions"].append("D01")
+    reject("rule_violation", "task", "plan", fields=wrong_ref)
+    reject("rule_violation", "task", "plan", fields={**plan, "requirement_resolutions": []})
+    first = save(plan)
+    context = work.ok("task", "preview-context", "--root", root, "--id", plan["id"])
+    check(context["consistent"], context)
+    candidate = next(item for item in context["candidates"] if item["task_id"] == "combined-task")
+    check([item["requirements"][0]["text"] for item in candidate["discussions"]] == ["CSV", "PDF"],
+          "same local requirement ID was resolved against the wrong Discussion")
+    check([item["constraints"][0]["text"] for item in candidate["discussions"]] == ["UTF-8 only", "No network"],
+          "applicable constraints were not resolved")
+    check([item["decisions"][0]["text"] for item in candidate["discussions"]] ==
+          ["CSV header required", "PDF opens locally"], "applicable decisions were not resolved")
+    canonical = next(item["candidate"] for item in context["envelope"]["preview"]["tasks"]
+                     if item.get("candidate", {}).get("id") == "combined-task")
+    check(canonical["specification"]["criteria"] == combined["specification"]["criteria"],
+          "approved Create lost observable criteria")
+    check(context["resolutions"][0]["requirement"]["id"] == "R02" and
+          context["resolutions"][0]["evidence"]["value"]["id"] == "D01", "deferred evidence not resolved")
+    # Independent working Preview, same Discussion and TASK, different candidate.
+    alternative = make_task("combined-task", "Different export", combined["specification"]["discussion_refs"], [])
+    other_plan = {**plan, "id": "alternative-plan", "drafts": [dict(operation="create", request=alternative)]}
+    other = save(other_plan)
+    reject("approval_mismatch", "task", "apply", fields={**apply_fields(first), "approved_digest": other["digest"]})
+    check(len(send("task", "apply", fields=apply_fields(first))["records"]) == 2, "multi-task apply")
+    reject("version_conflict", "task", "apply", fields=apply_fields(other))
+    check((Path(root) / "preview" / "task" / "alternative-plan.json").exists(), "stale preview lost")
+    kept = {**other_plan, "discussion_refs": [scope("scope-a", 2, ["R01"])],
+            "drafts": [dict(operation="keep", request=reference("task", "combined-task", 1))],
+            "requirement_resolutions": []}
+    kept_preview = save(kept, other["digest"])
+    kept_context = work.ok("task", "preview-context", "--root", root, "--id", kept["id"])
+    check(kept_context["candidates"][0]["kept_task"]["specification"] == canonical["specification"],
+          "Keep review lost the exact specification")
+    send("task", "apply", fields=apply_fields(kept_preview))
+    direct_context = work.ok("task", "context", "--root", root, "--id", "direct-task")
+    check(not direct_context["discussions"] and direct_context["task"]["specification"]["source_ids"] == [direct_source],
+          "direct TASK lost its original Source")
+    # Deferral alone is not acceptance, while direct scoped evidence needs no TASK.
+    overall = dict(schema="work-requirement-acceptance-record-request", id="scope-acceptance",
+                   discussion_id="scope-a", discussion_version=2, scope={"kind": "discussion"},
+                   verdict="passed", evidence="simulated direct evidence", origin={"source": "user"})
+    reject("rule_violation", "acceptance", "requirement-record", fields=overall)
+    individual = {**overall, "scope": {"kind": "requirement", "requirement_id": "R02"}}
+    accepted = send("acceptance", "requirement-record", fields=individual)
+    satisfied = dict(discussion_ref=reference("discussion", "scope-a", 2), requirement_id="R02",
+                     resolution={"kind": "already_satisfied", "acceptance_ref":
+                                 reference("requirement_acceptance", accepted["id"], accepted["version"])})
+    only_resolution = dict(schema="work-task-plan-request", id="resolution-plan",
+                           discussion_refs=[scope("scope-a", 2, ["R02"])],
+                           drafts=[], requirement_resolutions=[satisfied])
+    resolution_preview = save(only_resolution)
+    reviewed_resolution = work.ok("task", "preview-context", "--root", root, "--id", only_resolution["id"])
+    check(reviewed_resolution["resolutions"][0]["evidence"]["value"]["verdict"] == "passed",
+          "direct scoped acceptance evidence not resolved")
+    check(not send("task", "apply", fields=apply_fields(resolution_preview))["records"],
+          "resolution created artificial TASK")
+
+    # One shared TASK, two independent scoped conclusions with the same local R01 ID.
+    item_scope = {"kind": "requirement", "requirement_id": "R01"}
+    task_refs = [reference("task", "combined-task", 1)]
+    send("acceptance", "requirement-record", fields={**overall, "scope": item_scope,
+         "expected_version": 1, "task_refs": task_refs, "evidence": "simulated CSV check"})
+    send("acceptance", "requirement-record", fields={**overall, "id": "scope-b-acceptance",
+         "discussion_id": "scope-b", "scope": item_scope, "task_refs": task_refs,
+         "verdict": "failed", "evidence": "simulated PDF failure"})
+
+    def requirement_state(discussion, item):
+        ctx = work.ok("acceptance", "requirement-context", "--root", root, "--id", discussion)
+        return next(entry["state"] for entry in ctx["requirements"] if entry["requirement_id"] == item)
+
+    check(requirement_state("scope-a", "R01") == {"verdict": "passed", "needs_reconfirm": False},
+          "scope A was affected by scope B's independent failure")
+    check(requirement_state("scope-b", "R01") == {"verdict": "failed", "needs_reconfirm": False},
+          "scope B inherited scope A's passing conclusion")
+    # This fixture explicitly judges the new constraint material. Rust does not infer semantic impact.
+    send("discussion", "round", fields=dict(
+        schema="work-discussion-round-request", id="scope-b", expected_version=2,
+        changes={"constraints": {"add": [{"id": "C02", "text": "Verify file checksum"}]}},
+        round_evidence=[{"target": {"kind": "constraint", "id": "C02"},
+                         "confirmed_by": [{"kind": "request", "id": "input-1"}]}]))
+    current = work.ok("task", "context", "--root", root, "--id", "combined-task")
+    check(current["discussions"][1]["reference"]["version"] == 2 and
+          {"kind": "constraint", "id": "C02"} in current["discussions"][1]["other_changes"],
+          "new constraint was not reported for Host review")
+
+    def host_ready(context, authorized):
+        return authorized and not context["execution_blockers"] and not any(
+            item["direct_changes"] or item["other_changes"] for item in context["discussions"])
+
+    check(not host_ready(current, True), "Host ignored unresolved material impact")
+    check(not current["executions"], "fixture executed before impact review")
+    revised_reference = {**combined["specification"]["discussion_refs"][1], "version": 3,
+                         "constraints": ["C01", "C02"]}
+    revised_criterion = {"id": "c-pdf", "text": "PDF opens locally with network disabled and checksum verified",
+                         "deliverable_ids": ["dl-pdf"]}
+    revise = dict(schema="work-task-revise-request", id="combined-task", expected_version=1,
+                  reason="simulated confirmed checksum requirement",
+                  changes={"discussion_refs": {"update": [revised_reference]},
+                           "criteria": {"update": [revised_criterion]}},
+                  reconfirm_requirements=[{"discussion_id": "scope-b", "scope": item_scope}])
+    revision_plan = dict(schema="work-task-plan-request", id="impact-plan", drafts=[
+        dict(operation="revise", request=revise)])
+    revision = save(revision_plan)
+    revision_context = work.ok("task", "preview-context", "--root", root, "--id", revision_plan["id"])
+    diff = {entry["field"]: entry["before"] for entry in revision_context["candidates"][0]["changes"]}
+    check(diff["criteria"] == canonical["specification"]["criteria"], "review lost old criteria values")
+    candidate = revision["preview"]["tasks"][0]["candidate"]["specification"]
+    check(candidate["criteria"] == [combined["specification"]["criteria"][0], revised_criterion,
+                                    combined["specification"]["criteria"][2]], "revision lost unaffected criteria")
+    send("task", "apply", fields=apply_fields(revision))
+    ready = work.ok("task", "context", "--root", root, "--id", "combined-task")
+    check(not host_ready(ready, False) and host_ready(ready, True),
+          "specification approval was confused with execution authorization")
+    check(requirement_state("scope-a", "R01") == {"verdict": "passed", "needs_reconfirm": False},
+          "scope B revision invalidated the unaffected scope A")
+    check(requirement_state("scope-b", "R01")["needs_reconfirm"], "scope B impact was not projected")
+
+    # Model a still-running child process. Host, not Work, decides whether it
+    # is safe to apply a separately approved retirement.
+    retire = dict(schema="work-task-retire-request", id="combined-task", expected_version=2,
+                  reason="simulated confirmed cancellation")
+    retirement = dict(schema="work-task-plan-request", id="retire-plan", drafts=[
+        dict(operation="retire", request=retire)])
+    approved_retire = save(retirement)
+
+    def host_retire(process):
+        if process.poll() is None:
+            return False
+        send("task", "apply", fields=apply_fields(approved_retire))
+        return True
+
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                          stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL) as external:
+        try:
+            check(not host_retire(external), "running external job was falsely retired")
+            still_open = work.ok("task", "context", "--root", root, "--id", "combined-task")
+            check(still_open["task"]["status"] == "open" and still_open["task"]["version"] == 2,
+                  "blocked retirement changed formal TASK")
+            check((Path(root) / "preview" / "task" / "retire-plan.json").exists(), "retire preview lost")
+            external.stdin.close()
+            external.wait(timeout=TIMEOUT)
+            check(host_retire(external), "retirement did not proceed after actual external stop")
+        finally:
+            if external.poll() is None:
+                external.kill()
+                external.wait(timeout=TIMEOUT)
+    retired = work.ok("task", "context", "--root", root, "--id", "combined-task")
+    check(retired["task"]["status"] == "retired" and not retired["completable"], retired)
+    reject("rule_violation", "task", "complete", fields=dict(
+        schema="work-task-complete-request", id="combined-task", expected_version=3))
+    evidence["host_association_and_scoped_planning"] = True
+    evidence["host_scoped_acceptance_isolation"] = True
+    evidence["host_impact_and_authorization"] = True
+    evidence["host_retire_external_stop"] = True
+    evidence["host_criteria_and_resolved_review"] = True
 
 
 def correction_preview(work, root, evidence):
@@ -377,6 +625,7 @@ def run(work_binary=None, skill_binary=None, skills_dir=None, host_skills_dir=No
         requirement_clarification(work, root, evidence)
         task_and_acceptance(work, root, evidence)
         correction_preview(work, root, evidence)
+        association_planning(work, root, evidence)
     return evidence
 
 

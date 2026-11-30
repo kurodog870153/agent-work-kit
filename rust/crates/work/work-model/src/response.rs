@@ -3,8 +3,8 @@
 use serde::Serialize;
 
 use crate::{
-    CorrectionRecord, Decision, DiscussionRecord, DiscussionStatus, Pending, Question, RecordId,
-    RecordKind, SourceRecord,
+    CorrectionRecord, CurrentState, DiscussionRecord, DiscussionStatus, Pending, Question,
+    RecordId, RecordKind, RequirementInput, SourceRecord,
 };
 
 /// Public CLI success and failure envelope.
@@ -82,7 +82,10 @@ pub struct ProgressData {
     pub answered: usize,
     pub outstanding_question: Option<Question>,
     pub open_pending: Vec<Pending>,
-    pub decisions: Vec<Decision>,
+    pub current_state: CurrentState,
+    pub open_requests: Vec<RequirementInput>,
+    pub source_ids: Vec<RecordId>,
+    pub corrections: Vec<CorrectionRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
