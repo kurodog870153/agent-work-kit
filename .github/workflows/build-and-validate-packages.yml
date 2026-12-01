@@ -66,6 +66,9 @@ jobs:
           fi
           python3 -B .github/scripts/tests/release/test_downloader_entry.py
           python3 -B .github/scripts/tests/release/test_installer_exit.py
+          if [[ "$RELEASE_MODE" == false ]]; then
+            python3 -B .github/scripts/tests/release/test_release_install_e2e.py
+          fi
       - name: Install Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN"
       - name: Build native release binary
@@ -154,6 +157,10 @@ jobs:
           if ($env:RELEASE_MODE -eq 'false') {
             python -B .github/scripts/tests/release/windows/lock/test_mutex.py
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($test in @('cli/test_parse_options.ps1', 'global-instructions/test_policy.ps1')) {
+              powershell.exe -NoProfile -File ".github/scripts/tests/release/windows/$test"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
           }
           python -B .github/scripts/tests/release/test_downloader_entry.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -166,12 +173,6 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             powershell.exe -NoProfile -File .github/scripts/tests/release/windows/test_firewall_isolation.ps1
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          if ($env:RELEASE_MODE -eq 'false') {
-            foreach ($test in @('cli/test_parse_options.ps1', 'global-instructions/test_policy.ps1')) {
-              powershell.exe -NoProfile -File ".github/scripts/tests/release/windows/$test"
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            }
           }
       - name: Verify batch line endings
         uses: ./.github/actions/verify-windows-batch-line-endings
@@ -189,8 +190,6 @@ jobs:
           if ($env:RELEASE_MODE -eq 'false') {
             powershell.exe -NoProfile -File .github/scripts/tests/release/windows/install/test_install.ps1
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            powershell.exe -NoProfile -File .github/scripts/tests/release/windows/package/test_entry.ps1 -Binary rust/target/release/work.exe -SkillBinary rust/target/release/skill.exe
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $version = (Get-Content VERSION -Raw).Trim()
           } else {
             $version = $env:TAG.Substring(1)
@@ -207,6 +206,10 @@ jobs:
             $checksumLines += "$hash  $(Split-Path $zip -Leaf)"
           }
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path dist) 'SHA256SUMS.txt'), (($checksumLines -join "`n") + "`n"))
+          if ($env:RELEASE_MODE -eq 'false') {
+            powershell.exe -NoProfile -File .github/scripts/tests/release/windows/package/test_entry.ps1 -PackageDirectory dist
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           foreach ($installerHost in @('codex', 'claude')) {
             $zip = "dist/agent-work-kit-v${version}-${installerHost}-windows-x64-msvc.zip"
             python -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase "downloader-$installerHost" -- python -B .github/scripts/release/release_downloader_e2e.py --zip $zip --checksums dist/SHA256SUMS.txt --platform windows-x64-msvc
