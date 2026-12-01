@@ -15,7 +15,8 @@ Shared Runtime usage rules for the Work and Tooling Skills. Activating a Skill g
 2. [Required] Use `skill resolve` to obtain the complete ancestor chain and applicable References of each selected node. Do not load only a leaf, undeclared References or References whose condition does not apply.
 3. [Required] Re-evaluate the candidate set when the need, operation, capability or sources change. Validate the complete candidate with `skill switch` before replacing the active set, and bring only new or invalidated bodies into context.
 4. [Default] Reuse a still-valid loaded body, including the same Shared source across Skills.
-5. [Required] On an irreconcilable conflict between instructions, stop the affected operation and obtain a user decision; never relax a requirement on your own.
+5. [Required] Respect instruction strength after determining applicability: Required rules are mandatory; Default rules apply unless a justified exception has evidence, reason and impact; Recommended rules are discretionary without an explanation solely for non-adoption. Strength or load order does not establish source precedence.
+6. [Required] On an irreconcilable conflict between instructions, stop the affected operation and obtain a user decision; never relax a requirement on your own.
 
 ## 3. CLI contracts
 

@@ -89,22 +89,62 @@ def on_demand_loading(skill, skills_dir, scratch, evidence):
     """Skills load only the requested branch, and each Skill resolves Shared on its own."""
     root = skill.ok("discover", "--install", skills_dir, "--skill", "work")
     check({child["node"] for child in root["children"]} == {"execute", "task"}, "Work root children")
-    nodes = {"work": ["task"]}
+    check(not root["failures"], root["failures"])
+    task = skill.ok("discover", "--install", skills_dir, "--skill", "work", "--node", "task")
+    check(not task["failures"], task["failures"])
+    check({child["node"] for child in task["children"]} ==
+          {"task/programming-language", "task/application", "task/framework", "task/domain"},
+          "Work Task dimensions")
+    execute = skill.ok("discover", "--install", skills_dir, "--skill", "work", "--node", "execute")
+    check(not execute["children"] and not execute["failures"], "Execute must be a leaf")
+    check(not (skills_dir / "work" / "references").exists(), "legacy first-level references")
+
+    common = {"shared:bootstrap.md", "skill(work):instructions/instructions.md"}
+    prefix = "skill(work):instructions/"
+    nodes = ["task/programming-language/java", "task/domain/relational-data"]
+    reference = {"node": nodes[0], "name": "lombok.md"}
+    expected_task = {prefix + "task/instructions.md",
+                     prefix + "task/programming-language/instructions.md",
+                     prefix + nodes[0] + "/instructions.md",
+                     prefix + "task/domain/instructions.md",
+                     prefix + nodes[1] + "/instructions.md"}
+    ref_source = prefix + nodes[0] + "/references/lombok.md"
+    plain = request(schema="skill-resolve-request", selections=[{"skill": "work", "nodes": nodes}])
+    plain_sources = skill.ok("resolve", "--install", skills_dir, "--request", "-", stdin=plain)["sources"]
+    check({item["source"] for item in plain_sources} == common | expected_task,
+          "Task ancestors and independent dimensions; Reference not selected")
+
     wanted = scratch / "resolve-task.json"
-    wanted.write_text(request(schema="skill-resolve-request",
-                              selections=[{"skill": "work", "nodes": nodes["work"]}]), encoding="utf-8")
-    sources = [item["source"] for item in skill.ok("resolve", "--install", skills_dir, "--request", wanted)["sources"]]
-    check("shared:bootstrap.md" in sources and "skill(work):instructions/task/instructions.md" in sources, sources)
-    check(not any("/execute/" in source for source in sources), "an unrequested branch was loaded")
+    wanted.write_text(request(schema="skill-resolve-request", selections=[
+        {"skill": "work", "nodes": nodes, "references": [reference]}]), encoding="utf-8")
+    sources = [item["source"] for item in skill.ok("resolve", "--install", skills_dir,
+                                                   "--request", wanted)["sources"]]
+    expected_task.add(ref_source)
+    check(set(sources) == common | expected_task and len(sources) == len(set(sources)),
+          "Task selected sources, Reference and deduplication")
     evidence["on_demand_sources"] = len(sources)
 
     switched = scratch / "resolve-execute.json"
     switched.write_text(request(schema="skill-resolve-request",
                                 selections=[{"skill": "work", "nodes": ["execute"]}]), encoding="utf-8")
-    skill.ok("switch", "--install", skills_dir, "--active", wanted, "--next", switched)
+    delta = skill.ok("switch", "--install", skills_dir, "--active", wanted, "--next", switched)
+    execute_source = prefix + "execute/instructions.md"
+    check(set(delta["reused"]) == common and set(delta["added"]) == {execute_source}
+          and set(delta["dropped"]) == expected_task, "Task to Execute switch")
+    next_sources = skill.ok("resolve", "--install", skills_dir, "--request", switched)["sources"]
+    check({item["source"] for item in next_sources} == common | {execute_source},
+          "Execute loads no Task sources")
 
-    skill.reject("ancestor_missing", "resolve", "--install", skills_dir, "--request", "-",
-                 stdin=request(schema="skill-resolve-request", selections=[{"skill": "work", "nodes": ["missing"]}]))
+    for removed in ("missing", "execute/programming-language/java", "execute/web",
+                    "task/web", "task/programming-language/java/persistence",
+                    "task/programming-language/java/spring-boot"):
+        skill.reject("ancestor_missing", "resolve", "--install", skills_dir, "--request", "-",
+                     stdin=request(schema="skill-resolve-request",
+                                   selections=[{"skill": "work", "nodes": [removed]}]))
+    skill.reject("undeclared_source", "resolve", "--install", skills_dir, "--request", "-",
+                 stdin=request(schema="skill-resolve-request", selections=[
+                     {"skill": "work", "nodes": [nodes[0]],
+                      "references": [{"node": nodes[0], "name": "swagger.md"}]}]))
 
     # Each Skill is independently activatable with only itself and the shared Shared tree installed.
     for name in ("work", "tooling"):

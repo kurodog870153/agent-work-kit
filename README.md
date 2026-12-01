@@ -37,6 +37,8 @@ $work 為網站新增聯絡表單，送出後顯示成功或失敗訊息，並�
 
 Tooling 是獨立的 Skill，不依賴 Work 或 Global Instructions，可以單獨使用；Work 的操作需要工具規範時，Host 也會動態載入 Tooling。載入 Tooling 不代表授權執行工具。
 
+Work 的 Task 按需組合適用技術規範，將必要限制、決策及驗收標準保存至正式 TASK；Execute 以正式 TASK 為依據自主執行、驗證與記錄，不重新載入 Task 技術指令。Work／Skill CLI 保持正式資料與指令來源的既有責任邊界。
+
 ## 4. 進一步閱讀
 
 1. [AI 維護規範入口](ai-maintainer-instructions/README.md)。

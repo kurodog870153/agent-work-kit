@@ -45,7 +45,11 @@ impl SourceStore for Store {
 
     fn entries(&self, root: &SourceRoot, dir: &str) -> Result<Vec<DirEntry>, SkillError> {
         let root = key(root);
-        let prefix = format!("{dir}/");
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
         let mut found: BTreeMap<String, bool> = BTreeMap::new();
         for (owner, path) in self.0.keys() {
             if *owner != root {
@@ -160,4 +164,87 @@ fn an_invalid_next_set_rejects_the_switch() {
     };
     let text = serde_json::to_string(&envelope).unwrap();
     assert!(text.contains(r#""status":"error""#) && text.contains("missing_frontmatter"));
+}
+
+#[test]
+fn independent_task_dimensions_and_references_leave_context_on_switch() {
+    let mut store = store();
+    let language = format!(
+        "{}\n## References\n\n| Reference | Load condition |\n| --- | --- |\n| extra.md | When applicable |\n",
+        node("語言")
+    );
+    store.put(
+        "work",
+        "instructions/task/language/instructions.md",
+        &language,
+    );
+    store.put(
+        "work",
+        "instructions/task/language/references/extra.md",
+        &node("補充"),
+    );
+    store.put(
+        "work",
+        "instructions/task/domain/instructions.md",
+        &node("領域"),
+    );
+    let mut active = dto(&["task/language", "task/domain"]);
+    active.selections[0]
+        .references
+        .push(skill_model::ReferenceDto {
+            node: "task/language".to_owned(),
+            name: "extra.md".to_owned(),
+        });
+
+    let resolved = resolve(&store, active.clone()).unwrap();
+    let sources: Vec<_> = resolved.sources.iter().map(|s| s.source.as_str()).collect();
+    assert_eq!(
+        sources,
+        [
+            "shared:bootstrap.md",
+            "skill(work):instructions/instructions.md",
+            "skill(work):instructions/task/instructions.md",
+            "skill(work):instructions/task/language/instructions.md",
+            "skill(work):instructions/task/domain/instructions.md",
+            "skill(work):instructions/task/language/references/extra.md",
+        ]
+    );
+
+    let found = discover(&store, "work", "execute").unwrap();
+    assert!(found.children.is_empty() && found.failures.is_empty());
+    let switched = switch(&store, active, dto(&["execute"])).unwrap();
+    assert_eq!(
+        switched.reused,
+        [
+            "shared:bootstrap.md",
+            "skill(work):instructions/instructions.md",
+        ]
+    );
+    assert_eq!(
+        switched.added,
+        ["skill(work):instructions/execute/instructions.md"]
+    );
+    assert_eq!(
+        switched.dropped,
+        [
+            "skill(work):instructions/task/instructions.md",
+            "skill(work):instructions/task/language/instructions.md",
+            "skill(work):instructions/task/domain/instructions.md",
+            "skill(work):instructions/task/language/references/extra.md",
+        ]
+    );
+}
+
+#[test]
+fn full_validation_rejects_references_outside_the_instruction_tree() {
+    let mut store = store();
+    store.put("work", "references/stray.md", &node("補充"));
+    let report = validate(&store).unwrap();
+    assert!(!report.valid);
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|error| error.reason == Reason::BoundaryViolation.code())
+    );
 }
