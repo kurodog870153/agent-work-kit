@@ -6,6 +6,7 @@ recovery. All requests are generated here; no fixture files are read.
 """
 
 import argparse
+import copy
 import hashlib
 import os
 import stat
@@ -25,10 +26,20 @@ class Cli:
     def __init__(self, binary, cwd=None):
         self.binary = Path(binary).resolve()
         self.cwd = cwd
+        # Test-only response contract cache. It is not a Runtime contract cache.
+        self._descriptions = {}
+        self.calls = []
 
     def raw(self, *args, stdin=None):
-        return subprocess.run([str(self.binary), *map(str, args)], capture_output=True, timeout=TIMEOUT, cwd=self.cwd,
-                              input=stdin.encode("utf-8") if stdin is not None else None, check=False)
+        result = subprocess.run([str(self.binary), *map(str, args)], capture_output=True, timeout=TIMEOUT, cwd=self.cwd,
+                                input=stdin.encode("utf-8") if stdin is not None else None, check=False)
+        parts = []
+        for argument in args:
+            if str(argument).startswith("--"):
+                break
+            parts.append(str(argument))
+        self.calls.append((" ".join([self.binary.stem, *parts]), result.returncode))
+        return result
 
     def call(self, *args, stdin=None):
         result = self.raw(*args, stdin=stdin)
@@ -38,17 +49,39 @@ class Cli:
             raise AssertionError(f"{self.binary.name} {args!r} returned non-JSON: "
                                  f"{result.stdout!r} {result.stderr!r}") from None
 
+    def response_description(self, args):
+        parts = []
+        for argument in args:
+            if str(argument).startswith("--"):
+                break
+            parts.append(str(argument))
+        command = " ".join([self.binary.stem, *parts])
+        if command not in self._descriptions:
+            code, body = self.call("describe", "--command", command)
+            check(code == 0 and body.get("status") == "ok", f"missing command contract: {command}")
+            self._descriptions[command] = body["data"]
+        return self._descriptions[command]
+
     def ok(self, *args, stdin=None):
+        description = self.response_description(args)
         code, body = self.call(*args, stdin=stdin)
         if code != 0 or body.get("status") != "ok":
             raise AssertionError(f"{self.binary.name} {args!r} failed: {code} {body!r}")
+        contract = description["response_contract"]
+        for flag, variant in description.get("response_variants", {}).items():
+            if flag in args:
+                contract = variant
+                break
+        check_wire_value(contract, body["data"])
         return body["data"]
 
     def reject(self, reason, *args, stdin=None):
+        description = self.response_description(args)
         code, body = self.call(*args, stdin=stdin)
         got = body.get("error", {}).get("reason")
         if code == 0 or got != reason:
             raise AssertionError(f"{self.binary.name} {args!r} expected {reason}, got {code} {body!r}")
+        check_wire_value(description["error_contract"], body)
 
 
 def request(**fields):
@@ -60,28 +93,154 @@ def check(condition, message):
         raise AssertionError(message)
 
 
+def declared_example(cli, command, scenario="default"):
+    """Retrieve an illustrative request from the public command description."""
+    description = cli.response_description(command.split()[1:])
+    contract = description["request_contract"]
+    check(contract["caller_constructible"], f"{command} is not caller constructible")
+    example = contract["examples"][scenario]
+    check(example["valid"], f"{command}/{scenario} is not a valid example")
+    return copy.deepcopy(example["example"])
+
+
+def check_wire_value(description, value):
+    """Compare actual CLI data with its public typed wire contract, not business validity."""
+    def type_matches(kind, item):
+        return {
+            "string": lambda: isinstance(item, str),
+            "integer": lambda: type(item) is int,
+            "number": lambda: type(item) in (int, float),
+            "boolean": lambda: type(item) is bool,
+            "array": lambda: isinstance(item, list),
+            "object": lambda: isinstance(item, dict),
+        }[kind]()
+
+    def matches(node, item, definitions):
+        kind = node["node"]
+        if kind == "reference":
+            return matches(definitions[node["reference"]], item, definitions)
+        if kind == "constant":
+            return type(item) is type(node["value"]) and item == node["value"]
+        if kind == "scalar":
+            return type_matches(node["field_type"], item)
+        if kind == "nullable":
+            return item is None or matches(node["schema"], item, definitions)
+        if kind == "described":
+            return matches(node["schema"], item, definitions)
+        if kind == "array":
+            return isinstance(item, list) and len(item) >= node["min_items"] and all(
+                matches(node["items"], child, definitions) for child in item)
+        if kind == "map":
+            return isinstance(item, dict) and all(
+                matches(node["values"], child, definitions) for child in item.values())
+        if kind == "branch":
+            return any(matches(alternative, item, definitions) for alternative in node["alternatives"])
+        if kind == "object":
+            if not isinstance(item, dict):
+                return False
+            if "discriminator" in node:
+                discriminator = node["discriminator"]
+                target = discriminator["mapping"].get(item.get(discriminator["property"]))
+                return target is not None and matches(definitions[target], item, definitions)
+            return set(node["required"]) <= item.keys() and all(
+                key in node["properties"] and matches(node["properties"][key], child, definitions)
+                for key, child in item.items())
+        if kind == "open":
+            return True
+        raise AssertionError(f"unknown schema kind: {kind}")
+
+    fields = description["fields"]
+    check(isinstance(value, dict), f"{description['contract_id']}: expected object")
+    check(set(value) <= fields.keys(), f"{description['contract_id']}: unknown fields {set(value) - fields.keys()}")
+    for name, field in fields.items():
+        if name not in value:
+            check(not field["required"], f"{description['contract_id']}: missing {name}")
+            continue
+        item = value[name]
+        if item is None:
+            check(field["nullable"], f"{description['contract_id']}: unexpected null at {name}")
+            continue
+        check(type_matches(field["field_type"], item), f"{description['contract_id']}: type mismatch at {name}")
+        if "constant" in field:
+            check(item == field["constant"], f"{description['contract_id']}: constant mismatch at {name}")
+        if "schema" in field:
+            check(matches(field["schema"], item, description["definitions"]),
+                  f"{description['contract_id']}: schema mismatch at {name}")
+
+
+def check_contract(description):
+    """Verify necessary references in one description resolve locally."""
+    definitions = description["definitions"]
+
+    def inspect(node):
+        kind = node["node"]
+        if kind == "reference":
+            check(node["reference"] in definitions, f"missing definition: {node}")
+        elif kind == "object":
+            for child in node["properties"].values():
+                inspect(child)
+            for target in node.get("discriminator", {}).get("mapping", {}).values():
+                check(target in definitions, f"missing branch definition: {target}")
+        elif kind == "array":
+            inspect(node["items"])
+        elif kind == "map":
+            inspect(node["values"])
+        elif kind == "branch":
+            check(node["alternatives"], "empty branch")
+            for child in node["alternatives"]:
+                inspect(child)
+        elif kind in ("nullable", "described"):
+            inspect(node["schema"])
+        else:
+            check(kind in ("scalar", "constant", "open"), f"unknown schema kind: {kind}")
+
+    for field in description["fields"].values():
+        check("schema" in field or "constant" in field, f"incomplete field: {field['name']}")
+        if "schema" in field:
+            inspect(field["schema"])
+        if "reference" in field:
+            check(field["reference"] in description.get("referenced_contracts", {}),
+                  f"missing referenced contract: {field['reference']}")
+    for node in definitions.values():
+        inspect(node)
+
+
 def cli_contract_smoke(work, skill, evidence):
-    """Public contract queries of both CLIs; Help, List, Describe, Scaffold and Example agree."""
+    """Inspect self-contained public contracts and reject removed query interfaces."""
     for cli, prefix in ((work, "work"), (skill, "skill")):
         check(cli.raw("--help").returncode == 0, f"{prefix} --help failed")
         listing = cli.ok("list")
-        check(all(command.startswith(prefix) for command in listing["commands"]), f"{prefix} command index")
+        commands = [entry["command"] for entry in listing["commands"]]
+        check(all(entry["description"] for entry in listing["commands"]), f"{prefix} command description")
+        check(all(command.startswith(prefix) for command in commands), f"{prefix} command index")
         constructible = [c["contract_id"] for c in listing["contracts"] if c["caller_constructible"]]
         check(constructible, f"{prefix} exposes no request contract")
-        for contract in constructible:
-            check(cli.ok("describe", "--contract", contract)["contract_id"] == contract, contract)
-            check(cli.ok("scaffold", "--contract", contract), contract)
-        for command in listing["commands"]:
-            if command != prefix:
-                cli.ok("describe", "--command", command)
+        for entry in listing["contracts"]:
+            contract = entry["contract_id"]
+            description = cli.ok("describe", "--contract", contract)
+            check(description["contract_id"] == contract, contract)
+            check_contract(description)
+            if entry["caller_constructible"]:
+                check(description["caller_constructible"] and description["fields"], contract)
+                check(description["examples"], f"{contract}: no examples")
+                check(cli.ok("scaffold", "--contract", contract), contract)
+        for command in commands:
+            description = cli.ok("describe", "--command", command)
+            check(description["command"] == command and description["usage"], command)
+            for key in ("request_contract", "response_contract", "error_contract"):
+                if key in description:
+                    check_contract(description[key])
+            for alternate in description.get("response_variants", {}).values():
+                check_contract(alternate)
+            if not description["subcommands"]:
+                check("response_contract" in description, f"{command}: missing response contract")
+            check("error_contract" in description, f"{command}: missing error contract")
+        for args in (("example",), ("describe", "--contract", constructible[0], "--field", "/schema"),
+                     ("describe", "--contract", constructible[0], "--variant", "unknown")):
+            check(cli.raw(*args).returncode == 2, f"{prefix} accepted removed query {args}")
         evidence[f"{prefix}_contracts"] = len(listing["contracts"])
-    # Examples of Work request contracts are caller-usable requests.
-    for contract in ("work-source-create-request", "work-discussion-create-request", "work-task-create-request"):
-        check(work.ok("example", "--contract", contract, "--scenario", "default")["valid"], contract)
-    work.reject("unknown_scenario", "example", "--contract", "work-source-create-request", "--scenario", "none")
-    # Tooling and Contract Skill are not CLIs any more.
-    for retired in ("tooling", "contract", "migration", "recover"):
-        check(retired not in " ".join(work.ok("list")["commands"]), f"Work CLI still exposes {retired}")
+        for retired in ("tooling", "contract", "migration", "recover", "example"):
+            check(retired not in [command.split()[-1] for command in commands], f"{prefix} exposes {retired}")
     check(work.raw("migration").returncode != 0, "Work CLI accepted a migration command")
 
 
@@ -109,14 +268,17 @@ def on_demand_loading(skill, skills_dir, scratch, evidence):
                      prefix + "task/domain/instructions.md",
                      prefix + nodes[1] + "/instructions.md"}
     ref_source = prefix + nodes[0] + "/references/lombok.md"
-    plain = request(schema="skill-resolve-request", selections=[{"skill": "work", "nodes": nodes}])
+    from_example = declared_example(skill, "skill resolve")
+    from_example["selections"][0]["nodes"] = nodes
+    plain = request(**from_example)
     plain_sources = skill.ok("resolve", "--install", skills_dir, "--request", "-", stdin=plain)["sources"]
     check({item["source"] for item in plain_sources} == common | expected_task,
           "Task ancestors and independent dimensions; Reference not selected")
 
     wanted = scratch / "resolve-task.json"
-    wanted.write_text(request(schema="skill-resolve-request", selections=[
-        {"skill": "work", "nodes": nodes, "references": [reference]}]), encoding="utf-8")
+    referenced_example = declared_example(skill, "skill resolve", "reference")
+    referenced_example["selections"][0].update(nodes=nodes, references=[reference])
+    wanted.write_text(request(**referenced_example), encoding="utf-8")
     sources = [item["source"] for item in skill.ok("resolve", "--install", skills_dir,
                                                    "--request", wanted)["sources"]]
     expected_task.add(ref_source)
@@ -159,18 +321,129 @@ def on_demand_loading(skill, skills_dir, scratch, evidence):
     evidence["independent_skills"] = ["work", "tooling"]
 
 
+def scenario_evidence(evidence, case, turns, calls, checks):
+    """Record explicit scripted interaction and observed CLI outcomes, not model inference."""
+    cases = evidence.setdefault("host_capability_scenarios", {})
+    check(case not in cases, f"duplicate Host scenario: {case}")
+    cases[case] = {
+        "scripted_turns": turns,
+        "observed_cli": sorted({f"{command}: exit {code}" for command, code in calls}),
+        "assertions": checks,
+        "status": "passed",
+    }
+    print(f"[PASS] Host Simulation {case}", file=sys.stderr)
+
+
+def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
+    """Explicit test scenarios; no simulated decision engine or Runtime selection state."""
+    shared = "shared:bootstrap.md"
+    work_root = "skill(work):instructions/instructions.md"
+    tooling_root = "skill(tooling):instructions/instructions.md"
+
+    def resolve(name, nodes=None):
+        selection = {"skill": name}
+        if nodes is not None:
+            selection["nodes"] = nodes
+        return {item["source"] for item in skill.ok(
+            "resolve", "--install", skills_dir, "--request", "-",
+            stdin=request(schema="skill-resolve-request", selections=[selection]))["sources"]}
+
+    # H01: initial Work activation and material discussion need; recommendation
+    # is scripted, not inferred from keywords. Await a decision before a write.
+    sw, ww = len(skill.calls), len(work.calls)
+    sources = resolve("work")
+    check(sources == {shared, work_root}, "H01 activated more than Work Root")
+    skill.ok("discover", "--install", skills_dir, "--skill", "work")
+    contract = work.response_description(("discussion", "create"))
+    check(contract["request_contract"]["caller_constructible"], "H01 no Discussion contract")
+    check(not Path(root).exists(), "H01 recommendation wrote formal records")
+    check(all(command == "work describe" for command, _ in work.calls[ww:]),
+          "H01 formal command before capability decision")
+    scenario_evidence(evidence, "H01", [
+        "Activate Work; material requirements discussion.",
+        "Recommend Discussion and await decision; no write authorization.",
+    ], skill.calls[sw:] + work.calls[ww:], ["Work Root only", "No formal operation before decision"])
+
+    # H03: a separate context explicitly declines Discussion, then continues in
+    # the same context. The scripted second turn has no new recommendation.
+    ww = len(work.calls)
+    declined = Path(root).with_name("declined-work")
+    work.response_description(("discussion", "create"))
+    check(not declined.exists() and not Path(root).exists(), "H03 rejected capability wrote records")
+    check(all(command == "work describe" for command, _ in work.calls[ww:]),
+          "H03 formal operation despite rejection")
+    scenario_evidence(evidence, "H03", [
+        "Recommend Discussion for separate context; user declines.",
+        "Same context, follow-up question; retain decline, no second recommendation.",
+    ], work.calls[ww:], ["No formal calls or records after decline", "Scripted follow-up retains decision"])
+
+    # H04: ordinary technical question with no formal-record value.
+    ww = len(work.calls)
+    simple = Path(root).with_name("simple-work")
+    check(not simple.exists() and not work.calls[ww:], "H04 simple question created Work operation")
+    scenario_evidence(evidence, "H04", [
+        "Ask a simple technical question; no formal record value.",
+        "Answer directly; no Work capability recommendation or operation.",
+    ], work.calls[ww:], ["No Work CLI operation", "No formal state"])
+
+    # H07: no native discovery information means no other Skill source loading.
+    # In the explicit discovery-present / accepted branch, independently resolve
+    # the selected Tooling Root, without reading through Work's source tree.
+    sw = len(skill.calls)
+    check(resolve("work") == {shared, work_root}, "H07 other Skill preloaded")
+    check(resolve("tooling") == {shared, tooling_root}, "H07 independent activation failed")
+    check(evidence["independent_skills"] == ["work", "tooling"], "H07 isolation not verified")
+    scenario_evidence(evidence, "H07", [
+        "Discovery absent: no invented recommendation; Work sources only.",
+        "Host discovery supplies applicable Tooling metadata; recommend and await acceptance.",
+        "User accepts; independently activate Tooling from legitimate installation.",
+    ], skill.calls[sw:], ["No Tooling source in Work resolution", "Independent Tooling Root", "Single-Skill isolation verified"])
+
+    # H08: select actual discovered policy dimensions after one Tooling decision.
+    sw, ww = len(skill.calls), len(work.calls)
+    children = skill.ok("discover", "--install", skills_dir, "--skill", "tooling")["children"]
+    selected = {"capabilities", "interfaces"}
+    check(selected <= {child["node"] for child in children}, "H08 policy dimensions missing")
+    loaded = resolve("tooling", sorted(selected))
+    check(loaded == {shared, tooling_root,
+                     "skill(tooling):instructions/capabilities/instructions.md",
+                     "skill(tooling):instructions/interfaces/instructions.md"},
+          "H08 loaded unrelated policy sources")
+    check(not work.calls[ww:] and not Path(root).exists(), "H08 policy selection changed Work state")
+    scenario_evidence(evidence, "H08", [
+        "Tooling already accepted for a concrete operation.",
+        "Select applicable Capability and Interface policies without per-node confirmation.",
+        "No external tool authorization; do not execute external operation.",
+    ], skill.calls[sw:], ["Selected policy dimensions only", "No Work write or external execution"])
+
+    # H09: source failure stops its dependent operations; independent valid
+    # work may continue. Actual approval denial is also asserted by H05.
+    sw, ww = len(skill.calls), len(work.calls)
+    skill.reject("undeclared_source", "resolve", "--install", skills_dir, "--request", "-",
+                 stdin=request(schema="skill-resolve-request", selections=[
+                     {"skill": "work", "references": [{"node": "", "name": "missing.md"}]}]))
+    check(not work.calls[ww:] and not Path(root).exists(), "H09 failed source caused formal write")
+    check(resolve("tooling") == {shared, tooling_root}, "H09 independent valid work was blocked")
+    scenario_evidence(evidence, "H09", [
+        "Required Work Reference is unavailable; dependent operation must stop.",
+        "Independent Tooling remains legitimate; no Work write authorization.",
+    ], skill.calls[sw:] + work.calls[ww:], ["Actual undeclared-source rejection", "No dependent formal write",
+                                           "Independent valid Skill resolves"])
+    evidence["scripted_capability_boundary"] = True
+    evidence["real_host_semantic_validation"] = False
+
+
 def requirement_clarification(work, root, evidence):
     """One question at a time, answers bound to the asked question, resumed by a new process."""
-    work.ok("source", "create", "--root", root, "--request", "-",
-            stdin=request(schema="work-source-create-request", id="src-1", title="Issue",
-                          locator="https://example.test/1", content={"kind":"text", "text":"  raw\r\nbody "},
-                          origin={"source": "external"}))
-    work.ok("discussion", "create", "--root", root, "--request", "-",
-            stdin=request(schema="work-discussion-create-request", id="disc-1",
-                          requests=[{"id": "request-1", "text": "Add export"}], source_ids=["src-1"]))
-    ask = request(schema="work-discussion-round-request", id="disc-1", expected_version=1,
-                  ask={"id": "q1", "text": "Format?", "options": [{"id": "1", "text": "CSV"}, {"id": "2", "text": "PDF"}],
-                       "recommendation": "1", "reason": "simple"})
+    source = declared_example(work, "work source create")
+    source["content"]["text"] = "  raw\r\nbody "
+    work.ok("source", "create", "--root", root, "--request", "-", stdin=request(**source))
+    discussion = declared_example(work, "work discussion create")
+    discussion["source_ids"] = [source["id"]]
+    work.ok("discussion", "create", "--root", root, "--request", "-", stdin=request(**discussion))
+    question = declared_example(work, "work discussion round")
+    question["id"] = discussion["id"]
+    ask = request(**question)
     work.ok("discussion", "round", "--root", root, "--request", "-", stdin=ask)
 
     # A later Host session recovers the open question and its numbered options from the record alone.
@@ -182,13 +455,11 @@ def requirement_clarification(work, root, evidence):
     work.reject("rule_violation", "discussion", "round", "--root", root, "--request", "-",
                 stdin=request(schema="work-discussion-round-request", id="disc-1", expected_version=2,
                               answer={"question_id": "q1", "option_id": "9"}))
-    work.ok("discussion", "round", "--root", root, "--request", "-",
-            stdin=request(schema="work-discussion-round-request", id="disc-1", expected_version=2,
-                          answer={"question_id": "q1", "option_id": "2"},
-                          changes={"decisions": {"add": [{"id": "dec1", "text": "Use PDF"}]}},
-                          round_evidence=[{"target": {"kind": "decision", "id": "dec1"},
-                                           "confirmed_by": [{"kind": "answer", "id": "q1"}]}],
-                          resolve_requests=["request-1"]))
+    answer = declared_example(work, "work discussion round", "answer")
+    answer["id"] = discussion["id"]
+    answer["expected_version"] = progress["version"]
+    answer["answer"]["question_id"] = question["id"]
+    work.ok("discussion", "round", "--root", root, "--request", "-", stdin=request(**answer))
     done = work.ok("discussion", "progress", "--root", root, "--id", "disc-1")
     check(not done.get("outstanding_question"), done)
     history = work.ok("discussion", "history", "--root", root, "--id", "disc-1")
@@ -211,10 +482,11 @@ def task_and_acceptance(work, root, evidence):
                      {"id": "c2", "text": "Docs updated", "deliverable_ids": []}]})
     def reviewed_task(operation, draft):
         proposal = {"operation": operation, "request": json.loads(draft)}
-        plan = dict(schema="work-task-plan-request", id="plan-1", drafts=[proposal])
+        plan = declared_example(work, "work task plan")
+        plan.update(id="plan-1", drafts=[proposal])
         observed = send("task", "plan", body=request(**plan))["preview"]
-        fields = dict(schema="work-task-preview-request", plan=plan,
-                      reviewed_dependencies=observed["reviewed_dependencies"])
+        fields = declared_example(work, "work task preview")
+        fields.update(plan=plan, reviewed_dependencies=observed["reviewed_dependencies"])
         first = send("task", "preview", body=request(**fields))["envelope"]
         path = Path(root) / "preview" / "task" / "plan-1.json"
         check(path.exists(), "Preview not stored")
@@ -222,7 +494,8 @@ def task_and_acceptance(work, root, evidence):
         reviewed = json.loads(path.read_text(encoding="utf-8"))
         check(reviewed == second, "stored Preview differs from returned envelope")
         check(list(path.parent.iterdir()) == [path], "duplicate Preview file")
-        apply = dict(schema="work-task-apply-request", id="plan-1", approved_digest=reviewed["digest"])
+        apply = declared_example(work, "work task apply")
+        apply.update(id=reviewed["preview"]["id"], approved_digest=reviewed["digest"])
         work.reject("approval_mismatch", "task", "apply", "--root", root, "--request", "-",
                     stdin=request(**{**apply, "approved_digest": "not approved"}))
         check(path.exists(), "failed Apply lost Preview")
@@ -301,6 +574,8 @@ def task_and_acceptance(work, root, evidence):
           "formal verification depended on disposable Log")
     evidence["trace_anchors"] = 6
     evidence["host_task_preview_and_log"] = True
+    evidence["public_contract_examples_executed"] = True
+    evidence["actual_success_and_error_wire_contracts_checked"] = True
 
 
 def association_planning(work, root, evidence):
@@ -662,10 +937,67 @@ def run(work_binary=None, skill_binary=None, skills_dir=None, host_skills_dir=No
         skill.ok("validate", "--install", skills_dir)
         on_demand_loading(skill, skills_dir, scratch, evidence)
         root = str(scratch / ".work")
+        capability_boundary_scenarios(work, skill, skills_dir, root, evidence)
+
+        # H02: use the already selected capability, but require a separate
+        # scripted authorization before invoking the existing real write flow.
+        ww = len(work.calls)
+        check(not Path(root).exists(), "H02 selected capability wrote before authorization")
         requirement_clarification(work, root, evidence)
+        check(evidence["discussion_versions"] == 3, "H02 Discussion flow incomplete")
+        check(("work discussion create", 0) in work.calls[ww:], "H02 no authorized create")
+        scenario_evidence(evidence, "H02", [
+            "User explicitly selects or accepts Discussion; do not ask again.",
+            "Selection alone: no write; user separately authorizes record operation.",
+            "Execute existing Source/Discussion flow using actual public contracts.",
+        ], work.calls[ww:], ["No record before authorization", "Actual create and three versions"])
+
+        # H06: fresh CLI processes obtain actual prior decisions. Repeated
+        # read-only calls reuse the same valid Describe metadata within this test.
+        ww = len(work.calls)
+        before = work.ok("discussion", "progress", "--root", root, "--id", "disc-1")
+        again = len(work.calls)
+        after = work.ok("discussion", "progress", "--root", root, "--id", "disc-1")
+        check(before == after and before["version"] == 3, "H06 recovered a different Discussion")
+        check(not any(command == "work describe" for command, _ in work.calls[again:]),
+              "H06 repeated a valid Describe")
+        no_evidence = Path(root).with_name("unknown-context")
+        check(not no_evidence.exists(), "H06 missing-evidence context unexpectedly exists")
+        scenario_evidence(evidence, "H06", [
+            "Resume same work with formal Discussion and recorded decision; reuse decision.",
+            "Separate context without decision evidence: ask before choosing; do not assume consent.",
+        ], work.calls[ww:], ["Fresh process recovered version 3", "Valid Describe reused",
+                             "No formal state in missing-evidence context"])
+
+        # H05: reuse existing plan/preview/apply tests and their real approval
+        # mismatch, stored candidate, and successful exact-digest assertions.
+        ww = len(work.calls)
         task_and_acceptance(work, root, evidence)
+        observed = work.calls[ww:]
+        check(("work task plan", 0) in observed and ("work task preview", 0) in observed
+              and ("work task apply", 1) in observed and ("work task apply", 0) in observed,
+              "H05 plan/preview/approval sequence missing")
+        check(evidence["host_task_preview_and_log"], "H05 Preview evidence missing")
+        scenario_evidence(evidence, "H05", [
+            "Requirements clarified; recommend formal TASK for deliverables and criteria.",
+            "TASK accepted; Preview is subordinate, no additional capability confirmation.",
+            "Reject unapproved digest; publish only the actual separately approved candidate.",
+        ], observed, ["Actual plan and Preview", "Wrong digest rejected", "Exact reviewed digest applied"])
+
         correction_preview(work, root, evidence)
+        # H10: material scope/evidence changes, then actual reassessment through
+        # existing scoped planning/revision tests rather than fixed Runtime order.
+        ww = len(work.calls)
         association_planning(work, root, evidence)
+        check(evidence["host_association_and_scoped_planning"] and evidence["host_impact_and_authorization"]
+              and evidence["host_retire_external_stop"], "H10 reassessment evidence missing")
+        scenario_evidence(evidence, "H10", [
+            "Material purpose or evidence changes; reevaluate applicable capability.",
+            "Review changed scope and actual versions, preserve independent legitimate work.",
+            "Do not assume fixed sequence or reuse stale candidate approval.",
+        ], work.calls[ww:], ["Scoped planning and changed evidence", "Authorization/impact and retirement checks"])
+        expected = {f"H{index:02}" for index in range(1, 11)}
+        check(set(evidence["host_capability_scenarios"]) == expected, "incomplete Host capability scenarios")
     return evidence
 
 

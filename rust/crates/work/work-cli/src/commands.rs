@@ -2,6 +2,10 @@
 //! response contract each command references.
 
 use contract_core::model::{ArgumentAction, CommandArgument, CommandNode, ExclusiveGroup};
+use contract_core::payload::{
+    COMMAND_DESCRIPTION_RESPONSE, CONTRACT_DESCRIPTION_RESPONSE, LIST_RESPONSE, SCAFFOLD_RESPONSE,
+    query_contract_records,
+};
 use contract_core::{ContractResult, DomainResources, Registry};
 use work_model::{
     APPLY_REQUEST_SCHEMA, CORRECTION_LIST_RESPONSE, CORRECTION_PREVIEW_RESPONSE,
@@ -38,6 +42,9 @@ fn command(name: &str, help: &str, arguments: Vec<CommandArgument>) -> CommandNo
         children: Vec::new(),
         request_contract: None,
         response_contract: None,
+        response_variants: Default::default(),
+        preconditions: Vec::new(),
+        side_effects: "No formal data write.".to_owned(),
     }
 }
 
@@ -54,14 +61,20 @@ fn request_argument() -> CommandArgument {
 }
 
 fn id_argument(help: &str) -> CommandArgument {
-    argument("id", true, help)
+    argument(
+        "id",
+        true,
+        &format!(
+            "{help} Non-empty ASCII letters, digits, hyphen or underscore; use the actual record ID."
+        ),
+    )
 }
 
 fn version_argument() -> CommandArgument {
     argument(
         "version",
         false,
-        "Published version; the latest when omitted.",
+        "Positive u32 published version (1 through 4294967295); the latest when omitted.",
     )
 }
 
@@ -75,6 +88,70 @@ fn leaf(
     let mut node = command(name, help, arguments);
     node.request_contract = request.map(str::to_owned);
     node.response_contract = Some(response.to_owned());
+    let (preconditions, side_effects) = match request {
+        Some(SOURCE_CREATE_SCHEMA) => (
+            "Use a new Source ID and actual origin. Supply content or --from-file, never both.",
+            "Publish a Source version.",
+        ),
+        Some(DISCUSSION_CREATE_SCHEMA) => (
+            "Use a new Discussion ID and at least one non-blank original request with unique IDs; linked Sources must exist and be distinct.",
+            "Publish a Discussion version.",
+        ),
+        Some(DISCUSSION_ROUND_SCHEMA) => (
+            "Read current Discussion and exact version. Answer an actual unanswered question; text and request_id are mutually exclusive, and at least one of option_id, text or request_id is required. Use unique item changes, exact round evidence and actual linked Sources. Reopen a closed Discussion first; close only when all questions, pending items and requests are resolved.",
+            "Append one Discussion version.",
+        ),
+        Some(DRAFT_REQUEST_SCHEMA) => (
+            "Target an actual published record version.",
+            "Read and produce a Correction candidate; no formal record write.",
+        ),
+        Some(APPLY_REQUEST_SCHEMA) => (
+            "Review correction preview and use its exact candidate and reviewed version with independent approval.",
+            "Publish a Correction.",
+        ),
+        Some(TASK_PLAN_SCHEMA) => (
+            "Use current pinned Discussion versions and actual selected requirement scopes. Address each TASK once; every selected requirement needs a TASK or an effective formal resolution. New/revised TASKs need nonempty deliverables and criteria, full criterion coverage and an acyclic dependency graph.",
+            "Read canonical plan and observed dependencies; no formal record write.",
+        ),
+        Some(TASK_PREVIEW_SCHEMA) => (
+            "Use task plan's actual reviewed dependencies and expected previous digest or absence.",
+            "Save or replace a working Preview, not formal TASK history.",
+        ),
+        Some(TASK_APPLY_SCHEMA) => (
+            "Review the saved Preview and obtain approval for its exact digest; dependencies must still be compatible.",
+            "Publish TASK versions; clean up Preview only after full success.",
+        ),
+        Some(TASK_COMPLETE_SCHEMA) => (
+            "Read the exact TASK version, current passing Criteria and required prerequisite results.",
+            "Publish TASK completion.",
+        ),
+        Some(EXECUTION_RECORD_SCHEMA) => (
+            "Use actual TASK version, execution result and expected version or absence.",
+            "Publish Execution or append Attempt.",
+        ),
+        Some(TASK_ACCEPTANCE_RECORD_SCHEMA) => (
+            "Use the actual current TASK version and at least one conclusion on a distinct existing criterion; use non-blank evidence and actual completed prerequisite versions.",
+            "Publish TASK Acceptance conclusions.",
+        ),
+        Some(REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA) => (
+            "Use the actual Discussion version, effective scope, non-blank evidence and distinct actual TASK references where applicable.",
+            "Publish Requirement Acceptance conclusion.",
+        ),
+        Some(PLANNING_CONTEXT_SCHEMA) => (
+            "Use actual Discussion references and optional working Preview ID.",
+            "Read planning context.",
+        ),
+        Some(DISCUSSION_ITEM_SCHEMA) => (
+            "Use actual Discussion ID, version and typed selector.",
+            "Read Discussion item.",
+        ),
+        _ => (
+            "Use the actual Work data root and existing IDs or versions where required.",
+            "Read only; no formal record write.",
+        ),
+    };
+    node.preconditions.push(preconditions.to_owned());
+    node.side_effects = side_effects.to_owned();
     node
 }
 
@@ -107,7 +184,7 @@ fn commands() -> CommandNode {
     ]
     .map(str::to_owned)
     .into();
-    let mut scope = argument("scope", false, "Entries to list.");
+    let mut scope = argument("scope", false, "Entries to list; all when omitted.");
     scope.choices = ["all", "commands", "contracts"].map(str::to_owned).into();
     let mut branch = argument("branch", false, "Branch selection as <pointer>=<variant>.");
     branch.action = ArgumentAction::Append;
@@ -392,7 +469,7 @@ fn commands() -> CommandNode {
         {
             let mut describe = command(
                 "describe",
-                "Describe one command, contract or contract field.",
+                "Describe one command or contract completely.",
                 vec![
                     argument(
                         "command",
@@ -400,12 +477,6 @@ fn commands() -> CommandNode {
                         "Command path, such as \"work source create\".",
                     ),
                     argument("contract", false, "Contract identifier."),
-                    argument(
-                        "field",
-                        false,
-                        "RFC 6901 field pointer inside the contract.",
-                    ),
-                    argument("variant", false, "Branch variant of the field."),
                 ],
             );
             describe.exclusive_groups = vec![ExclusiveGroup {
@@ -419,15 +490,24 @@ fn commands() -> CommandNode {
             "Derive the structural scaffold of a request contract.",
             vec![argument("contract", true, "Contract identifier."), branch],
         ),
-        command(
-            "example",
-            "Show a declared example of a contract.",
-            vec![
-                argument("contract", true, "Contract identifier."),
-                argument("scenario", true, "Example scenario name."),
-            ],
-        ),
     ];
+    for child in &mut root.children {
+        match child.name.as_str() {
+            "list" => child.response_contract = Some(LIST_RESPONSE.to_owned()),
+            "describe" => {
+                child.response_contract = Some(COMMAND_DESCRIPTION_RESPONSE.to_owned());
+                child.response_variants.insert(
+                    "--contract".to_owned(),
+                    CONTRACT_DESCRIPTION_RESPONSE.to_owned(),
+                );
+            }
+            "scaffold" => {
+                child.response_contract = Some(SCAFFOLD_RESPONSE.to_owned());
+                child.preconditions.push("Use a caller-constructible contract; unresolved paths are not business values.".to_owned());
+            }
+            _ => {}
+        }
+    }
     root
 }
 
@@ -436,7 +516,10 @@ pub fn registry() -> ContractResult<Registry> {
     Registry::build(DomainResources {
         domain: DOMAIN.to_owned(),
         root_commands: vec![commands()],
-        contracts: contract_records(),
+        contracts: contract_records()
+            .into_iter()
+            .chain(query_contract_records())
+            .collect(),
         examples: contract_examples(),
     })
 }

@@ -76,6 +76,9 @@ fn command(name: &str) -> CommandNode {
         children: Vec::new(),
         request_contract: None,
         response_contract: None,
+        response_variants: Default::default(),
+        preconditions: Vec::new(),
+        side_effects: String::new(),
     }
 }
 
@@ -91,7 +94,10 @@ fn resources() -> DomainResources {
             "default".to_owned(),
             Example {
                 valid: true,
-                example: ContractValue::String("x".to_owned()),
+                example: ContractValue::Object(BTreeMap::from([(
+                    "schema".to_owned(),
+                    ContractValue::String("demo-request".to_owned()),
+                )])),
             },
         )]),
     );
@@ -118,7 +124,15 @@ fn a_valid_registry_indexes_commands_contracts_and_examples() {
     assert_eq!(registry.root_commands().count(), 1);
     assert_eq!(registry.scenarios("demo-request"), ["default"]);
     let listed = query::list(&registry, ListScope::All, None);
-    assert_eq!(listed.commands, ["demo", "demo read"]);
+    assert_eq!(
+        listed
+            .commands
+            .iter()
+            .map(|entry| entry.command.as_str())
+            .collect::<Vec<_>>(),
+        ["demo", "demo read"]
+    );
+    assert_eq!(listed.commands[1].description, "read help");
     assert_eq!(listed.contracts.len(), 1);
     assert!(
         query::list(&registry, ListScope::Contracts, None)
@@ -237,26 +251,11 @@ fn queries_report_unknown_targets_with_stable_reasons() {
         failure(query::describe_command(&registry, "nope").unwrap_err()),
         "unknown_command"
     );
-    assert_eq!(
-        failure(query::example_query(&registry, "nope", "default").unwrap_err()),
-        "unknown_contract_id"
-    );
-    assert_eq!(
-        failure(query::example_query(&registry, "demo-request", "nope").unwrap_err()),
-        "unknown_scenario"
-    );
-    assert_eq!(
-        failure(query::describe_field(&registry, "demo-request", "/ghost", None).unwrap_err()),
-        "unknown_field"
-    );
-    assert!(query::example_query(&registry, "demo-request", "default").is_ok());
-    assert_eq!(
-        query::describe_command(&registry, "demo read")
-            .unwrap()
-            .request_contract
-            .as_deref(),
-        Some("demo-request")
-    );
+    let described = query::describe_command(&registry, "demo read").unwrap();
+    let request = described.request_contract.expect("request contract");
+    assert_eq!(request.contract_id, "demo-request");
+    assert!(request.examples.contains_key("default"));
+    assert!(request.fields.contains_key("schema"));
 }
 
 fn branching_record() -> ContractRecord {
@@ -367,25 +366,18 @@ fn scaffold_refuses_generated_and_non_constructible_contracts() {
 }
 
 #[test]
-fn field_description_exposes_variants_and_rejects_bad_selection() {
+fn complete_description_includes_variant_definitions() {
     let registry = branching_registry();
-    let data = query::describe_field(&registry, "branching", "/command", None).unwrap();
-    assert_eq!(data.discriminator.as_deref(), Some("kind"));
-    assert_eq!(data.variants, ["a"]);
-    let chosen = query::describe_field(&registry, "branching", "/command", Some("a")).unwrap();
-    assert_eq!(chosen.variant.as_deref(), Some("a"));
-    assert_eq!(
-        query::describe_field(&registry, "branching", "/command", Some("zzz"))
-            .unwrap_err()
-            .reason(),
-        "unknown_variant"
-    );
-    assert_eq!(
-        query::describe_field(&registry, "branching", "/schema", Some("a"))
-            .unwrap_err()
-            .reason(),
-        "variant_not_applicable"
-    );
+    let data = query::describe_contract(&registry, "branching").unwrap();
+    let SchemaNode::Object {
+        discriminator: Some(discriminator),
+        ..
+    } = data.fields["command"].schema.as_ref().unwrap()
+    else {
+        panic!("expected discriminator")
+    };
+    assert_eq!(discriminator.property, "kind");
+    assert!(data.definitions.contains_key(&discriminator.mapping["a"]));
 }
 
 #[test]
@@ -401,4 +393,138 @@ fn clap_tree_matches_the_declared_command_tree() {
             .is_err()
     );
     assert!(tree.try_get_matches_from(["demo"]).is_err());
+}
+
+#[test]
+fn duplicate_contract_ids_and_invalid_declared_examples_are_rejected() {
+    let mut value = resources();
+    value.contracts.push(value.contracts[0].clone());
+    assert_eq!(reason(Registry::build(value)), "duplicate_contract_id");
+    let mut value = resources();
+    value
+        .examples
+        .get_mut("demo-request")
+        .unwrap()
+        .get_mut("default")
+        .unwrap()
+        .example = ContractValue::Object(BTreeMap::new());
+    assert_eq!(reason(Registry::build(value)), "invalid_contract_example");
+}
+
+#[test]
+fn nested_definition_references_are_validated_even_when_not_immediately_used() {
+    let mut value = resources();
+    value.contracts[0].definitions.insert(
+        "broken".to_owned(),
+        SchemaNode::Reference {
+            reference: "missing".to_owned(),
+        },
+    );
+    assert_eq!(reason(Registry::build(value)), "missing_schema_definition");
+}
+
+#[test]
+fn field_type_and_nullability_must_match_the_schema() {
+    let mut value = resources();
+    value.contracts[0].description.fields[1].schema = Some(SchemaNode::Scalar {
+        field_type: FieldType::Integer,
+        constraint: String::new(),
+    });
+    assert_eq!(reason(Registry::build(value)), "field_type_mismatch");
+
+    let mut value = resources();
+    value.contracts[0].description.fields[1].schema = Some(SchemaNode::Nullable {
+        schema: Box::new(SchemaNode::Scalar {
+            field_type: FieldType::String,
+            constraint: String::new(),
+        }),
+    });
+    assert_eq!(reason(Registry::build(value)), "field_nullability_mismatch");
+
+    let mut value = resources();
+    value.contracts[0].description.fields[1].constant = Some(ContractValue::Integer(1));
+    assert_eq!(reason(Registry::build(value)), "field_type_mismatch");
+}
+
+#[test]
+fn recursive_objects_are_legal_but_cyclic_aliases_are_not() {
+    let mut value = resources();
+    value
+        .contracts
+        .extend(contract_core::payload::query_contract_records());
+    assert!(Registry::build(value).is_ok());
+
+    let mut value = resources();
+    value.contracts[0].definitions.insert(
+        "loop".to_owned(),
+        SchemaNode::Reference {
+            reference: "loop".to_owned(),
+        },
+    );
+    assert_eq!(reason(Registry::build(value)), "cyclic_schema_alias");
+}
+
+#[test]
+fn wire_validation_checks_required_fields_and_types_without_business_validation() {
+    let registry = Registry::build(resources()).unwrap();
+    let valid = ContractValue::Object(BTreeMap::from([(
+        "schema".to_owned(),
+        ContractValue::String("demo-request".to_owned()),
+    )]));
+    assert!(contract_core::validation::validate_value(&registry, "demo-request", &valid).is_ok());
+    assert_eq!(
+        contract_core::validation::validate_value(
+            &registry,
+            "demo-request",
+            &ContractValue::Object(BTreeMap::new()),
+        )
+        .unwrap_err()
+        .reason(),
+        "contract_value_mismatch"
+    );
+}
+
+#[test]
+fn discriminator_targets_must_use_exact_definition_keys() {
+    let mut record = branching_record();
+    let Some(SchemaNode::Object {
+        discriminator: Some(discriminator),
+        ..
+    }) = &mut record.description.fields[1].schema
+    else {
+        panic!("expected discriminator");
+    };
+    discriminator
+        .mapping
+        .insert("a".to_owned(), "#/variant-a".to_owned());
+    assert_eq!(
+        reason(Registry::build(DomainResources {
+            domain: "demo".to_owned(),
+            root_commands: Vec::new(),
+            contracts: vec![record],
+            examples: BTreeMap::new(),
+        })),
+        "missing_schema_definition"
+    );
+    let registry = branching_registry();
+    let described = query::describe_contract(&registry, "branching").unwrap();
+    assert!(described.definitions.contains_key("variant-a"));
+    assert!(query::scaffold_query(&registry, "branching", &["/command=a".to_owned()]).is_ok());
+    let value = ContractValue::Object(BTreeMap::from([
+        (
+            "schema".to_owned(),
+            ContractValue::String("branching".to_owned()),
+        ),
+        (
+            "command".to_owned(),
+            ContractValue::Object(BTreeMap::from([
+                ("kind".to_owned(), ContractValue::String("a".to_owned())),
+                (
+                    "value".to_owned(),
+                    ContractValue::String("value".to_owned()),
+                ),
+            ])),
+        ),
+    ]));
+    assert!(contract_core::validation::validate_value(&registry, "branching", &value).is_ok());
 }

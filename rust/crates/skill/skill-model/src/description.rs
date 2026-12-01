@@ -1,5 +1,4 @@
-//! Public contract descriptions of the Skill CLI: schema identity and field
-//! descriptions. The command tree lives in `skill-cli`.
+//! Public contract descriptions owned by the Skill model.
 
 use std::collections::BTreeMap;
 
@@ -8,40 +7,103 @@ use contract_core::model::{
     SchemaNode,
 };
 
-/// Domain name served by the Skill CLI.
-pub const DOMAIN: &str = "skill";
-
 pub const RESOLVE_REQUEST: &str = "skill-resolve-request";
 pub const DISCOVER_RESPONSE: &str = "skill-discover-response";
 pub const RESOLVE_RESPONSE: &str = "skill-resolve-response";
 pub const SWITCH_RESPONSE: &str = "skill-switch-response";
 pub const VALIDATE_RESPONSE: &str = "skill-validate-response";
 
-const SELECTION: &str = "selection";
+pub const DOMAIN: &str = "skill";
 
-fn field(name: &str, field_type: FieldType, required: bool) -> FieldDescription {
-    FieldDescription {
-        name: name.to_owned(),
+fn scalar(field_type: FieldType, constraint: &str) -> SchemaNode {
+    SchemaNode::Scalar {
         field_type,
-        nullable: false,
-        required,
-        reference: None,
-        constant: None,
-        schema: None,
+        constraint: constraint.to_owned(),
     }
 }
 
-fn record(id: &str, kind: ContractKind, mut fields: Vec<FieldDescription>) -> ContractRecord {
-    fields.insert(0, {
-        let mut schema = field("schema", FieldType::String, true);
-        schema.constant = Some(ContractValue::String(id.to_owned()));
-        schema
-    });
+fn reference(name: &str) -> SchemaNode {
+    SchemaNode::Reference {
+        reference: name.to_owned(),
+    }
+}
+
+fn array(items: SchemaNode) -> SchemaNode {
+    SchemaNode::Array {
+        items: Box::new(items),
+        min_items: 0,
+    }
+}
+
+fn nullable(schema: SchemaNode) -> SchemaNode {
+    SchemaNode::Nullable {
+        schema: Box::new(schema),
+    }
+}
+
+fn described(schema: SchemaNode, description: &str) -> SchemaNode {
+    SchemaNode::Described {
+        schema: Box::new(schema),
+        description: description.to_owned(),
+    }
+}
+
+fn constant(value: &str) -> SchemaNode {
+    SchemaNode::Constant {
+        value: ContractValue::String(value.to_owned()),
+    }
+}
+
+fn object(fields: Vec<(&str, bool, SchemaNode)>) -> SchemaNode {
+    SchemaNode::Object {
+        required: fields
+            .iter()
+            .filter(|(_, required, _)| *required)
+            .map(|(name, _, _)| (*name).to_owned())
+            .collect(),
+        properties: fields
+            .into_iter()
+            .map(|(name, _, schema)| (name.to_owned(), schema))
+            .collect(),
+        discriminator: None,
+    }
+}
+
+fn record(
+    id: &str,
+    kind: ContractKind,
+    fields: Vec<(&str, FieldType, bool, bool, SchemaNode)>,
+    definitions: &BTreeMap<String, SchemaNode>,
+) -> ContractRecord {
+    let fields: Vec<_> = fields
+        .into_iter()
+        .map(|(name, field_type, required, nullable, schema)| {
+            let (constant, schema) = match schema {
+                SchemaNode::Constant { value } => (Some(value), None),
+                other => (None, Some(other)),
+            };
+            FieldDescription {
+                name: name.to_owned(),
+                field_type,
+                required,
+                nullable,
+                reference: None,
+                constant,
+                schema,
+            }
+        })
+        .collect();
+    let mut selected = BTreeMap::new();
+    for field in &fields {
+        if let Some(schema) = &field.schema {
+            schema.collect_definitions(definitions, &mut selected);
+        }
+    }
     let names = |keep: bool| {
         fields
             .iter()
-            .filter(|item| item.required == keep)
-            .map(|item| item.name.clone())
+            .filter(|field| field.required == keep)
+            .map(|field| field.name.clone())
             .collect::<Vec<_>>()
     };
     ContractRecord {
@@ -51,75 +113,309 @@ fn record(id: &str, kind: ContractKind, mut fields: Vec<FieldDescription>) -> Co
             caller_constructible: kind == ContractKind::SemanticRequest,
             required: names(true),
             optional: names(false),
-            canonical_order: fields.iter().map(|item| item.name.clone()).collect(),
+            canonical_order: fields.iter().map(|field| field.name.clone()).collect(),
             fields,
             example: None,
         },
-        definitions: BTreeMap::new(),
+        definitions: selected,
     }
 }
 
-fn resolve_request() -> ContractRecord {
-    let mut selections = field("selections", FieldType::Array, true);
-    selections.schema = Some(SchemaNode::Array {
-        items: Box::new(SchemaNode::Reference {
-            reference: SELECTION.to_owned(),
-        }),
-        min_items: 1,
-    });
-    let mut value = record(
-        RESOLVE_REQUEST,
-        ContractKind::SemanticRequest,
-        vec![selections, field("modules", FieldType::Array, false)],
-    );
-    value.definitions.insert(
-        SELECTION.to_owned(),
-        SchemaNode::Object {
-            required: vec!["skill".to_owned()],
-            properties: BTreeMap::from([
-                ("skill".to_owned(), SchemaNode::Open),
-                ("nodes".to_owned(), SchemaNode::Open),
-                ("references".to_owned(), SchemaNode::Open),
+fn definitions() -> BTreeMap<String, SchemaNode> {
+    BTreeMap::from([
+        (
+            "SelectionDto".to_owned(),
+            object(vec![
+                (
+                    "skill",
+                    true,
+                    described(
+                        scalar(FieldType::String, ""),
+                        "Use the actual activated Skill name in lower kebab-case; select each Skill at most once.",
+                    ),
+                ),
+                (
+                    "nodes",
+                    false,
+                    described(
+                        array(scalar(FieldType::String, "")),
+                        "Use actual discovered lower kebab-case slash-separated node paths. An empty nodes list selects the Root. No absolute paths or traversal.",
+                    ),
+                ),
+                (
+                    "references",
+                    false,
+                    described(
+                        array(reference("ReferenceDto")),
+                        "Use declared applicable References of the selected node and legitimate source; do not invent names or traverse outside the Skill.",
+                    ),
+                ),
             ]),
-            discriminator: None,
-        },
-    );
-    value
-}
-
-fn response(id: &str, fields: &[(&str, FieldType)]) -> ContractRecord {
-    record(
-        id,
-        ContractKind::Response,
-        fields
-            .iter()
-            .map(|(name, field_type)| field(name, *field_type, true))
-            .collect(),
-    )
+        ),
+        (
+            "ReferenceDto".to_owned(),
+            object(vec![
+                (
+                    "node",
+                    true,
+                    scalar(
+                        FieldType::String,
+                        "Actual selected node or ancestor; empty for Root.",
+                    ),
+                ),
+                (
+                    "name",
+                    true,
+                    scalar(
+                        FieldType::String,
+                        "Actual Reference filename declared by that node.",
+                    ),
+                ),
+            ]),
+        ),
+        (
+            "ChildData".to_owned(),
+            object(vec![
+                ("node", true, scalar(FieldType::String, "")),
+                ("name", true, scalar(FieldType::String, "")),
+                ("description", true, scalar(FieldType::String, "")),
+                ("tags", true, array(scalar(FieldType::String, ""))),
+            ]),
+        ),
+        (
+            "Diagnostic".to_owned(),
+            object(vec![
+                ("location", false, nullable(scalar(FieldType::String, ""))),
+                ("expected", false, nullable(scalar(FieldType::String, ""))),
+                ("hint", false, nullable(scalar(FieldType::String, ""))),
+            ]),
+        ),
+        (
+            "ErrorData".to_owned(),
+            object(vec![
+                ("reason", true, scalar(FieldType::String, "")),
+                ("message", true, scalar(FieldType::String, "")),
+                ("source", false, nullable(scalar(FieldType::String, ""))),
+                (
+                    "scope",
+                    false,
+                    nullable(SchemaNode::Branch {
+                        alternatives: [
+                            crate::FailureScope::SharedBootstrap,
+                            crate::FailureScope::RootOrAncestor,
+                            crate::FailureScope::Branch,
+                        ]
+                        .into_iter()
+                        .map(|scope| constant(scope.code()))
+                        .collect(),
+                    }),
+                ),
+                ("selection", false, nullable(scalar(FieldType::String, ""))),
+                ("diagnostic", false, nullable(reference("Diagnostic"))),
+            ]),
+        ),
+        (
+            "SourceData".to_owned(),
+            object(vec![
+                ("source", true, scalar(FieldType::String, "")),
+                ("id", true, scalar(FieldType::String, "")),
+                ("kind", true, scalar(FieldType::String, "")),
+            ]),
+        ),
+    ])
 }
 
 /// Every public contract of the Skill CLI.
 pub fn contract_records() -> Vec<ContractRecord> {
-    use FieldType::{Array, Boolean, String};
+    let definitions = definitions();
     vec![
-        resolve_request(),
-        response(
-            DISCOVER_RESPONSE,
-            &[
-                ("skill", String),
-                ("node", String),
-                ("children", Array),
-                ("failures", Array),
+        record(
+            "skill-error-response",
+            ContractKind::Envelope,
+            vec![
+                ("status", FieldType::String, true, false, constant("error")),
+                (
+                    "error",
+                    FieldType::Object,
+                    true,
+                    false,
+                    reference("ErrorData"),
+                ),
             ],
+            &definitions,
         ),
-        response(RESOLVE_RESPONSE, &[("sources", Array)]),
-        response(
+        record(
+            RESOLVE_REQUEST,
+            ContractKind::SemanticRequest,
+            vec![
+                (
+                    "schema",
+                    FieldType::String,
+                    true,
+                    false,
+                    constant(RESOLVE_REQUEST),
+                ),
+                (
+                    "selections",
+                    FieldType::Array,
+                    true,
+                    false,
+                    described(
+                        SchemaNode::Array {
+                            items: Box::new(reference("SelectionDto")),
+                            min_items: 1,
+                        },
+                        "Select at least one applicable Skill from the valid installation; no duplicate Skill selections. Resolve validates complete ancestor chains and sources.",
+                    ),
+                ),
+                (
+                    "modules",
+                    FieldType::Array,
+                    false,
+                    false,
+                    described(
+                        array(scalar(FieldType::String, "")),
+                        "Use only declared applicable Shared modules, by their actual names.",
+                    ),
+                ),
+            ],
+            &definitions,
+        ),
+        record(
+            DISCOVER_RESPONSE,
+            ContractKind::Response,
+            vec![
+                (
+                    "schema",
+                    FieldType::String,
+                    true,
+                    false,
+                    constant(DISCOVER_RESPONSE),
+                ),
+                (
+                    "skill",
+                    FieldType::String,
+                    true,
+                    false,
+                    described(
+                        scalar(FieldType::String, ""),
+                        "Use the actual activated Skill name.",
+                    ),
+                ),
+                (
+                    "node",
+                    FieldType::String,
+                    true,
+                    false,
+                    scalar(FieldType::String, ""),
+                ),
+                (
+                    "children",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(reference("ChildData")),
+                ),
+                (
+                    "failures",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(reference("ErrorData")),
+                ),
+            ],
+            &definitions,
+        ),
+        record(
+            RESOLVE_RESPONSE,
+            ContractKind::Response,
+            vec![
+                (
+                    "schema",
+                    FieldType::String,
+                    true,
+                    false,
+                    constant(RESOLVE_RESPONSE),
+                ),
+                (
+                    "sources",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(reference("SourceData")),
+                ),
+            ],
+            &definitions,
+        ),
+        record(
             SWITCH_RESPONSE,
-            &[("reused", Array), ("added", Array), ("dropped", Array)],
+            ContractKind::Response,
+            vec![
+                (
+                    "schema",
+                    FieldType::String,
+                    true,
+                    false,
+                    constant(SWITCH_RESPONSE),
+                ),
+                (
+                    "reused",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(scalar(FieldType::String, "")),
+                ),
+                (
+                    "added",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(scalar(FieldType::String, "")),
+                ),
+                (
+                    "dropped",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(scalar(FieldType::String, "")),
+                ),
+            ],
+            &definitions,
         ),
-        response(
+        record(
             VALIDATE_RESPONSE,
-            &[("valid", Boolean), ("checked", Array), ("failures", Array)],
+            ContractKind::Response,
+            vec![
+                (
+                    "schema",
+                    FieldType::String,
+                    true,
+                    false,
+                    constant(VALIDATE_RESPONSE),
+                ),
+                (
+                    "valid",
+                    FieldType::Boolean,
+                    true,
+                    false,
+                    scalar(FieldType::Boolean, ""),
+                ),
+                (
+                    "checked",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(scalar(FieldType::String, "")),
+                ),
+                (
+                    "failures",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(reference("ErrorData")),
+                ),
+            ],
+            &definitions,
         ),
     ]
 }

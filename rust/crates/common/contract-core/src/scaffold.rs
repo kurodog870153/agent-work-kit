@@ -30,10 +30,14 @@ pub fn derive(
     let mut builder = Builder::default();
     let mut object = BTreeMap::new();
     for field in &record.description.fields {
-        if !field.required {
+        let pointer = format!("/{}", encode_segment(&field.name));
+        if !field.required
+            && !branches
+                .keys()
+                .any(|path| path == &pointer || path.starts_with(&format!("{pointer}/")))
+        {
             continue;
         }
-        let pointer = format!("/{}", encode_segment(&field.name));
         let value = if let Some(constant) = &field.constant {
             constant.clone()
         } else if let Some(schema) = &field.schema {
@@ -50,7 +54,7 @@ pub fn derive(
         if !builder.used.contains(pointer) {
             return Err(ContractError::new(
                 "invalid_branch",
-                format!("Branch is unknown or its parent was not selected: {pointer}"),
+                "Branch is unknown or its parent was not selected.",
             ));
         }
     }
@@ -87,19 +91,72 @@ impl Builder {
                 self.node(target, record, pointer, branches, depth + 1)
             }
             SchemaNode::Constant { value } => Ok(value.clone()),
-            SchemaNode::Open => {
+            SchemaNode::Nullable { schema } | SchemaNode::Described { schema, .. } => {
+                self.node(schema, record, pointer, branches, depth + 1)
+            }
+            SchemaNode::Scalar { .. } | SchemaNode::Map { .. } | SchemaNode::Open => {
                 self.unresolved.insert(pointer.to_owned());
                 Ok(ContractValue::Null)
             }
-            SchemaNode::Array { min_items, .. } if *min_items == 0 => {
-                Ok(ContractValue::Array(Vec::new()))
-            }
-            SchemaNode::Array { .. } => {
-                self.unresolved.insert(pointer.to_owned());
-                Ok(ContractValue::Null)
+            SchemaNode::Array { items, min_items } => {
+                let prefix = format!("{pointer}/");
+                let mut indices = BTreeSet::new();
+                for path in branches
+                    .keys()
+                    .filter_map(|path| path.strip_prefix(&prefix))
+                {
+                    let index = path.split('/').next().unwrap_or_default();
+                    let index = index.parse::<usize>().map_err(|_| {
+                        ContractError::new(
+                            "invalid_branch",
+                            format!("Expected array index at {pointer}"),
+                        )
+                    })?;
+                    indices.insert(index);
+                }
+                if indices.iter().copied().ne(0..indices.len()) {
+                    return Err(ContractError::new(
+                        "invalid_branch",
+                        format!("Array branch indices must start at zero without gaps: {pointer}"),
+                    ));
+                }
+                if indices.is_empty() && *min_items > 0 {
+                    self.unresolved.insert(pointer.to_owned());
+                    return Ok(ContractValue::Null);
+                }
+                let mut values = Vec::new();
+                for index in indices {
+                    values.push(self.node(
+                        items,
+                        record,
+                        &format!("{pointer}/{index}"),
+                        branches,
+                        depth + 1,
+                    )?);
+                }
+                if (values.len() as u64) < *min_items {
+                    self.unresolved.insert(pointer.to_owned());
+                }
+                Ok(ContractValue::Array(values))
             }
             SchemaNode::Branch { alternatives } => {
-                self.node(&alternatives[0], record, pointer, branches, depth + 1)
+                if let Some(variant) = branches.get(pointer) {
+                    let selected = alternatives.iter().find(|node| match node {
+                        SchemaNode::Constant { value } => value.as_str() == Some(variant.as_str()),
+                        SchemaNode::Object { properties, .. } => properties.values().any(|node| {
+                            matches!(node, SchemaNode::Constant { value } if value.as_str() == Some(variant.as_str()))
+                        }),
+                        _ => false,
+                    }).ok_or_else(|| ContractError::new(
+                        "unknown_variant",
+                        format!("Unknown variant at {pointer}"),
+                    ))?;
+                    self.used.insert(pointer.to_owned());
+                    self.node(selected, record, pointer, branches, depth + 1)
+                } else {
+                    self.unresolved.insert(pointer.to_owned());
+                    Ok(ContractValue::Null)
+                }
             }
             SchemaNode::Object {
                 required,
@@ -116,7 +173,7 @@ impl Builder {
                     let reference = discriminator.mapping.get(variant).ok_or_else(|| {
                         ContractError::new(
                             "unknown_variant",
-                            format!("Unknown variant at {pointer}: {variant}"),
+                            format!("Unknown variant at {pointer}"),
                         )
                     })?;
                     self.used.insert(pointer.to_owned());
@@ -129,14 +186,15 @@ impl Builder {
                     return self.node(target, record, pointer, branches, depth + 1);
                 }
                 let mut object = BTreeMap::new();
-                for name in required {
-                    let child = properties.get(name).ok_or_else(|| {
-                        ContractError::new(
-                            "missing_schema_property",
-                            format!("Missing required property: {name}"),
-                        )
-                    })?;
+                for (name, child) in properties {
                     let path = format!("{pointer}/{}", encode_segment(name));
+                    if !required.contains(name)
+                        && !branches.keys().any(|branch| {
+                            branch == &path || branch.starts_with(&format!("{path}/"))
+                        })
+                    {
+                        continue;
+                    }
                     object.insert(
                         name.clone(),
                         self.node(child, record, &path, branches, depth + 1)?,
@@ -185,18 +243,6 @@ pub fn decode_pointer(pointer: &str) -> ContractResult<Vec<String>> {
             Ok(decoded)
         })
         .collect()
-}
-
-/// Resolve `pointer` against a schema node inside the record's definitions.
-pub fn resolve<'a>(schema: &'a SchemaNode, tokens: &[String]) -> Option<&'a SchemaNode> {
-    let mut current = schema;
-    for token in tokens {
-        match current {
-            SchemaNode::Object { properties, .. } => current = properties.get(token)?,
-            _ => return None,
-        }
-    }
-    Some(current)
 }
 
 #[cfg(test)]

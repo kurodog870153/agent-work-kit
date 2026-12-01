@@ -27,10 +27,9 @@ fn the_cli_serializes_model_envelopes_and_maps_errors_at_the_entry_boundary() {
 
     let work = work_failure(&WorkError::new(Reason::ApprovalMismatch, "not approved"));
     assert_eq!(work.code, FAILED);
-    assert_eq!(
-        work.stdout,
-        "{\n  \"status\": \"error\",\n  \"error\": {\n    \"reason\": \"approval_mismatch\",\n    \"message\": \"not approved\"\n  }\n}\n"
-    );
+    assert!(work.stdout.contains("\"reason\": \"approval_mismatch\""));
+    assert!(work.stdout.contains("\"message\": \"not approved\""));
+    assert!(work.stdout.contains("Review the exact current candidate"));
 
     let contract = contract_failure(&contract_core::ContractError::new(
         "contract_not_found",

@@ -122,7 +122,9 @@ impl std::fmt::Display for ModelError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyId => formatter.write_str("record ID must not be empty"),
-            Self::InvalidId(value) => write!(formatter, "invalid record ID: {value}"),
+            Self::InvalidId(_) => formatter.write_str(
+                "invalid record ID: expected non-empty ASCII letters, digits, hyphen or underscore",
+            ),
             Self::EmptyText(field) => write!(formatter, "required text is empty: {field}"),
         }
     }

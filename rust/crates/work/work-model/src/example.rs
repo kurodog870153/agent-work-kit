@@ -104,7 +104,7 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
             )]),
         )
     };
-    BTreeMap::from([
+    let mut examples = BTreeMap::from([
         sample(
             SOURCE_CREATE_SCHEMA,
             object(vec![
@@ -325,5 +325,217 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
                 ("reviewed_target_version", ContractValue::Integer(1)),
             ]),
         ),
-    ])
+    ]);
+
+    fn variant(
+        examples: &mut BTreeMap<String, BTreeMap<String, Example>>,
+        id: &str,
+        name: &str,
+        changes: Vec<(&str, ContractValue)>,
+        omit: &[&str],
+    ) {
+        let ContractValue::Object(mut fields) = examples[id]["default"].example.clone() else {
+            unreachable!("request example must be an object");
+        };
+        for (key, value) in changes {
+            fields.insert(key.to_owned(), value);
+        }
+        for field in omit {
+            fields.remove(*field);
+        }
+        examples.get_mut(id).expect("declared contract").insert(
+            name.to_owned(),
+            Example {
+                valid: true,
+                example: ContractValue::Object(fields),
+            },
+        );
+    }
+
+    variant(
+        &mut examples,
+        SOURCE_CREATE_SCHEMA,
+        "binary",
+        vec![(
+            "content",
+            object(vec![
+                ("kind", text("binary")),
+                (
+                    "bytes",
+                    ContractValue::Array(vec![
+                        ContractValue::Integer(0),
+                        ContractValue::Integer(255),
+                    ]),
+                ),
+            ]),
+        )],
+        &[],
+    );
+    variant(
+        &mut examples,
+        SOURCE_CREATE_SCHEMA,
+        "from_file",
+        Vec::new(),
+        &["content"],
+    );
+    variant(
+        &mut examples,
+        DISCUSSION_ROUND_SCHEMA,
+        "answer",
+        vec![
+            ("expected_version", ContractValue::Integer(2)),
+            (
+                "answer",
+                object(vec![("question_id", text("q1")), ("option_id", text("2"))]),
+            ),
+            (
+                "changes",
+                object(vec![(
+                    "decisions",
+                    object(vec![(
+                        "add",
+                        ContractValue::Array(vec![object(vec![
+                            ("id", text("dec1")),
+                            ("text", text("Use PDF")),
+                        ])]),
+                    )]),
+                )]),
+            ),
+            (
+                "round_evidence",
+                ContractValue::Array(vec![object(vec![
+                    (
+                        "target",
+                        object(vec![("kind", text("decision")), ("id", text("dec1"))]),
+                    ),
+                    (
+                        "confirmed_by",
+                        ContractValue::Array(vec![object(vec![
+                            ("kind", text("answer")),
+                            ("id", text("q1")),
+                        ])]),
+                    ),
+                ])]),
+            ),
+            (
+                "resolve_requests",
+                ContractValue::Array(vec![text("request-1")]),
+            ),
+        ],
+        &["ask"],
+    );
+    for (scenario, field, value) in [
+        ("answer_text", "text", "PDF"),
+        ("answer_request", "request_id", "request-1"),
+    ] {
+        variant(
+            &mut examples,
+            DISCUSSION_ROUND_SCHEMA,
+            scenario,
+            vec![
+                ("expected_version", ContractValue::Integer(2)),
+                (
+                    "answer",
+                    object(vec![("question_id", text("q1")), (field, text(value))]),
+                ),
+            ],
+            &["ask"],
+        );
+    }
+    for (kind, id) in [
+        ("goal", ""),
+        ("question", "q1"),
+        ("requirement", "R01"),
+        ("constraint", "C01"),
+        ("decision", "dec1"),
+        ("pending", "p1"),
+    ] {
+        let mut selector = vec![("kind", text(kind))];
+        if !id.is_empty() {
+            selector.push(("id", text(id)));
+        }
+        variant(
+            &mut examples,
+            DISCUSSION_ITEM_SCHEMA,
+            kind,
+            vec![
+                ("version", ContractValue::Integer(3)),
+                ("selector", object(selector)),
+            ],
+            &[],
+        );
+    }
+    variant(
+        &mut examples,
+        PLANNING_CONTEXT_SCHEMA,
+        "selected_requirements",
+        vec![(
+            "discussion_refs",
+            ContractValue::Array(vec![object(vec![
+                ("id", text("disc-1")),
+                ("version", ContractValue::Integer(1)),
+                (
+                    "scope",
+                    object(vec![
+                        ("kind", text("requirements")),
+                        ("requirement_ids", ContractValue::Array(vec![text("R01")])),
+                    ]),
+                ),
+            ])]),
+        )],
+        &["preview_id"],
+    );
+    variant(
+        &mut examples,
+        REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA,
+        "single_requirement",
+        vec![(
+            "scope",
+            object(vec![
+                ("kind", text("requirement")),
+                ("requirement_id", text("R01")),
+            ]),
+        )],
+        &[],
+    );
+    for (operation, id) in [
+        ("revise", TASK_REVISE_SCHEMA),
+        ("retire", TASK_RETIRE_SCHEMA),
+    ] {
+        let request = examples[id]["default"].example.clone();
+        variant(
+            &mut examples,
+            TASK_PLAN_SCHEMA,
+            operation,
+            vec![(
+                "drafts",
+                ContractValue::Array(vec![object(vec![
+                    ("operation", text(operation)),
+                    ("request", request),
+                ])]),
+            )],
+            &[],
+        );
+    }
+    variant(
+        &mut examples,
+        TASK_PLAN_SCHEMA,
+        "keep",
+        vec![(
+            "drafts",
+            ContractValue::Array(vec![object(vec![
+                ("operation", text("keep")),
+                (
+                    "request",
+                    object(vec![
+                        ("kind", text("task")),
+                        ("id", text("task-1")),
+                        ("version", ContractValue::Integer(1)),
+                    ]),
+                ),
+            ])]),
+        )],
+        &[],
+    );
+    examples
 }

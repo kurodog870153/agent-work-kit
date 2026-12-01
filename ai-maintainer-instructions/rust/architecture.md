@@ -95,7 +95,7 @@ flowchart LR
 
 ## 4. 公開契約與資料流
 
-1. 各領域持有自身公開契約、Rust 型別、驗證及命令樹的權威。契約、Schema、Example 與 Scaffold 資源歸屬各領域 Model，命令樹、Parser 與 Help 歸屬 CLI。各 CLI 僅提供自身契約的 List、Describe、Scaffold、Example 查詢，使用 `contract-core` 共用能力；不建立獨立 Contract CLI、API 或跨領域集中式 Registry。contract-core 不接管領域 Parser，不在建置或 Runtime 直接讀取其他領域資源，不持有第二份領域契約。
+1. 各領域持有自身公開契約、Rust 型別、驗證及命令樹的權威。契約、Schema、Example 與 Scaffold 資源歸屬各領域 Model，命令樹、Parser 與 Help 歸屬 CLI。各 CLI 僅提供自身契約的 List、Describe、Scaffold 查詢，使用 `contract-core` 共用能力；List 提供指令及用途摘要，Describe 提供指定 Command／Contract 完整自包含資訊及必要 Definitions、Example；Scaffold 按需生成結構。不建立獨立 Contract CLI、API 或跨領域集中式 Registry。contract-core 不接管領域 Parser，不在建置或 Runtime 直接讀取其他領域資源，不持有第二份領域契約。
 2. 公開 JSON 於入口解析為明確 Rust Model 型別，各層傳遞型別化請求及結果，於公開邊界轉換輸出。Rust Workspace 所有 Crate（含 Infrastructure、contract-core、建置與測試程式）均禁止使用 `serde_json::Value`，不提供例外；通用 JSON 處理也須使用明確型別，不得以其他無明確資料契約的動態型別規避。
 3. 公開命令、Parser、Help、CLI 查詢、Schema ID、Serde 欄位及字面值、Registry、Example 與 Scaffold 須一致，避免重複維護相同定義。Schema ID 依領域管理並保持明確識別；資源引用與 Schema 內部引用遵守各自有效契約。不得強制 Metadata 驅動 Parser 或 Help，不限制具體型別名稱、資源檔案路徑或一致性實作方式。契約查詢不代替業務驗證或批准，Generated Request 不得由呼叫端自行以 Scaffold 或 Example 代替正式產生流程。
 4. 錯誤依呼叫邊界向上傳遞及轉換，下層不得依賴上層錯誤型別。Model 表達型別錯誤，Operations 表達純規則錯誤，Infrastructure 表達技術失敗並依 Port 契約回傳，Feature 賦予業務語意，Flow 補充流程脈絡，CLI 映射公開錯誤契約（如 exit code、reason_code）。不強制每層建立獨立錯誤型別。

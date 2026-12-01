@@ -36,6 +36,18 @@ REQUIRED_EVIDENCE = ("work_contracts", "skill_contracts", "on_demand_sources", "
                      "host_retire_external_stop", "host_criteria_and_resolved_review")
 
 
+def complete_capability_scenarios(evidence):
+    """Require the named script evidence in the existing installed-Host gate."""
+    cases = evidence.get("host_capability_scenarios")
+    if not isinstance(cases, dict) or set(cases) != {f"H{index:02}" for index in range(1, 11)}:
+        return False
+    return all(isinstance(case, dict) and case.get("status") == "passed" and
+               isinstance(case.get("scripted_turns"), list) and case["scripted_turns"] and
+               isinstance(case.get("observed_cli"), list) and
+               isinstance(case.get("assertions"), list) and case["assertions"]
+               for case in cases.values())
+
+
 def load_installed_host_evidence(directory, platform, commit, run_id, attempt):
     root = Path(directory)
     expected = {f"{host}-{platform}.json" for host in HOSTS}
@@ -51,7 +63,8 @@ def load_installed_host_evidence(directory, platform, commit, run_id, attempt):
                 record.get("run_attempt") != attempt or record.get("status") != "passed" or
                 not record.get("version") or
                 not record.get("zip") or not record.get("zip_sha256") or
-                any(not evidence.get(key) for key in REQUIRED_EVIDENCE)):
+                any(not evidence.get(key) for key in REQUIRED_EVIDENCE) or
+                not complete_capability_scenarios(evidence)):
             raise ValueError(f"Host simulation evidence is invalid for {host} {platform}")
         outcomes[host] = record
     return outcomes

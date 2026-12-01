@@ -82,7 +82,10 @@ pub fn resolve(store: &impl SourceStore, request: &Request) -> Result<Resolution
     collector.add(bootstrap);
     for name in &request.modules {
         let Some(route) = declared_modules.iter().find(|route| route.name == *name) else {
-            return Err(undeclared(name, BOOTSTRAP_FILE).with_scope(FailureScope::Branch));
+            return Err(
+                undeclared("modules", &SourceRef::shared(BOOTSTRAP_FILE).to_string())
+                    .with_scope(FailureScope::Branch),
+            );
         };
         let source = SourceRef::shared(route_path(RouteKind::Module, "", &route.name));
         collector.add(
@@ -93,20 +96,23 @@ pub fn resolve(store: &impl SourceStore, request: &Request) -> Result<Resolution
     let mut skills = BTreeSet::new();
     for selection in &request.selections {
         if !skills.insert(selection.skill.as_str()) {
-            return Err(SkillError::new(
-                Reason::InvalidRequest,
-                format!("Skill selected twice: {}", selection.skill),
-            ));
+            return Err(
+                SkillError::new(Reason::InvalidRequest, "Skill selected twice")
+                    .with_request_diagnostic(
+                        "selections[].skill",
+                        "Select each installed Skill at most once.",
+                    ),
+            );
         }
         if !installed.contains(&selection.skill) {
             return Err(SkillError::new(
                 Reason::UnknownRoot,
-                format!(
-                    "Skill is not part of this installation: {}",
-                    selection.skill
-                ),
+                "Skill is not part of this installation",
             )
-            .with_selection(selection.skill.clone()));
+            .with_request_diagnostic(
+                "selections[].skill",
+                "Use an actual Skill from the legitimate installation and Host discovery.",
+            ));
         }
         resolve_selection(store, selection, &mut collector)?;
     }
@@ -115,10 +121,15 @@ pub fn resolve(store: &impl SourceStore, request: &Request) -> Result<Resolution
     })
 }
 
-fn undeclared(name: &str, owner: &str) -> SkillError {
+fn undeclared(location: &str, owner: &str) -> SkillError {
     SkillError::new(
         Reason::UndeclaredSource,
-        format!("{name} is not declared by {owner}"),
+        format!("Requested source is not declared by {owner}"),
+    )
+    .with_source(owner)
+    .with_request_diagnostic(
+        location,
+        "Use an actual source name declared by the legitimate owner.",
     )
 }
 
@@ -169,7 +180,11 @@ fn resolve_selection(
             return Err(tag(
                 SkillError::new(
                     Reason::UndeclaredSource,
-                    format!("Reference owner node is not selected: {:?}", reference.node),
+                    "Reference owner node is not selected",
+                )
+                .with_request_diagnostic(
+                    "selections[].references[].node",
+                    "Use a selected node or an actual ancestor in the resolved chain.",
                 ),
                 FailureScope::Branch,
             ));
@@ -181,7 +196,7 @@ fn resolve_selection(
             .any(|route| route.name == reference.name);
         if !declared {
             return Err(tag(
-                undeclared(&reference.name, &owner.source.to_string()),
+                undeclared("selections[].references[].name", &owner.source.to_string()),
                 FailureScope::Branch,
             ));
         }

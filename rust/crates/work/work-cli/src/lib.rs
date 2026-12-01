@@ -72,6 +72,7 @@ fn compact<T: Serialize>(data: T) -> Output {
         Err(error) => failure(ErrorData {
             reason: "serialize".to_owned(),
             message: error.to_string(),
+            diagnostic: None,
         }),
     }
 }
@@ -84,6 +85,7 @@ fn work_failure(error: &WorkError) -> Output {
     failure(ErrorData {
         reason: error.reason.code().to_owned(),
         message: error.message.clone(),
+        diagnostic: error.diagnostic.clone(),
     })
 }
 
@@ -91,6 +93,7 @@ fn contract_failure(error: &contract_core::ContractError) -> Output {
     failure(ErrorData {
         reason: error.reason().to_owned(),
         message: error.message().to_owned(),
+        diagnostic: error.diagnostic().map(|value| Box::new(value.clone())),
     })
 }
 
@@ -104,7 +107,12 @@ fn required<'a>(matches: &'a ArgMatches, name: &str) -> Result<&'a str, WorkErro
 }
 
 fn record_id(matches: &ArgMatches) -> Result<RecordId, WorkError> {
-    Ok(RecordId::parse(required(matches, "id")?)?)
+    RecordId::parse(required(matches, "id")?).map_err(|error| {
+        WorkError::from(error).with_diagnostic(contract_core::error::Diagnostic::request(
+            "--id".to_owned(),
+            "Non-empty ASCII letters, digits, hyphen or underscore; use the actual record ID.",
+        ))
+    })
 }
 
 fn record_kind(matches: &ArgMatches) -> Result<RecordKind, WorkError> {
@@ -125,7 +133,10 @@ fn version(matches: &ArgMatches) -> Result<Option<u32>, WorkError> {
                     WorkError::new(
                         Reason::InvalidRequest,
                         "--version must be a positive integer",
-                    )
+                    ).with_diagnostic(contract_core::error::Diagnostic::request(
+                        "--version".to_owned(),
+                        "Positive u32 integer (1 through 4294967295); use an actual published version.",
+                    ))
                 })
         })
         .transpose()
@@ -141,12 +152,43 @@ fn read_request<T: DeserializeOwned>(
         fs::read_to_string(path).map_err(|error| {
             WorkError::new(
                 Reason::InvalidRequest,
-                format!("request file {path}: {error}"),
+                format!("Cannot read request file: {:?}", error.kind()),
             )
+            .with_diagnostic(contract_core::error::Diagnostic::request(
+                "--request".to_owned(),
+                "Readable JSON request file, or - for standard input.",
+            ))
         })?
     };
-    serde_json::from_str(&body)
-        .map_err(|error| WorkError::new(Reason::InvalidRequest, error.to_string()))
+    serde_json::from_str(&body).map_err(|error| {
+        use serde_json::error::Category;
+        let location = format!("JSON line {}, column {}", error.line(), error.column());
+        let mut message = match error.classify() {
+            Category::Io => "Cannot read request JSON.",
+            Category::Syntax => "Invalid JSON syntax.",
+            Category::Eof => "Incomplete request JSON.",
+            Category::Data => "JSON does not match the request contract.",
+        };
+        // Report an actual missing declared field without echoing arbitrary invalid values.
+        let detail = error.to_string();
+        let missing = detail
+            .strip_prefix("missing field `")
+            .and_then(|rest| rest.split_once('`'))
+            .map(|(field, _)| field);
+        if missing.is_some() {
+            message = "Missing required JSON field.";
+        }
+        let expected = missing.map_or_else(
+            || {
+                "A JSON request matching the selected command's declared schema and fields."
+                    .to_owned()
+            },
+            |field| format!("Required field: {field}"),
+        );
+        WorkError::new(Reason::InvalidRequest, format!("{message} {location}")).with_diagnostic(
+            contract_core::error::Diagnostic::request(location, &expected),
+        )
+    })
 }
 
 /// Run the CLI with explicit arguments (first element is the program name).
@@ -159,6 +201,7 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
         return failure(ErrorData {
             reason: "missing_root_command".to_owned(),
             message: "the work command is not declared".to_owned(),
+            diagnostic: None,
         });
     };
     let command = clap_tree::build(&root.node)
@@ -198,22 +241,14 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
             };
             success(query::list(&registry, scope, text(sub, "prefix")))
         }
-        "describe" => match (
-            text(sub, "command"),
-            text(sub, "contract"),
-            text(sub, "field"),
-        ) {
-            (Some(path), _, _) => query::describe_command(&registry, path)
+        "describe" => match (text(sub, "command"), text(sub, "contract")) {
+            (Some(path), None) => query::describe_command(&registry, path)
                 .map_or_else(|error| contract_failure(&error), success),
-            (None, Some(id), Some(field)) => {
-                query::describe_field(&registry, id, field, text(sub, "variant"))
-                    .map_or_else(|error| contract_failure(&error), success)
-            }
-            (None, Some(id), None) => query::describe_contract(&registry, id)
+            (None, Some(id)) => query::describe_contract(&registry, id)
                 .map_or_else(|error| contract_failure(&error), success),
-            (None, None, _) => work_failure(&WorkError::new(
+            _ => work_failure(&WorkError::new(
                 Reason::InvalidRequest,
-                "describe needs --command or --contract",
+                "describe needs exactly one of --command or --contract",
             )),
         },
         "scaffold" => {
@@ -227,11 +262,6 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
                 Err(error) => work_failure(&error),
             }
         }
-        "example" => match (required(sub, "contract"), required(sub, "scenario")) {
-            (Ok(id), Ok(scenario)) => query::example_query(&registry, id, scenario)
-                .map_or_else(|error| contract_failure(&error), success),
-            (Err(error), _) | (_, Err(error)) => work_failure(&error),
-        },
         _ => run_record_command(name, sub, stdin).unwrap_or_else(|error| work_failure(&error)),
     }
 }
@@ -265,12 +295,24 @@ fn run_record_command(
                             return Err(WorkError::new(
                                 Reason::InvalidRequest,
                                 "--from-file requires the request to omit content",
+                            )
+                            .with_diagnostic(
+                                contract_core::error::Diagnostic::request(
+                                    "/content".to_owned(),
+                                    "Omit content when --from-file supplies the attachment.",
+                                ),
                             ));
                         }
                         let bytes = fs::read(path).map_err(|error| {
                             WorkError::new(
                                 Reason::InvalidRequest,
-                                format!("cannot read Source attachment file {path}: {error}"),
+                                format!("Cannot read Source attachment file: {:?}", error.kind()),
+                            )
+                            .with_diagnostic(
+                                contract_core::error::Diagnostic::request(
+                                    "--from-file".to_owned(),
+                                    "Readable file containing the actual attachment bytes.",
+                                ),
                             )
                         })?;
                         source.content = Some(SourceContent::Binary { bytes });
