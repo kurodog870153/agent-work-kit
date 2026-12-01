@@ -1,10 +1,63 @@
-param([string] $Binary, [string] $SkillBinary)
+param([Parameter(Mandatory = $true)][string] $PackageDirectory)
 $ErrorActionPreference = 'Stop'
+
+function Invoke-BatchEntry([string] $Entry, [string[]] $Tokens) {
+    # Windows PowerShell 5.1 may turn native stderr into ErrorRecord objects.
+    # Capture both streams and inspect the actual native exit code explicitly.
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = $null
+        $output = @(& $Entry @Tokens 2>&1)
+        $code = $global:LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    return [pscustomobject]@{
+        Code = $code
+        Output = ($output | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+    }
+}
+function Fail-Entry([string] $InstallerHost, [string] $Case, [string] $Reason, $Result) {
+    $code = if ($null -eq $Result -or $null -eq $Result.Code) { 'unavailable' } else { $Result.Code }
+    $output = if ($null -eq $Result) { '(entry not executed)' } else { $Result.Output }
+    throw ("[FAIL] Windows Package entry: host={0}, case={1}; expected exit 0 and valid installation; actual exit {2}; {3}{4}{5}" -f
+        $InstallerHost, $Case, $code, $Reason, [Environment]::NewLine, $output)
+}
+function Assert-EntrySuccess([string] $InstallerHost, [string] $Case, $Result) {
+    if ($null -eq $Result -or $null -eq $Result.Code -or $Result.Code -ne 0) {
+        Fail-Entry $InstallerHost $Case 'Batch entry failed' $Result
+    }
+}
+function Test-FailureDiagnostics([string] $Directory) {
+    # Run a real Batch process through the same invocation/assertion as the
+    # formal ZIP. This fixture never builds or installs another package.
+    $probe = Join-Path $Directory 'failure-probe.bat'
+    $lines = @('@echo off', 'echo injected batch stdout', 'echo injected batch stderr 1>&2', 'exit /b 37')
+    [IO.File]::WriteAllLines($probe, $lines, [Text.Encoding]::ASCII)
+    $result = Invoke-BatchEntry $probe @()
+    $message = $null
+    try {
+        Assert-EntrySuccess 'probe' 'failure diagnostics regression' $result
+    } catch {
+        $message = $_.Exception.Message
+    }
+    foreach ($fragment in @('[FAIL] Windows Package entry: host=probe, case=failure diagnostics regression',
+            'actual exit 37', 'injected batch stdout', 'injected batch stderr')) {
+        if ($null -eq $message -or -not $message.Contains($fragment)) {
+            throw "[FAIL] Windows Package entry: failure diagnostics regression missing '$fragment'; actual: $message"
+        }
+    }
+    [IO.File]::WriteAllLines($probe, @('@echo off', 'echo batch control', 'exit /b 0'), [Text.Encoding]::ASCII)
+    $result = Invoke-BatchEntry $probe @()
+    Assert-EntrySuccess 'probe' 'control after injected failure' $result
+    if (-not $result.Output.Contains('batch control')) {
+        Fail-Entry 'probe' 'control after injected failure' 'expected stdout was missing' $result
+    }
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../../../../..')).Path
-if ([string]::IsNullOrEmpty($Binary)) { $Binary = Join-Path $repoRoot 'rust/target/release/work.exe' }
-if ([string]::IsNullOrEmpty($SkillBinary)) { $SkillBinary = Join-Path $repoRoot 'rust/target/release/skill.exe' }
-if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) { throw 'native Work binary is required' }
-if (-not (Test-Path -LiteralPath $SkillBinary -PathType Leaf)) { throw 'native Skill binary is required' }
+$output = (Resolve-Path -LiteralPath $PackageDirectory).Path
 $scratch = Join-Path $repoRoot ('.pkgtest.' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $resolved = (Resolve-Path -LiteralPath $scratch).Path
@@ -17,45 +70,47 @@ New-Item -ItemType Directory -Path $testHome | Out-Null
 $env:USERPROFILE = $testHome
 $env:HOME = $testHome
 try {
-    $output = Join-Path $scratch 'dist'
-    $commit = (git rev-parse HEAD).Trim()
+    Test-FailureDiagnostics $scratch
     foreach ($installerHost in @('codex', 'claude')) {
-        & python -B (Join-Path $repoRoot '.github/scripts/release/release_package.py') package --repository $repoRoot --output $output --host $installerHost --platform windows-x64-msvc --work-binary $Binary --skill-binary $SkillBinary --commit $commit --runner-label windows-latest --runner-os Windows --runner-arch X64 --runner-image test-windows --runner-image-version 1 --os-name Windows --os-version 10 --os-build 1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Windows $installerHost package build failed" }
-        $version = (Get-Content (Join-Path $repoRoot 'VERSION') -Raw).Trim()
-        $archive = Join-Path $output "agent-work-kit-v${version}-${installerHost}-windows-x64-msvc.zip"
-        if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'expected Windows Host ZIP' }
-        $package = Join-Path $scratch "p-$installerHost"
-        Expand-Archive -LiteralPath $archive -DestinationPath $package
-        $entry = Join-Path $package 'install-agent-work-kit-from-package.bat'
-        if (-not (Test-Path -LiteralPath $entry)) { throw 'new Package entry is missing' }
-         $installDir = Join-Path $scratch "i-$installerHost/agent-work-kit"
-        $skillsParent = Join-Path $installDir "skills"
-        & $entry --host $installerHost --non-interactive --global-instructions no --install-dir $installDir | Out-Null
-        $statePath = Join-Path $installDir 'install-state.json'
-        $cliBin = Join-Path $installDir 'bin'
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $statePath) -or
-            -not (Test-Path -LiteralPath (Join-Path $skillsParent 'shared/bootstrap.md')) -or
-            (Test-Path -LiteralPath (Join-Path $skillsParent 'contract')) -or
-            -not (Test-Path -LiteralPath (Join-Path $cliBin 'work.exe')) -or
-            -not (Test-Path -LiteralPath (Join-Path $cliBin 'skill.exe')) -or
-            (Test-Path -LiteralPath (Join-Path $cliBin 'tooling.exe'))) {
-            throw "Windows $installerHost offline Package installation failed"
+        $result = $null
+        $caseName = 'read formal ZIP'
+        try {
+            $version = (Get-Content (Join-Path $repoRoot 'VERSION') -Raw).Trim()
+            $archive = Join-Path $output "agent-work-kit-v${version}-${installerHost}-windows-x64-msvc.zip"
+            if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'expected Windows Host ZIP' }
+            $package = Join-Path $scratch "p-$installerHost"
+            Expand-Archive -LiteralPath $archive -DestinationPath $package
+            $entry = Join-Path $package 'install-agent-work-kit-from-package.bat'
+            if (-not (Test-Path -LiteralPath $entry)) { throw 'new Package entry is missing' }
+            $installDir = Join-Path $scratch "i-$installerHost/agent-work-kit"
+            $skillsParent = Join-Path $installDir "skills"
+            $caseName = 'install formal ZIP'
+            $result = Invoke-BatchEntry $entry @('--host', $installerHost, '--non-interactive', '--global-instructions', 'no', '--install-dir', $installDir)
+            Assert-EntrySuccess $installerHost $caseName $result
+            $caseName = 'verify installed resources'
+            $statePath = Join-Path $installDir 'install-state.json'
+            $cliBin = Join-Path $installDir 'bin'
+            if (-not (Test-Path -LiteralPath $statePath) -or
+                -not (Test-Path -LiteralPath (Join-Path $skillsParent 'shared/bootstrap.md')) -or
+                (Test-Path -LiteralPath (Join-Path $skillsParent 'contract')) -or
+                -not (Test-Path -LiteralPath (Join-Path $cliBin 'work.exe')) -or
+                -not (Test-Path -LiteralPath (Join-Path $cliBin 'skill.exe')) -or
+                (Test-Path -LiteralPath (Join-Path $cliBin 'tooling.exe'))) {
+                Fail-Entry $installerHost $caseName 'required installed resources missing or obsolete resources present' $result
+            }
+            $caseName = 'verify installed State'
+            $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+            $releaseInfo = Get-Content -LiteralPath (Join-Path $package 'release-info.json') -Raw | ConvertFrom-Json
+            if ($state.host -cne $installerHost -or $releaseInfo.host -cne $installerHost -or
+                $state.status -ne 'installed' -or $state.version -ne $releaseInfo.version -or
+                $state.rust_workspace_version -ne $releaseInfo.rust_workspace_version -or
+                $state.install_dir -ne $installDir) { Fail-Entry $installerHost $caseName 'Windows Package state is invalid' $result }
+        } catch {
+            if ($_.Exception.Message.StartsWith('[FAIL] Windows Package entry:')) { throw }
+            Fail-Entry $installerHost $caseName $_.Exception.Message $result
         }
-        $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-        $releaseInfo = Get-Content -LiteralPath (Join-Path $package 'release-info.json') -Raw | ConvertFrom-Json
-        if ($state.host -cne $installerHost -or $releaseInfo.host -cne $installerHost -or
-            $state.status -ne 'installed' -or $state.version -ne $releaseInfo.version -or
-            $state.rust_workspace_version -ne $releaseInfo.rust_workspace_version -or
-            $state.install_dir -ne $installDir) { throw 'Windows Package state is invalid' }
-        $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-        $checksums = Join-Path $output 'SHA256SUMS.txt'
-        [IO.File]::WriteAllText($checksums, "$digest  $([IO.Path]::GetFileName($archive))`n")
-        & python -B (Join-Path $repoRoot '.github/scripts/release/release_downloader_e2e.py') `
-            --zip $archive --checksums $checksums --platform windows-x64-msvc
-        if ($LASTEXITCODE -ne 0) { throw "Windows $installerHost Downloader E2E failed" }
     }
-    Write-Output 'Windows Package entry test passed.'
+    Write-Output '[PASS] Windows Package entry'
 } finally {
     $env:USERPROFILE = $originalUserProfile
     $env:HOME = $originalHome

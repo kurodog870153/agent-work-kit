@@ -39,6 +39,8 @@ metadata:
 5. 共用正式驗收證據及 Summary 契約；依實際用途命名 Artifact，保留仍適用的保存期限，驗證 Rust、已安裝 CLI、Package 及 Checksum 等證據與受驗 SHA 一致。不得為 Branch 另造驗收格式或放寬 PR／Release 驗收。
 6. 兩平台的 Package Workflow 採相同驗收順序：原生回歸與建置、套件及 Downloader 驗證、一般完整 Release E2E、報告及 Artifact。保留跨磁碟、交易復原、安裝鎖及 Release E2E 網路隔離。已安裝 Host 模擬必須在非安裝 CWD 使用實體 SKILL.md 注入的路徑，不以預傳 Runtime 路徑替代入口；不要求真實 Host 或非管理員專項測試。安裝鎖僅驗證同使用者互斥、正常／異常退出後重新取得及 SID／UID 輕量識別；不新增跨使用者隔離或目標鎖測試。
 
+7. Installer prerequisite、Native Binary Build、Installer Core、Package Build/Integrity、Downloader E2E、Release Installation E2E、證據及 Artifact 依相同邏輯順序執行。Installer Core 重用同一 Package Job 已建置的 Work／Skill 原生 Binary；不另行建置或使用 Stub。獨立入口測試使用正式 ZIP，僅有完整替代覆蓋才能移除重複驗收。共用案例使用一致英文名稱及 [PASS]、[FAIL]、[SKIP]，預期拒絕須辨識其原因；非預期失敗保留診斷及非零 Exit Code，必要驗收不得以 SKIP 規避。
+
 ## 3. 驗收結果與 Summary
 
 1. Branch、PR、Credentials、Publish 每次 Workflow Attempt 在可執行條件下各產生一份統一 Summary；內部共用 Workflow／Job 不各自輸出。共用呈現依入口責任選取適用資訊，省略不適用項目；不得替代既有嚴格驗收、重跑測試、改變正式 Gate、順序、觸發或 Concurrency。

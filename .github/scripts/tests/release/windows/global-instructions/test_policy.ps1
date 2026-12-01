@@ -12,19 +12,20 @@ try {
     $source = Join-Path $scratch 'source.md'
     $target = Join-Path $scratch 'AGENTS.md'
     [IO.File]::WriteAllText($source, "new`n")
-    if ((Get-Action $false $true) -ne 'skip') { throw 'disabled' }
-    if ((Get-Action $true $true) -ne 'install') { throw 'missing' }
+    if ((Get-Action $false $true) -ne 'skip') { throw '[FAIL] Global Instructions policy: disabled' }
+    if ((Get-Action $true $true) -ne 'install') { throw '[FAIL] Global Instructions policy: missing' }
     [IO.File]::WriteAllText($target, "new`n")
-    if ((Get-Action $true $true) -ne 'unchanged') { throw 'identical' }
+    if ((Get-Action $true $true) -ne 'unchanged') { throw '[FAIL] Global Instructions policy: identical' }
     [IO.File]::WriteAllText($target, "old`n")
-    if ((Get-Action $true $false) -ne 'confirm') { throw 'conflict needs confirmation' }
+    if ((Get-Action $true $false) -ne 'confirm') { throw '[FAIL] Global Instructions policy: conflict needs confirmation' }
     $previous = Get-InstallerFileSha256 -Path $target
-    if ((Get-Action $true $true $previous) -ne 'replace') { throw 'previously installed copy is replaceable' }
+    if ((Get-Action $true $true $previous) -ne 'replace') { throw '[FAIL] Global Instructions policy: previously installed copy is replaceable' }
     $rejected = $false
-    try { $null = Get-Action $true $true } catch { $rejected = $true }
-    if (-not $rejected) { throw 'noninteractive conflict accepted' }
-    if ([IO.File]::ReadAllText($target) -ne "old`n") { throw 'target changed' }
-    Write-Output 'Windows Global Instructions policy cases passed.'
+    try { $null = Get-Action $true $true } catch { if ($_.Exception.Message -ne 'Global Instructions differ and need interactive confirmation') { throw }; $rejected = $true }
+    if (-not $rejected) { throw '[FAIL] Global Instructions policy: noninteractive conflict accepted' }
+    if ([IO.File]::ReadAllText($target) -ne "old`n") { throw '[FAIL] Global Instructions policy: target changed' }
+    if ((Get-Action $true $false) -ne 'confirm') { throw '[FAIL] Global Instructions policy: interactive control after rejection' }
+    Write-Output '[PASS] Global Instructions policy'
 } finally {
     if ((Resolve-Path -LiteralPath $scratch).Path -eq $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
 }
