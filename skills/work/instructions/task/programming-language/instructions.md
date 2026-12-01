@@ -1,14 +1,11 @@
 ---
-name: Programming language task planning
-description: Use to fix language-specific implementation and validation contracts; not applicable to work without programming-language implementation.
+name: "Programming language constraints"
+description: "Use when language or platform choices affect a TASK; not applicable to work without language-specific requirements."
 metadata:
   tags:
     - language-contract
 ---
 
-# Programming language task planning
+# Programming language constraints
 
-Instruction boundary: This layer confirms language-platform constraints, language selection and project evidence that affect outcomes; applicable child nodes own specific language contracts.
-
-1. [Required] Select the applicable programming-language child path from the target project's actual sources, configuration and toolchain. Do not infer a language from application type or framework name.
-2. [Required] Map confirmed language or framework constraints that affect outcomes to TASK acceptance. Do not apply another language's constraints; ask the user to clarify unconfirmed constraints.
+1. [Required] Determine applicable languages and platform compatibility from the actual source and toolchain; do not infer them from an application or dependency name. Preserve confirmed source, binary and runtime compatibility when selecting language-level constraints.
