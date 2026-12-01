@@ -22,6 +22,8 @@ pub struct ErrorData {
     pub scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<Box<contract_core::error::Diagnostic>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

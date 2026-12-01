@@ -19,7 +19,7 @@ metadata:
 
 | 元件 | 職責 |
 | --- | --- |
-| Host（AI） | Skill 啟用、語意判斷、指令選取、上下文管理、工作流程、工具與 Native Subagent 選擇、授權、執行及驗收決策。 |
+| Host（AI） | Skill 啟用、功能適用性評估、主動推薦與使用確認、語意判斷、指令選取、上下文管理、工作流程、工具與 Native Subagent 選擇、授權、執行及驗收決策。 |
 | Shared | 共用 Runtime 使用規範，不屬於獨立 Skill。 |
 | Work Skill | Work 領域業務規範。 |
 | Tooling Skill | 工具政策及領域規範，不執行工具。 |
@@ -53,8 +53,9 @@ Rust 職責及依賴遵循 [Rust Workspace 架構](../rust/architecture.md)。
 1. 只保留 Host 使用 Runtime 所需的規範：
    1. 驗證入口已提供的 Runtime 資源與 CLI。
    2. 按需探索、載入及重用指令。
-   3. 查詢 CLI Help 與 Contract。
-   4. 處理必要來源失敗。
+   3. 功能感知、適用性評估、推薦與確認。
+   4. 查詢 CLI Help 與 Contract。
+   5. 處理必要來源失敗。
 2. 共用規範集中於 Shared，不另建 Bootstrap 模板、各 Skill 的獨立 Bootstrap 或 Shared 的 `SKILL.md`。
 
 #### 2.1.2 Module 與 Reference
@@ -179,6 +180,14 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 4. 僅沿適用分支探索，不全樹掃描、建立持久化 Metadata Index 或預載未選取正文；維護、完整性審查與必要測試除外。
 5. Host 選取適用的葉節點或上層節點，展開完整祖先鏈與適用 Reference，不必重複選取已涵蓋的祖先。
 
+#### 功能感知與使用確認
+
+1. Shared 定義共用評估與確認規範，各 Skill Root 提供精簡領域功能摘要及適用情境，包含正式紀錄建立前的評估；不建立 Capability Registry、固定流程或額外持久化索引。
+2. Host 於啟用、新訊息、目的或證據實質改變、階段成果及恢復工作時評估適用性。適用、有實際價值且無有效使用或拒絕決策時，主動推薦並取得使用決策；此條件式行為為 Required，不強制使用功能。
+3. 同一工作情境沿用已確認或拒絕決策，必要子操作不重複詢問；跨 Session 須有充分依據，未知不推定同意。情境改變重新評估，不以 Session 或持久化選取紀錄作為權威。
+4. Skill 啟用、功能選取、正式候選批准、操作授權相互獨立；一般指令與政策選取不強制逐項確認。不因推薦無故中斷其他已授權工作。
+5. Shared 已載入且 Host 提供原生 Discovery Metadata 時，依同一推薦條件辨識其他 Skill；取得使用決策後透過 Host 合法入口獨立啟用、驗證，不跨界探索或預讀正文，不新增全域啟用機制。
+
 ### 3.2 來源與安全邊界
 
 1. Skill CLI 負責可確定的來源驗證：
@@ -211,8 +220,8 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 ### 3.5 CLI 契約
 
-1. 按需查詢各 CLI 的 Help 及公開契約（List、Describe、Scaffold、Example），不預載全部契約或依賴另一 Skill。
-2. Scaffold 與 Example 僅說明結構，不代替業務驗證、實際證據或批准。
+1. 按需查詢各 CLI 的 Help、List（名稱及用途）、Describe（指定 Command／Contract 的完整自包含資訊）及 Scaffold（按需結構生成）；不猜測操作、不預載全部契約、不強制固定查詢順序或重複查詢仍有效的資訊。
+2. Scaffold 與 Describe 內的 Example 僅說明結構，不代替業務驗證、實際證據或批准。
 3. Generated Request 必須由正式產生流程取得。
 
 ## 4. Work Skill
@@ -221,7 +230,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 | 節點 | 職責 |
 | --- | --- |
-| Root | 正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
+| Root | 正式紀錄前的功能適用性評估、Source／Discussion／TASK／Execution／Acceptance／Correction 功能摘要；正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
 | Task | 單一需求討論、成果導向規劃、Preview 審查及修訂入口；其技術節點保存具有實質價值的偏好、限制、風險及驗收要求。 |
 | Execute | 僅保留 Execute Root；依正式 TASK 及適用 Context 自主執行、驗證、紀錄及驗收。 |
 
@@ -274,7 +283,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
    2. 每輪回答後重新整理需求並檢查衝突；Host 自主調查專案事實及判斷一般技術事項，只確認未決重大事項、實質影響或無法調和的規範衝突；必要資訊明確即停止提問。
    3. Work 保存正式討論紀錄，不提供固定的問答流程引擎；恢復後的回答須對應正確的問題與選項。
 2. **關聯與追溯**
-   1. Host 依需求選擇是否建立 Discussion／TASK／Preview；TASK 可關聯零至多 Discussion，一份 Discussion 可關聯多 TASK／Preview。不設單一歸屬、固定步驟或 Closed 前提。規劃明確聲明整體或選定需求 scope，生成各候選完整 Criteria，已符合／延期以正式有效依據覆蓋。
+   1. Host 依功能感知規範推薦及確認 Discussion／TASK 等適用功能；Preview 是 TASK 規劃的必要子操作，不獨立確認；TASK 可關聯零至多 Discussion，一份 Discussion 可關聯多 TASK／Preview。不設單一歸屬、固定步驟或 Closed 前提。規劃明確聲明整體或選定需求 scope，生成各候選完整 Criteria，已符合／延期以正式有效依據覆蓋。
    2. Source、Discussion、TASK、Execution 與兩層 Acceptance 的關聯，須足以追溯原始需求、已確認決策及實際驗收。
    3. 依完整交付成果、獨立驗收價值及真正的前置成果依賴規劃 TASK，不依檔案、技術分層或操作步驟強制拆分。Criteria 描述明確、可驗證且必要的結果；驗證方式由 Host 決定，僅在其本身屬正式需求時固定。
 3. **執行紀錄**
@@ -306,7 +315,7 @@ Tooling 為獨立 Runtime Skill，可單獨啟用，不另設 Tooling Rust 領�
 | Families | 特定工具家族。 | Serena、Tree-sitter |
 
 1. 三個維度獨立，可按需求組合；Family 或 Interface 不隱含 Capability，實際使用 MCP 時才選取 MCP。
-2. Host 依當前操作需求、實際工具能力、介面及目標選取適用分支。
+2. Tooling Root 說明工具政策及能力適用情境；Host 依當前操作需求、實際工具能力、介面及目標選取適用分支，不將各政策維度當作獨立業務功能逐一詢問。
 3. Host 須確認工具、實際目標邊界、session、workspace、授權、副作用及證據有效性；名稱或能力宣稱不足以證明適用性或授權，未知副作用不得視為唯讀。
 4. 不另建政策處理機制、正式政策綁定或持久化操作追蹤；政策失效不改變 Work 正式紀錄。
 
@@ -335,5 +344,7 @@ Tooling 為獨立 Runtime Skill，可單獨啟用，不另設 Tooling Rust 領�
 | 部署 | 支援平台及 Host 的 Shared／Skill／CLI 封裝、安裝及 Runtime 使用；移除廢棄架構與重複規範。 |
 
 3. 驗證須包含正常及拒絕情境，不限定固定測試數量或技術方案。
-4. 保存可重現步驟、實際結果及證據；區分自動化驗證、Host 語意情境模擬及真實 Host 使用。
+4. 保存可重現步驟、實際結果及證據；區分確定性自動化驗證、Host 情境模擬及真實 Host 使用。Host 功能感知、推薦、選取與操作邊界可採具名情境的 Host Simulation 驗收，不預設要求真實 AI 對話或 transcript；若另有明確要求，依該需求驗證。
+   1. 情境列明前置狀態、模擬輸入與決策、預期互動及允許／禁止操作；可確定的 CLI 結果、來源、授權／批准與正式狀態須有實際斷言及可追溯證據。
+   2. 推薦或不重複確認等語意行為以適用 Runtime 規範與具名情境核對，不將腳本指定決策宣稱為真實 AI 判斷，也不新增語意引擎、固定 Runtime Workflow 或持久化選取權威。整體 CI 成功不能替代缺失的必要情境。
 5. 文件更新不代表 Runtime 已重構或驗證通過；未執行或證據不足不得宣告通過。

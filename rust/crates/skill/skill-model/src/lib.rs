@@ -269,6 +269,7 @@ pub struct SkillError {
     pub source: Option<String>,
     pub scope: Option<FailureScope>,
     pub selection: Option<String>,
+    pub diagnostic: Option<Box<contract_core::error::Diagnostic>>,
 }
 
 impl SkillError {
@@ -279,7 +280,35 @@ impl SkillError {
             source: None,
             scope: None,
             selection: None,
+            diagnostic: match reason {
+                Reason::InvalidRequest => Some(contract_core::error::Diagnostic::hint(
+                    "Check the selected command contract and actual installation resources.",
+                )),
+                Reason::UnknownRoot
+                | Reason::AncestorMissing
+                | Reason::UndeclaredSource
+                | Reason::BoundaryViolation
+                | Reason::UnsafeLink
+                | Reason::MixedInstall => Some(contract_core::error::Diagnostic::hint(
+                    "Stop dependent work and inspect the legitimate installation, declared sources and ancestor chain; never bypass source validation.",
+                )),
+                _ => None,
+            },
         }
+    }
+
+    #[must_use]
+    pub fn with_diagnostic(mut self, diagnostic: Box<contract_core::error::Diagnostic>) -> Self {
+        self.diagnostic = Some(diagnostic);
+        self
+    }
+
+    #[must_use]
+    pub fn with_request_diagnostic(self, location: &str, expected: &str) -> Self {
+        self.with_diagnostic(contract_core::error::Diagnostic::request(
+            location.to_owned(),
+            expected,
+        ))
     }
 
     #[must_use]

@@ -160,6 +160,7 @@ fn an_invalid_next_set_rejects_the_switch() {
             source: error.source.clone(),
             scope: error.scope.map(|scope| scope.code().to_owned()),
             selection: error.selection.clone(),
+            diagnostic: error.diagnostic.clone(),
         },
     };
     let text = serde_json::to_string(&envelope).unwrap();

@@ -3,11 +3,72 @@
 use std::collections::BTreeSet;
 
 use crate::error::{ContractError, ContractResult};
-use crate::model::{ArgumentAction, ContractKind, ContractRecord, FieldType, SchemaNode};
+use crate::model::{
+    ArgumentAction, ContractKind, ContractRecord, ContractValue, FieldType, SchemaNode,
+};
 use crate::registry::Registry;
 
 fn fail(reason: &'static str, message: impl Into<String>) -> ContractError {
     ContractError::new(reason, message)
+}
+
+// The field summary must agree with its actual schema. Only resolve aliases at
+// the current value boundary; recursion through an object or array is legal.
+fn schema_shape(
+    schema: &SchemaNode,
+    record: &ContractRecord,
+    visiting: &mut BTreeSet<String>,
+) -> ContractResult<Option<(BTreeSet<FieldType>, bool)>> {
+    let shape = |field_type| Some((BTreeSet::from([field_type]), false));
+    Ok(match schema {
+        SchemaNode::Reference { reference } => {
+            if !visiting.insert(reference.clone()) {
+                return Err(fail(
+                    "cyclic_schema_alias",
+                    format!("Cyclic schema alias: {reference}"),
+                ));
+            }
+            let target = record.definitions.get(reference).ok_or_else(|| {
+                fail(
+                    "missing_schema_definition",
+                    format!("Unknown definition: {reference}"),
+                )
+            })?;
+            let result = schema_shape(target, record, visiting)?;
+            visiting.remove(reference);
+            result
+        }
+        SchemaNode::Constant { value } => match value {
+            ContractValue::Null => Some((BTreeSet::new(), true)),
+            ContractValue::String(_) => shape(FieldType::String),
+            ContractValue::Boolean(_) => shape(FieldType::Boolean),
+            ContractValue::Integer(_) => shape(FieldType::Integer),
+            ContractValue::Number(_) => shape(FieldType::Number),
+            ContractValue::Array(_) => shape(FieldType::Array),
+            ContractValue::Object(_) => shape(FieldType::Object),
+        },
+        SchemaNode::Scalar { field_type, .. } => shape(*field_type),
+        SchemaNode::Object { .. } | SchemaNode::Map { .. } => shape(FieldType::Object),
+        SchemaNode::Array { .. } => shape(FieldType::Array),
+        SchemaNode::Nullable { schema } => {
+            schema_shape(schema, record, visiting)?.map(|(types, _)| (types, true))
+        }
+        SchemaNode::Described { schema, .. } => schema_shape(schema, record, visiting)?,
+        SchemaNode::Branch { alternatives } => {
+            let mut types = BTreeSet::new();
+            let mut nullable = false;
+            for alternative in alternatives {
+                let Some((inner, accepts_null)) = schema_shape(alternative, record, visiting)?
+                else {
+                    return Ok(None);
+                };
+                types.extend(inner);
+                nullable |= accepts_null;
+            }
+            Some((types, nullable))
+        }
+        SchemaNode::Open => None,
+    })
 }
 
 /// Validate one contract record in isolation from its siblings.
@@ -79,9 +140,44 @@ pub fn validate_contract(record: &ContractRecord) -> ContractResult<()> {
                 ),
             ));
         }
+        if let Some(constant) = &field.constant
+            && ((matches!(constant, ContractValue::Null) && !field.nullable)
+                || (!matches!(constant, ContractValue::Null)
+                    && !type_matches(field.field_type, constant)))
+        {
+            return Err(fail(
+                "field_type_mismatch",
+                format!("Constant conflicts with field type: {id}/{}", field.name),
+            ));
+        }
         if let Some(schema) = &field.schema {
             validate_schema(schema, record, &field.name)?;
+            if let Some((types, nullable)) = schema_shape(schema, record, &mut BTreeSet::new())? {
+                if types.iter().any(|kind| {
+                    *kind != field.field_type
+                        && !(field.field_type == FieldType::Number && *kind == FieldType::Integer)
+                }) {
+                    return Err(fail(
+                        "field_type_mismatch",
+                        format!("Schema conflicts with field type: {id}/{}", field.name),
+                    ));
+                }
+                if nullable != field.nullable {
+                    return Err(fail(
+                        "field_nullability_mismatch",
+                        format!(
+                            "Schema conflicts with field nullability: {id}/{}",
+                            field.name
+                        ),
+                    ));
+                }
+            }
         }
+    }
+
+    for (name, schema) in &record.definitions {
+        validate_schema(schema, record, name)?;
+        let _ = schema_shape(schema, record, &mut BTreeSet::new())?;
     }
 
     let declared: BTreeSet<&str> = required.union(&optional).copied().collect();
@@ -123,13 +219,26 @@ fn validate_schema(
                 ));
             }
         }
-        SchemaNode::Constant { .. } | SchemaNode::Open => {}
+        SchemaNode::Constant { .. } | SchemaNode::Scalar { .. } | SchemaNode::Open => {}
+        SchemaNode::Nullable { schema } | SchemaNode::Described { schema, .. } => {
+            validate_schema(schema, record, field)?;
+        }
         SchemaNode::Object {
             required,
             properties,
             discriminator,
         } => {
+            let mut seen = BTreeSet::new();
             for name in required {
+                if !seen.insert(name) {
+                    return Err(fail(
+                        "duplicate_required_property",
+                        format!(
+                            "Duplicate required property {name} for {}/{}",
+                            record.description.id, field
+                        ),
+                    ));
+                }
                 if !properties.contains_key(name) {
                     return Err(fail(
                         "missing_schema_property",
@@ -145,10 +254,7 @@ fn validate_schema(
             }
             if let Some(discriminator) = discriminator {
                 for reference in discriminator.mapping.values() {
-                    if !record
-                        .definitions
-                        .contains_key(reference.trim_start_matches("#/"))
-                    {
+                    if !record.definitions.contains_key(reference) {
                         return Err(fail(
                             "missing_schema_definition",
                             format!(
@@ -161,6 +267,7 @@ fn validate_schema(
             }
         }
         SchemaNode::Array { items, .. } => validate_schema(items, record, field)?,
+        SchemaNode::Map { values } => validate_schema(values, record, field)?,
         SchemaNode::Branch { alternatives } => {
             if alternatives.is_empty() {
                 return Err(fail(
@@ -242,6 +349,14 @@ fn validate_command(registry: &Registry, path: &str) -> ContractResult<()> {
             }
         }
     }
+    for (flag, id) in &node.response_variants {
+        if !flags.contains(flag.as_str()) || registry.contract(id).is_none() {
+            return Err(fail(
+                "invalid_response_variant",
+                format!("Invalid response variant {path}: {flag}"),
+            ));
+        }
+    }
     for link in [&node.request_contract, &node.response_contract] {
         if let Some(id) = link
             && registry.contract(id).is_none()
@@ -251,6 +366,152 @@ fn validate_command(registry: &Registry, path: &str) -> ContractResult<()> {
                 format!("Command links unknown contract {path}: {id}"),
             ));
         }
+    }
+    Ok(())
+}
+
+fn type_matches(field_type: FieldType, value: &ContractValue) -> bool {
+    matches!(
+        (field_type, value),
+        (FieldType::String, ContractValue::String(_))
+            | (FieldType::Integer, ContractValue::Integer(_))
+            | (
+                FieldType::Number,
+                ContractValue::Integer(_) | ContractValue::Number(_)
+            )
+            | (FieldType::Boolean, ContractValue::Boolean(_))
+            | (FieldType::Array, ContractValue::Array(_))
+            | (FieldType::Object, ContractValue::Object(_))
+    )
+}
+
+fn schema_matches(
+    node: &SchemaNode,
+    record: &ContractRecord,
+    value: &ContractValue,
+    depth: usize,
+) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    match node {
+        SchemaNode::Reference { reference } => record
+            .definitions
+            .get(reference)
+            .is_some_and(|node| schema_matches(node, record, value, depth + 1)),
+        SchemaNode::Constant { value: expected } => expected == value,
+        SchemaNode::Scalar { field_type, .. } => type_matches(*field_type, value),
+        SchemaNode::Nullable { schema } => {
+            matches!(value, ContractValue::Null) || schema_matches(schema, record, value, depth + 1)
+        }
+        SchemaNode::Described { schema, .. } => schema_matches(schema, record, value, depth + 1),
+        SchemaNode::Array { items, min_items } => match value {
+            ContractValue::Array(values) => {
+                values.len() as u64 >= *min_items
+                    && values
+                        .iter()
+                        .all(|value| schema_matches(items, record, value, depth + 1))
+            }
+            _ => false,
+        },
+        SchemaNode::Map { values: schema } => match value {
+            ContractValue::Object(values) => values
+                .values()
+                .all(|value| schema_matches(schema, record, value, depth + 1)),
+            _ => false,
+        },
+        SchemaNode::Branch { alternatives } => alternatives
+            .iter()
+            .any(|node| schema_matches(node, record, value, depth + 1)),
+        SchemaNode::Object {
+            required,
+            properties,
+            discriminator,
+        } => {
+            let ContractValue::Object(values) = value else {
+                return false;
+            };
+            if let Some(discriminator) = discriminator {
+                return values
+                    .get(&discriminator.property)
+                    .and_then(ContractValue::as_str)
+                    .and_then(|variant| discriminator.mapping.get(variant))
+                    .and_then(|reference| record.definitions.get(reference))
+                    .is_some_and(|node| schema_matches(node, record, value, depth + 1));
+            }
+            required.iter().all(|name| values.contains_key(name))
+                && values.iter().all(|(name, value)| {
+                    properties
+                        .get(name)
+                        .is_some_and(|node| schema_matches(node, record, value, depth + 1))
+                })
+        }
+        SchemaNode::Open => true,
+    }
+}
+
+fn example_matches(
+    registry: &Registry,
+    record: &ContractRecord,
+    example: &ContractValue,
+    depth: usize,
+) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    let ContractValue::Object(values) = example else {
+        return false;
+    };
+    record
+        .description
+        .required
+        .iter()
+        .all(|name| values.contains_key(name))
+        && values.iter().all(|(name, value)| {
+            let Some(field) = record
+                .description
+                .fields
+                .iter()
+                .find(|field| &field.name == name)
+            else {
+                return false;
+            };
+            if matches!(value, ContractValue::Null) {
+                return field.nullable;
+            }
+            if !type_matches(field.field_type, value) {
+                return false;
+            }
+            if let Some(constant) = &field.constant
+                && constant != value
+            {
+                return false;
+            }
+            if let Some(schema) = &field.schema
+                && !schema_matches(schema, record, value, depth + 1)
+            {
+                return false;
+            }
+            if let Some(reference) = &field.reference {
+                return registry
+                    .contract(reference)
+                    .is_some_and(|target| example_matches(registry, target, value, depth + 1));
+            }
+            true
+        })
+}
+
+/// Check the declared wire structure of a request or response in a test or
+/// contract consumer. This is not domain validation or operation authorization.
+pub fn validate_value(registry: &Registry, id: &str, value: &ContractValue) -> ContractResult<()> {
+    let record = registry
+        .contract(id)
+        .ok_or_else(|| fail("unknown_contract_id", format!("Unknown contract ID: {id}")))?;
+    if !example_matches(registry, record, value, 0) {
+        return Err(fail(
+            "contract_value_mismatch",
+            format!("Value does not match the declared structure: {id}"),
+        ));
     }
     Ok(())
 }
@@ -298,9 +559,20 @@ pub fn validate(registry: &Registry) -> ContractResult<()> {
                 format!("Example references unknown contract: {id}"),
             ));
         }
-        for scenario in scenarios.keys() {
+        let record = registry
+            .contract(id)
+            .expect("validated contract identifier");
+        for (scenario, example) in scenarios {
             if scenario.is_empty() {
                 return Err(fail("empty_scenario", format!("Empty scenario: {id}")));
+            }
+            if example.valid && !example_matches(registry, record, &example.example, 0) {
+                return Err(fail(
+                    "invalid_contract_example",
+                    format!(
+                        "Declared valid example does not match its structural contract: {id}/{scenario}"
+                    ),
+                ));
             }
         }
     }

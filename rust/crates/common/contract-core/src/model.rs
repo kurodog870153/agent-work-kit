@@ -77,10 +77,11 @@ impl ContractValue {
 #[serde(deny_unknown_fields)]
 pub struct Discriminator {
     pub property: String,
+    /// Each value is the exact local Definition key, not a JSON Pointer or URI.
     pub mapping: BTreeMap<String, String>,
 }
 
-/// Explicit schema subset required to derive structural scaffolds.
+/// Typed schema used for complete descriptions and structural scaffolds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "node", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SchemaNode {
@@ -103,10 +104,75 @@ pub enum SchemaNode {
         #[serde(default)]
         min_items: u64,
     },
+    /// Object with arbitrary string keys and explicitly typed values.
+    Map { values: Box<SchemaNode> },
     /// Union of alternative schemas.
     Branch { alternatives: Vec<SchemaNode> },
+    /// Scalar type and any additional constraint.
+    Scalar {
+        field_type: FieldType,
+        constraint: String,
+    },
+    /// A value may be null, independently of field presence.
+    Nullable { schema: Box<SchemaNode> },
+    /// Domain guidance about a value or its source.
+    Described {
+        schema: Box<SchemaNode>,
+        description: String,
+    },
     /// No structural constraint can be derived.
     Open,
+}
+
+impl SchemaNode {
+    /// Collect only the transitive definitions required by this node.
+    pub fn collect_definitions(
+        &self,
+        definitions: &BTreeMap<String, Self>,
+        selected: &mut BTreeMap<String, Self>,
+    ) {
+        fn include(
+            reference: &str,
+            definitions: &BTreeMap<String, SchemaNode>,
+            selected: &mut BTreeMap<String, SchemaNode>,
+        ) {
+            if !selected.contains_key(reference)
+                && let Some(node) = definitions.get(reference)
+            {
+                selected.insert(reference.to_owned(), node.clone());
+                node.collect_definitions(definitions, selected);
+            }
+        }
+
+        match self {
+            Self::Reference { reference } => include(reference, definitions, selected),
+            Self::Object {
+                properties,
+                discriminator,
+                ..
+            } => {
+                for node in properties.values() {
+                    node.collect_definitions(definitions, selected);
+                }
+                if let Some(discriminator) = discriminator {
+                    for reference in discriminator.mapping.values() {
+                        include(reference, definitions, selected);
+                    }
+                }
+            }
+            Self::Array { items, .. } => items.collect_definitions(definitions, selected),
+            Self::Map { values } => values.collect_definitions(definitions, selected),
+            Self::Branch { alternatives } => {
+                for node in alternatives {
+                    node.collect_definitions(definitions, selected);
+                }
+            }
+            Self::Nullable { schema } | Self::Described { schema, .. } => {
+                schema.collect_definitions(definitions, selected);
+            }
+            Self::Constant { .. } | Self::Scalar { .. } | Self::Open => {}
+        }
+    }
 }
 
 /// One declared field of a public contract.
@@ -208,6 +274,13 @@ pub struct CommandNode {
     pub request_contract: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_contract: Option<String>,
+    /// Alternate success contract selected by an explicitly named argument flag.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub response_variants: BTreeMap<String, String>,
+    #[serde(default)]
+    pub preconditions: Vec<String>,
+    #[serde(default)]
+    pub side_effects: String,
 }
 
 /// One declared example scenario of a contract.

@@ -37,7 +37,7 @@ metadata:
 3. 驗證失敗時讀取實際 Job Log，修正後重新觸發；僅依受驗 Commit SHA 的可追溯證據判斷完成。失敗、取消、跳過的必要 Job 或缺少證據不得視為通過。
 4. Branch Validation 不取代 PR 合併前驗證；無法觸發 Workflow 時須回報限制，不自行改用臨時 Push Workflow。新 workflow_dispatch 入口須先存在於預設分支；正式入口已由 PR #135 部署後，開發分支應在建立 PR 前執行正式驗證。
 5. 共用正式驗收證據及 Summary 契約；依實際用途命名 Artifact，保留仍適用的保存期限，驗證 Rust、已安裝 CLI、Package 及 Checksum 等證據與受驗 SHA 一致。不得為 Branch 另造驗收格式或放寬 PR／Release 驗收。
-6. 兩平台的 Package Workflow 採相同驗收順序：原生回歸與建置、套件及 Downloader 驗證、一般完整 Release E2E、報告及 Artifact。保留跨磁碟、交易復原、安裝鎖及 Release E2E 網路隔離。已安裝 Host 模擬必須在非安裝 CWD 使用實體 SKILL.md 注入的路徑，不以預傳 Runtime 路徑替代入口；不要求真實 Host 或非管理員專項測試。安裝鎖僅驗證同使用者互斥、正常／異常退出後重新取得及 SID／UID 輕量識別；不新增跨使用者隔離或目標鎖測試。
+6. 兩平台的 Package Workflow 採相同驗收順序：原生回歸與建置、套件及 Downloader 驗證、一般完整 Release E2E、報告及 Artifact。保留跨磁碟、交易復原、安裝鎖及 Release E2E 網路隔離。已安裝 Host 模擬必須在非安裝 CWD 使用實體 SKILL.md 注入的路徑，不以預傳 Runtime 路徑替代入口；不要求真實 Host 或非管理員專項測試。涉及 Host 功能感知或互動責任的需求，可依 [Skill 架構](../../skills/architecture.md) 第 7 節採可重現的具名 Host Simulation 驗收；記錄實際情境及 CLI／狀態證據，不以整體 Job 成功推定未執行情境通過，不新增真實 AI CI Gate。安裝鎖僅驗證同使用者互斥、正常／異常退出後重新取得及 SID／UID 輕量識別；不新增跨使用者隔離或目標鎖測試。
 
 7. Installer prerequisite、Native Binary Build、Installer Core、Package Build/Integrity、Downloader E2E、Release Installation E2E、證據及 Artifact 依相同邏輯順序執行。Installer Core 重用同一 Package Job 已建置的 Work／Skill 原生 Binary；不另行建置或使用 Stub。獨立入口測試使用正式 ZIP，僅有完整替代覆蓋才能移除重複驗收。共用案例使用一致英文名稱及 [PASS]、[FAIL]、[SKIP]，預期拒絕須辨識其原因；非預期失敗保留診斷及非零 Exit Code，必要驗收不得以 SKIP 規避。
 

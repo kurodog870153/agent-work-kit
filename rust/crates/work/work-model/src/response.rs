@@ -20,6 +20,8 @@ pub enum Envelope<T> {
 pub struct ErrorData {
     pub reason: String,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<Box<contract_core::error::Diagnostic>>,
 }
 
 pub const WRITE_RESPONSE: &str = "work-write-response";

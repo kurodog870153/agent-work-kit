@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use crate::error::{ContractError, ContractResult};
 use crate::model::{ArgumentAction, ContractKind, ContractRecord};
 use crate::payload::{
-    ArgumentDescription, ArgumentValueType, CommandDescriptionData, ContractDescriptionData,
-    ContractIndex, ExampleData, FieldDescriptionData, FieldSummary, ListData, ScaffoldData,
+    ArgumentDescription, ArgumentValueType, CommandDescriptionData, CommandSummary,
+    ContractDescriptionData, ContractIndex, ListData, ScaffoldData,
 };
 use crate::registry::Registry;
 use crate::scaffold;
@@ -26,9 +26,11 @@ pub fn list(registry: &Registry, scope: ListScope, prefix: Option<&str>) -> List
     } else {
         registry
             .commands()
-            .map(|entry| entry.path.as_str())
-            .filter(|path| path.starts_with(prefix))
-            .map(str::to_owned)
+            .filter(|entry| entry.path.starts_with(prefix))
+            .map(|entry| CommandSummary {
+                command: entry.path.clone(),
+                description: entry.node.help.clone(),
+            })
             .collect()
     };
     let contracts = if scope == ListScope::Commands {
@@ -53,7 +55,7 @@ pub fn list(registry: &Registry, scope: ListScope, prefix: Option<&str>) -> List
 pub fn describe_command(registry: &Registry, path: &str) -> ContractResult<CommandDescriptionData> {
     let entry = registry
         .command(path)
-        .ok_or_else(|| ContractError::new("unknown_command", format!("Unknown command: {path}")))?;
+        .ok_or_else(|| ContractError::new("unknown_command", "Unknown command path."))?;
     let node = &entry.node;
     let arguments = node
         .arguments
@@ -83,158 +85,98 @@ pub fn describe_command(registry: &Registry, path: &str) -> ContractResult<Comma
             }
         })
         .collect();
+    let mut command = crate::clap_tree::build(node);
+    command = command.bin_name(path.to_owned());
+    let usage = command.render_usage().to_string();
+    let subcommands = node
+        .children
+        .iter()
+        .map(|child| CommandSummary {
+            command: format!("{path} {}", child.name),
+            description: child.help.clone(),
+        })
+        .collect();
+    let response_note = "Success returns status=ok and data; domain errors return status=error and error. Usage errors use stderr and exit code 2. Inspect exit code. Alternate success contracts are selected by their argument flags.";
     Ok(CommandDescriptionData {
         command: path.to_owned(),
+        description: node.help.clone(),
+        usage,
         arguments,
-        request_contract: node.request_contract.clone(),
-        response_contract: node.response_contract.clone(),
+        exclusive_groups: node.exclusive_groups.clone(),
+        preconditions: node.preconditions.clone(),
+        side_effects: node.side_effects.clone(),
+        subcommands,
+        response_note: response_note.to_owned(),
+        request_contract: node
+            .request_contract
+            .as_deref()
+            .map(|id| describe_contract(registry, id))
+            .transpose()?,
+        response_contract: node
+            .response_contract
+            .as_deref()
+            .map(|id| describe_contract(registry, id))
+            .transpose()?,
+        response_variants: node
+            .response_variants
+            .iter()
+            .map(|(flag, id)| Ok((flag.clone(), describe_contract(registry, id)?)))
+            .collect::<ContractResult<BTreeMap<_, _>>>()?,
+        error_contract: registry
+            .contract(&format!("{}-error-response", registry.domain()))
+            .map(|record| describe_contract(registry, &record.description.id))
+            .transpose()?,
     })
 }
 
 pub fn describe_contract(registry: &Registry, id: &str) -> ContractResult<ContractDescriptionData> {
-    let record = registry.contract(id).ok_or_else(|| {
-        ContractError::new("unknown_contract_id", format!("Unknown contract ID: {id}"))
-    })?;
+    let record = registry
+        .contract(id)
+        .ok_or_else(|| ContractError::new("unknown_contract_id", "Unknown contract ID."))?;
     let fields = record
         .description
         .fields
         .iter()
-        .map(|field| {
-            (
-                field.name.clone(),
-                FieldSummary {
-                    name: field.name.clone(),
-                    field_type: field.field_type,
-                    nullable: field.nullable,
-                    required: field.required,
-                    reference: field.reference.clone(),
-                    details_available: field.schema.is_some() || field.constant.is_some(),
-                },
-            )
+        .map(|field| (field.name.clone(), field.clone()))
+        .collect();
+    let examples = registry
+        .scenarios(id)
+        .into_iter()
+        .filter_map(|scenario| {
+            registry
+                .example(id, scenario)
+                .map(|example| (scenario.to_owned(), example.clone()))
         })
         .collect();
+
+    fn collect(
+        registry: &Registry,
+        record: &ContractRecord,
+        root: &str,
+        selected: &mut BTreeMap<String, ContractRecord>,
+    ) {
+        for field in &record.description.fields {
+            if let Some(id) = &field.reference
+                && id != root
+                && !selected.contains_key(id)
+                && let Some(target) = registry.contract(id)
+            {
+                selected.insert(id.clone(), target.clone());
+                collect(registry, target, root, selected);
+            }
+        }
+    }
+    let mut referenced_contracts = BTreeMap::new();
+    collect(registry, record, id, &mut referenced_contracts);
     Ok(ContractDescriptionData {
         contract_id: id.to_owned(),
         kind: record.description.kind,
+        caller_constructible: record.description.caller_constructible,
+        canonical_order: record.description.canonical_order.clone(),
         fields,
-        scenarios: registry
-            .scenarios(id)
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-    })
-}
-
-pub fn describe_field(
-    registry: &Registry,
-    id: &str,
-    pointer: &str,
-    variant: Option<&str>,
-) -> ContractResult<FieldDescriptionData> {
-    let record = registry.contract(id).ok_or_else(|| {
-        ContractError::new("unknown_contract_id", format!("Unknown contract ID: {id}"))
-    })?;
-    let tokens = scaffold::decode_pointer(pointer)?;
-    let Some((first, rest)) = tokens.split_first() else {
-        return Err(ContractError::new(
-            "invalid_pointer",
-            "A field pointer must name a field.",
-        ));
-    };
-    let field = record
-        .description
-        .fields
-        .iter()
-        .find(|field| field.name == *first)
-        .ok_or_else(|| ContractError::new("unknown_field", format!("Unknown field: {pointer}")))?;
-    let mut data = FieldDescriptionData {
-        contract_id: id.to_owned(),
-        path: pointer.to_owned(),
-        name: tokens.last().cloned().unwrap_or_default(),
-        field_type: None,
-        required: None,
-        nullable: None,
-        reference: None,
-        discriminator: None,
-        variants: Vec::new(),
-        variant: None,
-        constant: None,
-    };
-    if rest.is_empty() {
-        data.field_type = Some(field.field_type);
-        data.required = Some(field.required);
-        data.nullable = Some(field.nullable);
-        data.reference = field.reference.clone();
-        data.constant = field.constant.clone();
-    }
-    match &field.schema {
-        Some(schema) => {
-            let node = scaffold::resolve(schema, rest).ok_or_else(|| {
-                ContractError::new("unknown_field", format!("Unknown field: {pointer}"))
-            })?;
-            if let crate::model::SchemaNode::Object {
-                discriminator: Some(discriminator),
-                ..
-            } = node
-            {
-                data.discriminator = Some(discriminator.property.clone());
-                data.variants = discriminator.mapping.keys().cloned().collect();
-                let Some(selected) = variant else {
-                    return Ok(data);
-                };
-                if !discriminator.mapping.contains_key(selected) {
-                    return Err(ContractError::new(
-                        "unknown_variant",
-                        format!("Unknown variant: {selected}"),
-                    ));
-                }
-                data.variant = Some(selected.to_owned());
-            } else if variant.is_some() {
-                return Err(ContractError::new(
-                    "variant_not_applicable",
-                    "The selected field has no discriminator.",
-                ));
-            }
-        }
-        None => {
-            if !rest.is_empty() {
-                return Err(ContractError::new(
-                    "unknown_field",
-                    format!("Unknown field: {pointer}"),
-                ));
-            }
-            if variant.is_some() {
-                return Err(ContractError::new(
-                    "variant_not_applicable",
-                    "The selected field has no discriminator.",
-                ));
-            }
-        }
-    }
-    Ok(data)
-}
-
-pub fn example_query(registry: &Registry, id: &str, scenario: &str) -> ContractResult<ExampleData> {
-    let Some(example) = registry
-        .contract(id)
-        .and_then(|_| registry.example(id, scenario))
-    else {
-        return match registry.contract(id) {
-            None => Err(ContractError::new(
-                "unknown_contract_id",
-                format!("Unknown contract ID: {id}"),
-            )),
-            Some(_) => Err(ContractError::new(
-                "unknown_scenario",
-                format!("Unknown scenario: {scenario}"),
-            )),
-        };
-    };
-    Ok(ExampleData {
-        contract_id: id.to_owned(),
-        scenario: scenario.to_owned(),
-        valid: example.valid,
-        example: example.example.clone(),
+        definitions: record.definitions.clone(),
+        referenced_contracts,
+        examples,
     })
 }
 
@@ -262,7 +204,7 @@ pub fn scaffold_query(
         {
             return Err(ContractError::new(
                 "duplicate_branch",
-                format!("Duplicate branch: {pointer}"),
+                "Duplicate branch selection.",
             ));
         }
     }
@@ -276,9 +218,9 @@ pub fn scaffold_query(
 }
 
 fn request_record<'a>(registry: &'a Registry, id: &str) -> ContractResult<&'a ContractRecord> {
-    let record = registry.contract(id).ok_or_else(|| {
-        ContractError::new("unknown_contract_id", format!("Unknown contract ID: {id}"))
-    })?;
+    let record = registry
+        .contract(id)
+        .ok_or_else(|| ContractError::new("unknown_contract_id", "Unknown contract ID."))?;
     if record.description.kind == ContractKind::GeneratedRequest {
         return Err(ContractError::new(
             "generated_request_not_caller_constructible",

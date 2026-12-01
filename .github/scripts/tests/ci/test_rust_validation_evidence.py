@@ -37,7 +37,13 @@ class RustValidationEvidenceTests(unittest.TestCase):
                                           "host_scoped_acceptance_isolation": True,
                                           "host_impact_and_authorization": True,
                                           "host_retire_external_stop": True,
-                                          "host_criteria_and_resolved_review": True}}
+                                          "host_criteria_and_resolved_review": True,
+                                          "host_capability_scenarios": {
+                                              f"H{index:02}": {"status": "passed",
+                                                               "scripted_turns": ["test input"],
+                                                               "observed_cli": [],
+                                                               "assertions": ["test assertion"]}
+                                              for index in range(1, 11)}}}
                 (hosts[platform] / f"{host}-{platform}.json").write_text(json.dumps(content), encoding="utf-8")
         return rust, hosts
 
@@ -58,6 +64,26 @@ class RustValidationEvidenceTests(unittest.TestCase):
                 with self.subTest(key=key):
                     broken = {**result, "simulation": {k: v for k, v in result["simulation"].items() if k != key}}
                     path.write_text(json.dumps(broken), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "invalid"):
+                        validate_evidence(rust, hosts, "abc123", "123", attempts, attempts)
+
+    def test_missing_or_failed_named_capability_scenario_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rust, hosts = self.fixture(Path(directory))
+            attempts = dict.fromkeys(PLATFORMS, "1")
+            path = hosts["windows-x64-msvc"] / "claude-windows-x64-msvc.json"
+            original = path.read_text(encoding="utf-8")
+            for change in ("missing", "failed", "no_assertions"):
+                with self.subTest(change=change):
+                    result = json.loads(original)
+                    cases = result["simulation"]["host_capability_scenarios"]
+                    if change == "missing":
+                        del cases["H03"]
+                    elif change == "failed":
+                        cases["H03"]["status"] = "failed"
+                    else:
+                        cases["H03"]["assertions"] = []
+                    path.write_text(json.dumps(result), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "invalid"):
                         validate_evidence(rust, hosts, "abc123", "123", attempts, attempts)
 

@@ -32,9 +32,9 @@ pub fn is_route_file(name: &str) -> bool {
 /// Reject anything that is not a plain forward-slash relative path.
 pub fn validate_relative(path: &str) -> Result<(), SkillError> {
     let invalid = || {
-        SkillError::new(
-            Reason::InvalidPath,
-            format!("not a safe relative path: {path:?}"),
+        SkillError::new(Reason::InvalidPath, "not a safe relative path").with_request_diagnostic(
+            "relative path",
+            "Non-empty forward-slash relative path without absolute prefixes or dot segments.",
         )
     };
     if path.is_empty() || path.contains('\\') || path.contains(':') || path.starts_with('/') {
@@ -59,7 +59,11 @@ pub fn validate_node(node: &str) -> Result<(), SkillError> {
     } else {
         Err(SkillError::new(
             Reason::InvalidName,
-            format!("node path must be lower kebab-case segments: {node:?}"),
+            "node path must be lower kebab-case segments",
+        )
+        .with_request_diagnostic(
+            "node path",
+            "Empty Root path, or slash-separated lower kebab-case segments.",
         ))
     }
 }

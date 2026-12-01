@@ -1,5 +1,7 @@
 //! Public failure shape shared by every Work layer above the model.
 
+use contract_core::error::Diagnostic;
+
 /// Stable reason codes of the public error contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -35,6 +37,7 @@ impl Reason {
 pub struct WorkError {
     pub reason: Reason,
     pub message: String,
+    pub diagnostic: Option<Box<Diagnostic>>,
 }
 
 impl WorkError {
@@ -42,7 +45,30 @@ impl WorkError {
         Self {
             reason,
             message: message.into(),
+            diagnostic: match reason {
+                Reason::InvalidRequest => Some(Diagnostic::hint(
+                    "Check the current command contract and actual request values.",
+                )),
+                Reason::NotFound => Some(Diagnostic::hint(
+                    "Query actual records and versions; do not invent an ID.",
+                )),
+                Reason::AlreadyExists | Reason::VersionConflict => Some(Diagnostic::hint(
+                    "Read the actual formal state and version before deciding whether a new operation is appropriate.",
+                )),
+                Reason::ApprovalMismatch => Some(Diagnostic::hint(
+                    "Review the exact current candidate and obtain the required approval; do not guess a digest.",
+                )),
+                Reason::Locked | Reason::StorageFailure => Some(Diagnostic::hint(
+                    "Confirm the actual persisted state and any partial or uncertain result before considering a safe retry.",
+                )),
+                _ => None,
+            },
         }
+    }
+    #[must_use]
+    pub fn with_diagnostic(mut self, diagnostic: Box<Diagnostic>) -> Self {
+        self.diagnostic = Some(diagnostic);
+        self
     }
 }
 
@@ -56,6 +82,15 @@ impl std::error::Error for WorkError {}
 
 impl From<crate::ModelError> for WorkError {
     fn from(error: crate::ModelError) -> Self {
-        Self::new(Reason::InvalidRequest, error.to_string())
+        let diagnostic = match &error {
+            crate::ModelError::EmptyId | crate::ModelError::InvalidId(_) => Diagnostic::request(
+                "record ID".to_owned(),
+                "Non-empty ASCII letters, digits, hyphen or underscore.",
+            ),
+            crate::ModelError::EmptyText(field) => {
+                Diagnostic::request((*field).to_owned(), "Non-blank text.")
+            }
+        };
+        Self::new(Reason::InvalidRequest, error.to_string()).with_diagnostic(diagnostic)
     }
 }

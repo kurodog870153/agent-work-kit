@@ -122,7 +122,6 @@ fn help_is_derived_from_the_declared_commands_and_has_no_migration() {
         "list",
         "describe",
         "scaffold",
-        "example",
     ] {
         assert!(output.stdout.contains(name), "help lacks {name}");
     }
@@ -152,6 +151,9 @@ fn parser_rejects_bad_usage_with_exit_code_two() {
             "a",
         ],
         vec!["describe", "--command", "x", "--contract", "y"],
+        vec!["describe", "--contract", "x", "--field", "/id"],
+        vec!["describe", "--contract", "x", "--variant", "a"],
+        vec!["example"],
     ] {
         let output = run(&args);
         assert_eq!(output.code, 2, "{args:?}");
@@ -163,7 +165,7 @@ fn parser_rejects_bad_usage_with_exit_code_two() {
 }
 
 #[test]
-fn list_describe_scaffold_and_example_serve_the_work_contract() {
+fn list_describe_and_scaffold_serve_the_work_contract() {
     let listed = run(&["list"]);
     assert!(
         ok(&listed).contains("work source create")
@@ -201,13 +203,8 @@ fn list_describe_scaffold_and_example_serve_the_work_contract() {
         "work-requirement-acceptance-record-request",
     ] {
         ok(&run(&["scaffold", "--contract", id]));
-        ok(&run(&[
-            "example",
-            "--contract",
-            id,
-            "--scenario",
-            "default",
-        ]));
+        let description = run(&["describe", "--contract", id]);
+        assert!(ok(&description).contains("\"default\""));
     }
     let refused = run(&["scaffold", "--contract", "work-write-response"]);
     assert_eq!(reason(&refused), "contract_scaffold_requires_request");
@@ -219,46 +216,43 @@ fn list_describe_scaffold_and_example_serve_the_work_contract() {
 
 #[test]
 fn declared_examples_deserialise_into_the_request_types() {
-    fn example(id: &str) -> String {
+    fn examples<T: serde::de::DeserializeOwned + serde::Serialize>(id: &str) {
+        use contract_core::model::ContractValue;
+        use contract_core::validation::validate_value;
         let registry = registry().unwrap();
-        serde_json::to_string(&registry.example(id, "default").expect(id).example).unwrap()
+        let description = contract_core::query::describe_contract(&registry, id).unwrap();
+        assert!(!description.examples.is_empty(), "{id}");
+        for (scenario, example) in description.examples {
+            if example.valid {
+                validate_value(&registry, id, &example.example).unwrap();
+                let json = serde_json::to_string(&example.example).unwrap();
+                let parsed: T = serde_json::from_str(&json)
+                    .unwrap_or_else(|error| panic!("{id}/{scenario}: {error}"));
+                let serialized: ContractValue =
+                    serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+                validate_value(&registry, id, &serialized).unwrap_or_else(|error| {
+                    panic!("{id}/{scenario} after Serde round trip: {error}")
+                });
+            }
+        }
     }
-    serde_json::from_str::<SourceCreateRequest>(&example("work-source-create-request")).unwrap();
-    serde_json::from_str::<DiscussionCreateRequest>(&example("work-discussion-create-request"))
-        .unwrap();
-    serde_json::from_str::<work_model::DiscussionItemRequest>(&example(
-        "work-discussion-item-request",
-    ))
-    .unwrap();
-    serde_json::from_str::<DiscussionRoundRequest>(&example("work-discussion-round-request"))
-        .unwrap();
-    serde_json::from_str::<CorrectionDraftRequest>(&example("work-correction-draft-request"))
-        .unwrap();
-    serde_json::from_str::<CorrectionApplyRequest>(&example("work-correction-apply-request"))
-        .unwrap();
-    serde_json::from_str::<TaskCreateRequest>(&example("work-task-create-request")).unwrap();
-    serde_json::from_str::<TaskReviseRequest>(&example("work-task-revise-request")).unwrap();
-    serde_json::from_str::<work_model::TaskRetireRequest>(&example("work-task-retire-request"))
-        .unwrap();
-    serde_json::from_str::<work_model::TaskPlanRequest>(&example("work-task-plan-request"))
-        .unwrap();
-    serde_json::from_str::<work_model::PlanningContextRequest>(&example(
-        "work-planning-context-request",
-    ))
-    .unwrap();
-    serde_json::from_str::<TaskPreviewRequest>(&example("work-task-preview-request")).unwrap();
-    serde_json::from_str::<TaskApplyRequest>(&example("work-task-apply-request")).unwrap();
-    serde_json::from_str::<TaskCompleteRequest>(&example("work-task-complete-request")).unwrap();
-    serde_json::from_str::<ExecutionRecordRequest>(&example("work-execution-record-request"))
-        .unwrap();
-    serde_json::from_str::<TaskAcceptanceRecordRequest>(&example(
-        "work-task-acceptance-record-request",
-    ))
-    .unwrap();
-    serde_json::from_str::<RequirementAcceptanceRecordRequest>(&example(
-        "work-requirement-acceptance-record-request",
-    ))
-    .unwrap();
+    examples::<SourceCreateRequest>("work-source-create-request");
+    examples::<DiscussionCreateRequest>("work-discussion-create-request");
+    examples::<work_model::DiscussionItemRequest>("work-discussion-item-request");
+    examples::<DiscussionRoundRequest>("work-discussion-round-request");
+    examples::<CorrectionDraftRequest>("work-correction-draft-request");
+    examples::<CorrectionApplyRequest>("work-correction-apply-request");
+    examples::<TaskCreateRequest>("work-task-create-request");
+    examples::<TaskReviseRequest>("work-task-revise-request");
+    examples::<work_model::TaskRetireRequest>("work-task-retire-request");
+    examples::<work_model::TaskPlanRequest>("work-task-plan-request");
+    examples::<work_model::PlanningContextRequest>("work-planning-context-request");
+    examples::<TaskPreviewRequest>("work-task-preview-request");
+    examples::<TaskApplyRequest>("work-task-apply-request");
+    examples::<TaskCompleteRequest>("work-task-complete-request");
+    examples::<ExecutionRecordRequest>("work-execution-record-request");
+    examples::<TaskAcceptanceRecordRequest>("work-task-acceptance-record-request");
+    examples::<RequirementAcceptanceRecordRequest>("work-requirement-acceptance-record-request");
 }
 
 #[test]
@@ -1073,4 +1067,145 @@ fn removed_discussion_item_retains_round_evidence_without_current_value() {
         &request.replace(r#""version":4"#, r#""version":3"#),
     );
     assert!(ok(&original).contains("Use PDF"));
+}
+
+#[test]
+fn describe_exposes_complete_nested_contract_and_request_diagnostic() {
+    let output = run(&["describe", "--command", "work discussion round"]);
+    let text = ok(&output);
+    assert!(text.contains("StateChanges") && text.contains("RoundEvidence"));
+    assert!(text.contains("expected_version") && text.contains("preconditions"));
+    assert!(text.contains("work-error-response"));
+    let dir = Dir::new("contract-diagnostic");
+    let invalid = send(
+        &dir.path("data"),
+        &["discussion", "create"],
+        r#"{"schema":"work-discussion-create-request"}"#,
+    );
+    assert_eq!(reason(&invalid), "invalid_request");
+    assert!(invalid.stdout.contains("JSON line") && invalid.stdout.contains("Required field: id"));
+}
+
+#[test]
+fn declared_discussion_constraints_match_business_rejections() {
+    let dir = Dir::new("discussion-constraints");
+    let root = dir.path("data");
+    let empty = send(
+        &root,
+        &["discussion", "create"],
+        r#"{"schema":"work-discussion-create-request","id":"disc-1","requests":[]}"#,
+    );
+    assert_eq!(reason(&empty), "rule_violation");
+    ok(&send(&root, &["source", "create"], SOURCE));
+    ok(&send(&root, &["discussion", "create"], DISCUSSION));
+    ok(&send(&root, &["discussion", "round"], ASK));
+    for answer in [
+        r#"{"question_id":"q1"}"#,
+        r#"{"question_id":"q1","text":"PDF","request_id":"request-1"}"#,
+    ] {
+        let json = format!(
+            r#"{{"schema":"work-discussion-round-request","id":"disc-1","expected_version":2,"answer":{answer}}}"#
+        );
+        assert_eq!(
+            reason(&send(&root, &["discussion", "round"], &json)),
+            "rule_violation"
+        );
+    }
+    let description = run(&["describe", "--command", "work discussion round"]);
+    assert!(ok(&description).contains("mutually exclusive"));
+    assert!(description.stdout.contains("At least one of option_id"));
+}
+
+#[test]
+fn invalid_argument_diagnostics_do_not_echo_rejected_values() {
+    let dir = Dir::new("diagnostic-sensitive-input");
+    let root = dir.path("data");
+    let sentinel = "private/test-value";
+    for (args, field) in [
+        (
+            vec!["source", "show", "--root", &root, "--id", sentinel],
+            "--id",
+        ),
+        (
+            vec![
+                "source",
+                "show",
+                "--root",
+                &root,
+                "--id",
+                "src-1",
+                "--version",
+                sentinel,
+            ],
+            "--version",
+        ),
+        (vec!["describe", "--command", sentinel], "--command"),
+        (vec!["describe", "--contract", sentinel], "--contract"),
+    ] {
+        let output = run(&args);
+        assert_eq!(output.code, 1, "{field}");
+        assert!(output.stdout.contains(field) && output.stdout.contains("expected"));
+        assert!(
+            !output.stdout.contains(sentinel),
+            "{field} leaked rejected value"
+        );
+    }
+}
+
+#[test]
+fn declared_discussion_answer_and_selector_examples_execute_against_actual_records() {
+    let registry = registry().unwrap();
+    let round = contract_core::query::describe_contract(&registry, "work-discussion-round-request")
+        .unwrap();
+    let item =
+        contract_core::query::describe_contract(&registry, "work-discussion-item-request").unwrap();
+    for scenario in ["answer_text", "answer_request"] {
+        let dir = Dir::new(scenario);
+        let root = dir.path("data");
+        seed(&root);
+        ok(&send(&root, &["discussion", "round"], ASK));
+        let mut request: DiscussionRoundRequest = serde_json::from_str(
+            &serde_json::to_string(&round.examples[scenario].example).unwrap(),
+        )
+        .unwrap();
+        let changes: DiscussionRoundRequest = serde_json::from_str(
+            r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":2,
+            "changes":{"goal":"Export","requirements":{"add":[{"id":"R01","text":"Export PDF"}]},
+            "constraints":{"add":[{"id":"C01","text":"Offline"}]},
+            "decisions":{"add":[{"id":"dec1","text":"Use PDF"}]}},
+            "round_evidence":[{"target":{"kind":"goal"},"confirmed_by":[{"kind":"answer","id":"q1"}]},
+            {"target":{"kind":"requirement","id":"R01"},"confirmed_by":[{"kind":"answer","id":"q1"}]},
+            {"target":{"kind":"constraint","id":"C01"},"confirmed_by":[{"kind":"answer","id":"q1"}]},
+            {"target":{"kind":"decision","id":"dec1"},"confirmed_by":[{"kind":"answer","id":"q1"}]}],
+            "add_pending":[{"id":"p1","text":"Review"}]}"#,
+        )
+        .unwrap();
+        request.changes = changes.changes;
+        request.round_evidence = changes.round_evidence;
+        request.add_pending = changes.add_pending;
+        ok(&send(
+            &root,
+            &["discussion", "round"],
+            &serde_json::to_string(&request).unwrap(),
+        ));
+        for (name, example) in &item.examples {
+            let output = send(
+                &root,
+                &["discussion", "item"],
+                &serde_json::to_string(&example.example).unwrap(),
+            );
+            assert_eq!(output.code, 0, "{scenario}/{name}: {}", output.stdout);
+            assert!(ok(&output).contains("work-discussion-item-response"));
+        }
+    }
+}
+
+#[test]
+fn source_text_constraint_matches_domain_validation() {
+    let dir = Dir::new("blank-source");
+    let root = dir.path("data");
+    let request = SOURCE.replace(r#"  raw\r\nbody "#, "   ");
+    let output = send(&root, &["source", "create"], &request);
+    assert_eq!(reason(&output), "invalid_request");
+    assert!(output.stdout.contains("content.text"));
 }

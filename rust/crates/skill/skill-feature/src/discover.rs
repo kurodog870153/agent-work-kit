@@ -36,15 +36,30 @@ pub fn discover(
     } else {
         FailureScope::Branch
     };
+    let failure = |error: SkillError| {
+        if error.reason == Reason::UnknownRoot {
+            SkillError::new(
+                Reason::UnknownRoot,
+                "Skill is not part of this installation",
+            )
+            .with_scope(scope)
+            .with_request_diagnostic(
+                "--skill",
+                "Use an actual Skill from the legitimate installation and Host discovery.",
+            )
+        } else {
+            error.with_scope(scope).with_selection(skill)
+        }
+    };
     load(
         store,
         SourceRef::skill(skill, node_file(node)),
         DocumentKind::Instruction,
     )
-    .map_err(|error| error.with_scope(scope).with_selection(skill))?;
+    .map_err(failure)?;
     let entries = store
         .entries(&SourceRoot::Skill(skill.to_owned()), &node_dir(node))
-        .map_err(|error| error.with_scope(scope).with_selection(skill))?;
+        .map_err(failure)?;
     let mut discovery = Discovery {
         children: Vec::new(),
         failures: Vec::new(),

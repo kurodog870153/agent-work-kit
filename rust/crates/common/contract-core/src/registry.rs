@@ -38,14 +38,20 @@ pub struct Registry {
 impl Registry {
     /// Build a registry, rejecting any structural inconsistency.
     pub fn build(resources: DomainResources) -> ContractResult<Self> {
+        let mut contracts = BTreeMap::new();
+        for record in resources.contracts {
+            let id = record.description.id.clone();
+            if contracts.insert(id.clone(), record).is_some() {
+                return Err(ContractError::new(
+                    "duplicate_contract_id",
+                    format!("Duplicate contract ID: {id}"),
+                ));
+            }
+        }
         let mut registry = Self {
             domain: resources.domain,
             commands: BTreeMap::new(),
-            contracts: resources
-                .contracts
-                .into_iter()
-                .map(|record| (record.description.id.clone(), record))
-                .collect(),
+            contracts,
             examples: resources.examples,
         };
         for root in &resources.root_commands {

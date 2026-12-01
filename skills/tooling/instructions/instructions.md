@@ -8,6 +8,12 @@ metadata:
 
 # Tooling policy root
 
+## Applicability
+
+Tooling is useful when a concrete operation needs applicable tool-policy selection, verification of tool fitness, or assessment of tool boundaries, side effects and evidence. Capability, Interface and Family are independent policy dimensions, not separate user-confirmed business capabilities. Select applicable policies within the confirmed Tooling purpose without repeated confirmation; actual tool authorization remains independent.
+
+## Policy rules
+
 1. [Required] Tooling is an independent tool-policy and capability-selection Skill. It runs no tools and keeps no policy binding or persistent operation trace; a policy failure does not change Work records.
 2. [Required] The Host supplies, authorizes and executes actual tools. Apply the user's and Host's current authorization to each operation.
 3. [Required] Select policy for the concrete operation and re-evaluate when its needs change. Select Capability, Interface and Family branches as independent dimensions; none implies another, and no branch inherits from a different branch.

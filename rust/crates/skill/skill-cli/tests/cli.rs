@@ -102,7 +102,7 @@ fn help_is_derived_from_the_declared_commands() {
     let output = run(&["--help"]);
     assert_eq!(output.code, 0);
     for name in [
-        "discover", "resolve", "switch", "validate", "list", "describe", "scaffold", "example",
+        "discover", "resolve", "switch", "validate", "list", "describe", "scaffold",
     ] {
         assert!(output.stdout.contains(name), "help lacks {name}");
     }
@@ -119,6 +119,9 @@ fn parser_rejects_bad_usage_with_exit_code_two() {
         vec!["resolve"],
         vec!["list", "--scope", "everything"],
         vec!["describe", "--command", "x", "--contract", "y"],
+        vec!["describe", "--contract", "x", "--field", "/id"],
+        vec!["describe", "--contract", "x", "--variant", "a"],
+        vec!["example"],
     ] {
         let output = run(&args);
         assert_eq!(output.code, 2, "{args:?}");
@@ -130,7 +133,7 @@ fn parser_rejects_bad_usage_with_exit_code_two() {
 }
 
 #[test]
-fn list_describe_scaffold_and_example_serve_the_skill_contract() {
+fn list_describe_and_scaffold_serve_the_skill_contract() {
     let listed = run(&["list"]);
     assert_eq!(listed.code, 0);
     assert!(
@@ -146,15 +149,8 @@ fn list_describe_scaffold_and_example_serve_the_skill_contract() {
     assert!(command.stdout.contains("skill-resolve-request"));
     let contract = run(&["describe", "--contract", "skill-resolve-request"]);
     assert!(contract.stdout.contains("selections"));
-    let field = run(&[
-        "describe",
-        "--contract",
-        "skill-resolve-request",
-        "--field",
-        "/selections",
-    ]);
-    assert_eq!(field.code, 0, "{}", field.stdout);
-
+    assert!(contract.stdout.contains("ReferenceDto"));
+    assert!(contract.stdout.contains("\"default\""));
     let scaffold = run(&["scaffold", "--contract", "skill-resolve-request"]);
     assert_eq!(scaffold.code, 0, "{}", scaffold.stdout);
     assert!(scaffold.stdout.contains("skill-resolve-request"));
@@ -166,15 +162,8 @@ fn list_describe_scaffold_and_example_serve_the_skill_contract() {
             .contains("contract_scaffold_requires_request")
     );
 
-    let example = run(&[
-        "example",
-        "--contract",
-        "skill-resolve-request",
-        "--scenario",
-        "default",
-    ]);
-    assert_eq!(example.code, 0);
-    assert!(example.stdout.contains("\"valid\": true"));
+    assert!(command.stdout.contains("ReferenceDto"));
+    assert!(command.stdout.contains("\"default\""));
 }
 
 #[test]
@@ -187,16 +176,6 @@ fn unknown_targets_map_to_stable_error_reasons() {
         (
             vec!["describe", "--contract", "ghost"],
             "unknown_contract_id",
-        ),
-        (
-            vec![
-                "example",
-                "--contract",
-                "skill-resolve-request",
-                "--scenario",
-                "ghost",
-            ],
-            "unknown_scenario",
         ),
         (
             vec!["scaffold", "--contract", "ghost"],
@@ -217,16 +196,13 @@ fn unknown_targets_map_to_stable_error_reasons() {
 #[test]
 fn the_declared_example_is_accepted_by_resolve() {
     let dir = install();
-    let example = run(&[
-        "example",
-        "--contract",
-        "skill-resolve-request",
-        "--scenario",
-        "default",
-    ]);
-    assert_eq!(example.code, 0);
+    let described = query::describe_contract(&registry().unwrap(), RESOLVE_REQUEST).unwrap();
     let request = dir.path("request.json");
-    fs::write(&request, REQUEST).unwrap();
+    fs::write(
+        &request,
+        encode_example(&described.examples["default"].example),
+    )
+    .unwrap();
     let output = run(&[
         "resolve",
         "--install",
@@ -320,6 +296,7 @@ fn runtime_failures_report_reason_scope_and_source() {
         "{not json",
     );
     assert!(bad_json.stdout.contains("invalid_request"));
+    assert!(bad_json.stdout.contains("JSON line") && bad_json.stdout.contains("diagnostic"));
     let wrong_schema = run_stdin(
         &["resolve", "--install", &root, "--request", "-"],
         r#"{"schema":"other","selections":[]}"#,
@@ -352,9 +329,12 @@ fn the_skill_registry_is_structurally_valid_and_lists_its_surface() {
         "skill switch",
         "skill validate",
     ] {
-        assert!(listed.commands.contains(&path.to_owned()), "{path}");
+        assert!(
+            listed.commands.iter().any(|entry| entry.command == path),
+            "{path}"
+        );
     }
-    assert_eq!(listed.contracts.len(), 5);
+    assert_eq!(listed.contracts.len(), 10);
 }
 
 #[test]
@@ -375,11 +355,19 @@ fn the_declared_request_contract_matches_the_serde_type() {
             "{name} is serialized but not declared"
         );
     }
-    let example = query::example_query(&registry, RESOLVE_REQUEST, "default").unwrap();
-    let text = encode_example(&example.example);
-    let parsed: RequestDto =
-        serde_json::from_str(&text).expect("example parses as the request type");
-    assert!(into_request(parsed).is_ok());
+    for (scenario, example) in described.examples {
+        if example.valid {
+            contract_core::validation::validate_value(&registry, RESOLVE_REQUEST, &example.example)
+                .unwrap();
+            let text = encode_example(&example.example);
+            let parsed: RequestDto =
+                serde_json::from_str(&text).unwrap_or_else(|error| panic!("{scenario}: {error}"));
+            let value: ContractValue =
+                serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+            contract_core::validation::validate_value(&registry, RESOLVE_REQUEST, &value).unwrap();
+            assert!(into_request(parsed).is_ok());
+        }
+    }
 }
 
 #[test]
@@ -465,10 +453,98 @@ fn model_envelope_preserves_the_public_skill_wire_shape() {
         source: Some("work/root".to_owned()),
         scope: None,
         selection: None,
+        diagnostic: None,
     };
     let failure = Envelope::<()>::Error { error };
     assert_eq!(
         serde_json::to_string(&failure).unwrap(),
         r#"{"status":"error","error":{"reason":"invalid_utf8","message":"cannot read source","source":"work/root"}}"#
     );
+}
+
+#[test]
+fn describe_includes_required_groups_and_nested_reference_contract() {
+    let output = run(&["describe", "--command", "skill describe"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    assert!(
+        output.stdout.contains("exclusive_groups") && output.stdout.contains("\"required\": true")
+    );
+    let output = run(&["describe", "--command", "skill switch"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    assert!(
+        output.stdout.contains("ReferenceDto") && output.stdout.contains("skill-error-response")
+    );
+}
+
+#[test]
+fn invalid_node_and_query_diagnostics_do_not_echo_rejected_values() {
+    let dir = install();
+    let sentinel = "private:test-value";
+    let output = run(&[
+        "discover",
+        "--install",
+        &install_arg(&dir),
+        "--skill",
+        "work",
+        "--node",
+        sentinel,
+    ]);
+    assert_eq!(output.code, 1, "{}", output.stdout);
+    assert!(output.stdout.contains("node path") && output.stdout.contains("expected"));
+    assert!(!output.stdout.contains(sentinel));
+    let output = run(&["describe", "--contract", sentinel]);
+    assert_eq!(output.code, 1);
+    assert!(output.stdout.contains("--contract") && output.stdout.contains("expected"));
+    assert!(!output.stdout.contains(sentinel));
+}
+
+#[test]
+fn undeclared_skill_sources_do_not_echo_untrusted_names() {
+    let dir = install();
+    let root = install_arg(&dir);
+    let sentinel = "private:test-value";
+    for (input, location, expected_reason) in [
+        (
+            format!(
+                r#"{{"schema":"skill-resolve-request","selections":[{{"skill":"{sentinel}"}}]}}"#
+            ),
+            "selections[].skill",
+            "unknown_root",
+        ),
+        (
+            format!(
+                r#"{{"schema":"skill-resolve-request","modules":["{sentinel}"],"selections":[{{"skill":"work"}}]}}"#
+            ),
+            "modules",
+            "undeclared_source",
+        ),
+        (
+            format!(
+                r#"{{"schema":"skill-resolve-request","selections":[{{"skill":"work","references":[{{"node":"{sentinel}","name":"ghost.md"}}]}}]}}"#
+            ),
+            "selections[].references[].node",
+            "undeclared_source",
+        ),
+        (
+            format!(
+                r#"{{"schema":"skill-resolve-request","selections":[{{"skill":"work","references":[{{"node":"","name":"{sentinel}"}}]}}]}}"#
+            ),
+            "selections[].references[].name",
+            "undeclared_source",
+        ),
+    ] {
+        let output = run_stdin(&["resolve", "--install", &root, "--request", "-"], &input);
+        assert_eq!(output.code, 1, "{location}: {}", output.stdout);
+        assert!(
+            output.stdout.contains(expected_reason),
+            "{location}: {}",
+            output.stdout
+        );
+        assert!(output.stdout.contains(location) && output.stdout.contains("expected"));
+        assert!(!output.stdout.contains(sentinel));
+    }
+    let output = run(&["discover", "--install", &root, "--skill", sentinel]);
+    assert_eq!(output.code, 1);
+    assert!(output.stdout.contains("unknown_root") && output.stdout.contains("--skill"));
+    assert!(!output.stdout.contains(sentinel));
 }

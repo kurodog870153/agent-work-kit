@@ -66,6 +66,7 @@ fn skill_failure(error: &SkillError) -> Output {
     failure(ErrorData {
         reason: error.reason.code().to_owned(),
         message: error.message.clone(),
+        diagnostic: error.diagnostic.clone(),
         source: error.source.clone(),
         scope: error.scope.map(|scope| scope.code().to_owned()),
         selection: error.selection.clone(),
@@ -76,6 +77,7 @@ fn contract_failure(error: &contract_core::ContractError) -> Output {
     failure(ErrorData {
         reason: error.reason().to_owned(),
         message: error.message().to_owned(),
+        diagnostic: error.diagnostic().map(|value| Box::new(value.clone())),
         source: None,
         scope: None,
         selection: None,
@@ -91,16 +93,58 @@ fn required<'a>(matches: &'a ArgMatches, name: &str) -> Result<&'a str, SkillErr
         .ok_or_else(|| SkillError::new(Reason::InvalidRequest, format!("--{name} is required")))
 }
 
-fn read_request(path: &str, stdin: &mut dyn FnMut() -> String) -> Result<RequestDto, SkillError> {
+fn read_request(
+    flag: &str,
+    path: &str,
+    stdin: &mut dyn FnMut() -> String,
+) -> Result<RequestDto, SkillError> {
     let body = if path == "-" {
         stdin()
     } else {
         fs::read_to_string(path).map_err(|error| {
-            SkillError::new(Reason::Unreadable, format!("request file {path}: {error}"))
+            SkillError::new(
+                Reason::Unreadable,
+                format!("Cannot read request file: {:?}", error.kind()),
+            )
+            .with_request_diagnostic(
+                flag,
+                "Readable JSON request file, or - for standard input where permitted.",
+            )
         })?
     };
-    serde_json::from_str(&body)
-        .map_err(|error| SkillError::new(Reason::InvalidRequest, error.to_string()))
+    serde_json::from_str(&body).map_err(|error| {
+        use serde_json::error::Category;
+        let location = format!(
+            "{flag}: JSON line {}, column {}",
+            error.line(),
+            error.column()
+        );
+        let mut message = match error.classify() {
+            Category::Io => "Cannot read request JSON.",
+            Category::Syntax => "Invalid JSON syntax.",
+            Category::Eof => "Incomplete request JSON.",
+            Category::Data => "JSON does not match the request contract.",
+        };
+        // Report an actual missing declared field without echoing arbitrary invalid values.
+        let detail = error.to_string();
+        let missing = detail
+            .strip_prefix("missing field `")
+            .and_then(|rest| rest.split_once('`'))
+            .map(|(field, _)| field);
+        if missing.is_some() {
+            message = "Missing required JSON field.";
+        }
+        let expected = missing.map_or_else(
+            || {
+                "A JSON request matching the selected command's declared schema and fields."
+                    .to_owned()
+            },
+            |field| format!("Required field: {field}"),
+        );
+        SkillError::new(Reason::InvalidRequest, format!("{message} {location}")).with_diagnostic(
+            contract_core::error::Diagnostic::request(location, &expected),
+        )
+    })
 }
 
 /// Run the CLI with explicit arguments (first element is the program name).
@@ -113,6 +157,7 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
         return failure(ErrorData {
             reason: "missing_root_command".to_owned(),
             message: "the skill command is not declared".to_owned(),
+            diagnostic: None,
             source: None,
             scope: None,
             selection: None,
@@ -155,22 +200,14 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
             };
             success(query::list(&registry, scope, text(sub, "prefix")))
         }
-        "describe" => match (
-            text(sub, "command"),
-            text(sub, "contract"),
-            text(sub, "field"),
-        ) {
-            (Some(path), _, _) => query::describe_command(&registry, path)
+        "describe" => match (text(sub, "command"), text(sub, "contract")) {
+            (Some(path), None) => query::describe_command(&registry, path)
                 .map_or_else(|error| contract_failure(&error), success),
-            (None, Some(id), Some(field)) => {
-                query::describe_field(&registry, id, field, text(sub, "variant"))
-                    .map_or_else(|error| contract_failure(&error), success)
-            }
-            (None, Some(id), None) => query::describe_contract(&registry, id)
+            (None, Some(id)) => query::describe_contract(&registry, id)
                 .map_or_else(|error| contract_failure(&error), success),
-            (None, None, _) => skill_failure(&SkillError::new(
+            _ => skill_failure(&SkillError::new(
                 Reason::InvalidRequest,
-                "describe needs --command or --contract",
+                "describe needs exactly one of --command or --contract",
             )),
         },
         "scaffold" => {
@@ -184,11 +221,6 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
                 Err(error) => skill_failure(&error),
             }
         }
-        "example" => match (required(sub, "contract"), required(sub, "scenario")) {
-            (Ok(id), Ok(scenario)) => query::example_query(&registry, id, scenario)
-                .map_or_else(|error| contract_failure(&error), success),
-            (Err(error), _) | (_, Err(error)) => skill_failure(&error),
-        },
         _ => run_runtime(name, sub, stdin),
     }
 }
@@ -203,12 +235,12 @@ fn run_runtime(name: &str, sub: &ArgMatches, stdin: &mut dyn FnMut() -> String) 
                 text(sub, "node").unwrap_or(""),
             )?)),
             "resolve" => {
-                let request = read_request(required(sub, "request")?, stdin)?;
+                let request = read_request("--request", required(sub, "request")?, stdin)?;
                 Ok(success(skill_flow::resolve(&store, request)?))
             }
             "switch" => {
-                let active = read_request(required(sub, "active")?, stdin)?;
-                let next = read_request(required(sub, "next")?, stdin)?;
+                let active = read_request("--active", required(sub, "active")?, stdin)?;
+                let next = read_request("--next", required(sub, "next")?, stdin)?;
                 Ok(success(skill_flow::switch(&store, active, next)?))
             }
             "validate" => {

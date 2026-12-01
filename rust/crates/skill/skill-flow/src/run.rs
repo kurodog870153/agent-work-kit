@@ -16,7 +16,8 @@ pub fn into_request(dto: RequestDto) -> Result<Request, SkillError> {
         return Err(SkillError::new(
             Reason::InvalidRequest,
             format!("schema must be {RESOLVE_REQUEST}"),
-        ));
+        )
+        .with_request_diagnostic("/schema", RESOLVE_REQUEST));
     }
     Ok(Request {
         selections: dto
@@ -57,6 +58,7 @@ fn source_error(error: &SkillError) -> ErrorData {
         source: error.source.clone(),
         scope: error.scope.map(|scope| scope.code().to_owned()),
         selection: error.selection.clone(),
+        diagnostic: error.diagnostic.clone(),
     }
 }
 
