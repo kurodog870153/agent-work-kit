@@ -30,19 +30,18 @@ pub use record::{
     Answer, CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, CorrectionRecord,
     CurrentState, DISCUSSION_SCHEMA, Decision, DiscussionRecord, DiscussionStatus, EvidenceRef,
     Item, Pending, Precondition, Question, QuestionOption, RecordKind, RecordRef, RequirementInput,
-    RoundEvidence, SOURCE_SCHEMA, SourceContent, SourceRecord, StateTarget,
+    RoundEvidence, StateTarget,
 };
 pub use request::{
     APPLY_REQUEST_SCHEMA, AnswerRequest, CorrectionApplyRequest, CorrectionDraftRequest,
     DISCUSSION_CREATE_SCHEMA, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
-    DiscussionCreateRequest, DiscussionRoundRequest, ItemChanges, NewPending, SOURCE_CREATE_SCHEMA,
-    SourceCreateRequest, StateChanges,
+    DiscussionCreateRequest, DiscussionRoundRequest, ItemChanges, NewPending, StateChanges,
 };
 pub use response::{
     CORRECTION_LIST_RESPONSE, CORRECTION_PREVIEW_RESPONSE, CorrectionListData,
     CorrectionPreviewData, DISCUSSION_RESPONSE, DiscussionData, Envelope, ErrorData,
-    HISTORY_RESPONSE, HistoryData, PROGRESS_RESPONSE, ProgressData, RecordSummary, SOURCE_RESPONSE,
-    STATUS_RESPONSE, SourceData, StatusData, VersionSummary, WRITE_RESPONSE, WriteData,
+    HISTORY_RESPONSE, HistoryData, PROGRESS_RESPONSE, ProgressData, RecordSummary, STATUS_RESPONSE,
+    StatusData, VersionSummary, WRITE_RESPONSE, WriteData,
 };
 pub use task::{
     Attempt, AttemptInput, AttemptResult, ConclusionInput, Criterion, CriterionState,

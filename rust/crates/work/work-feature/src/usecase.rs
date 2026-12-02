@@ -1,15 +1,14 @@
-//! Use cases over Source, Discussion and Correction records.
+//! Use cases over Discussion and Correction records.
 
 use work_model::{
     APPLY_REQUEST_SCHEMA, CorrectionApplyRequest, CorrectionDraftRequest, CorrectionRecord,
     CurrentState, DISCUSSION_CREATE_SCHEMA, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
     DiscussionCreateRequest, DiscussionRecord, DiscussionRoundRequest, DiscussionStatus, Pending,
     Question, Reason, RecordId, RecordKind, RecordRef, RecordSummary, RequirementInput,
-    SOURCE_CREATE_SCHEMA, SourceCreateRequest, SourceRecord, VersionSummary, WorkError,
+    VersionSummary, WorkError,
 };
 use work_operations::{
-    apply_round, encode, new_correction, new_discussion, new_source, outstanding_question,
-    summarise,
+    apply_round, encode, new_correction, new_discussion, outstanding_question, summarise,
 };
 
 use crate::port::{Precondition, RecordStore, StoredRecord};
@@ -50,20 +49,6 @@ pub(crate) fn reference(record: &StoredRecord) -> RecordRef {
     }
 }
 
-fn read_source(
-    store: &impl RecordStore,
-    id: &RecordId,
-    version: u32,
-) -> Result<SourceRecord, WorkError> {
-    match store.read(RecordKind::Source, id, version)? {
-        StoredRecord::Source(record) => Ok(record),
-        _ => Err(WorkError::new(
-            Reason::InvalidRecord,
-            "record kind mismatch",
-        )),
-    }
-}
-
 pub(crate) fn read_discussion(
     store: &impl RecordStore,
     id: &RecordId,
@@ -76,18 +61,6 @@ pub(crate) fn read_discussion(
             "record kind mismatch",
         )),
     }
-}
-
-pub(crate) fn require_sources(store: &impl RecordStore, ids: &[RecordId]) -> Result<(), WorkError> {
-    for id in ids {
-        if store.latest_version(RecordKind::Source, id)?.is_none() {
-            return Err(WorkError::new(
-                Reason::NotFound,
-                format!("linked source not found: {}", id.as_str()),
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Corrections that target any version of one record, in identifier order.
@@ -110,80 +83,17 @@ pub fn corrections_for(
     Ok(found)
 }
 
-pub fn create_source(
-    store: &impl RecordStore,
-    request: SourceCreateRequest,
-) -> Result<RecordRef, WorkError> {
-    check_schema(&request.schema, SOURCE_CREATE_SCHEMA)?;
-    let bytes = request
-        .content
-        .as_ref()
-        .ok_or_else(|| {
-            WorkError::new(
-                Reason::InvalidRequest,
-                "Source content is required unless --from-file is supplied",
-            )
-        })?
-        .bytes();
-    let digest = work_operations::digest(bytes);
-    let record = StoredRecord::Source(new_source(request, digest)?);
-    store.write(
-        &record,
-        &[Precondition {
-            kind: RecordKind::Source,
-            id: record.id().clone(),
-            latest: None,
-        }],
-    )?;
-    Ok(reference(&record))
-}
-
-/// A Source is immutable, so every query serves a published version as saved.
-pub fn show_source(
-    store: &impl RecordStore,
-    id: &RecordId,
-    version: Option<u32>,
-) -> Result<(SourceRecord, Vec<RecordId>, Vec<CorrectionRecord>), WorkError> {
-    let version = match version {
-        Some(version) => version,
-        None => latest(store, RecordKind::Source, id)?,
-    };
-    let record = read_source(store, id, version)?;
-    let mut referenced_by = Vec::new();
-    for discussion_id in store.ids(RecordKind::Discussion)? {
-        let newest = latest(store, RecordKind::Discussion, &discussion_id)?;
-        if read_discussion(store, &discussion_id, newest)?
-            .source_ids
-            .contains(id)
-        {
-            referenced_by.push(discussion_id);
-        }
-    }
-    let corrections = corrections_for(store, RecordKind::Source, id)?;
-    Ok((record, referenced_by, corrections))
-}
-
 pub fn create_discussion(
     store: &impl RecordStore,
     request: DiscussionCreateRequest,
 ) -> Result<RecordRef, WorkError> {
     check_schema(&request.schema, DISCUSSION_CREATE_SCHEMA)?;
-    require_sources(store, &request.source_ids)?;
     let record = StoredRecord::Discussion(new_discussion(request)?);
-    let mut preconditions = vec![Precondition {
+    let preconditions = vec![Precondition {
         kind: RecordKind::Discussion,
         id: record.id().clone(),
         latest: None,
     }];
-    if let StoredRecord::Discussion(discussion) = &record {
-        for id in &discussion.source_ids {
-            preconditions.push(Precondition {
-                kind: RecordKind::Source,
-                id: id.clone(),
-                latest: Some(1),
-            });
-        }
-    }
     store.write(&record, &preconditions)?;
     Ok(reference(&record))
 }
@@ -196,8 +106,6 @@ pub fn discussion_round(
     let id = request.id.clone();
     let newest = latest(store, RecordKind::Discussion, &id)?;
     let base = read_discussion(store, &id, newest)?;
-    require_sources(store, &request.link_sources)?;
-    let link_sources = request.link_sources.clone();
     let needs_history = !request.changes.requirements.add.is_empty()
         || !request.changes.constraints.add.is_empty()
         || !request.changes.decisions.add.is_empty();
@@ -209,16 +117,11 @@ pub fn discussion_round(
         Vec::new()
     };
     let next = StoredRecord::Discussion(apply_round(&base, request, &history)?);
-    let mut preconditions = vec![Precondition {
+    let preconditions = vec![Precondition {
         kind: RecordKind::Discussion,
         id,
         latest: Some(newest),
     }];
-    preconditions.extend(link_sources.into_iter().map(|id| Precondition {
-        kind: RecordKind::Source,
-        id,
-        latest: Some(1),
-    }));
     store.write(&next, &preconditions)?;
     Ok(reference(&next))
 }
@@ -355,7 +258,6 @@ pub struct ProgressView {
     pub open_pending: Vec<Pending>,
     pub current_state: CurrentState,
     pub open_requests: Vec<RequirementInput>,
-    pub source_ids: Vec<RecordId>,
     pub corrections: Vec<CorrectionRecord>,
 }
 
@@ -387,7 +289,6 @@ pub fn show_progress(store: &impl RecordStore, id: &RecordId) -> Result<Progress
             .collect(),
         current_state: record.current_state,
         open_requests,
-        source_ids: record.source_ids,
         corrections: corrections_for(store, RecordKind::Discussion, id)?,
     })
 }

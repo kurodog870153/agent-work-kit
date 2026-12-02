@@ -34,8 +34,13 @@ fn create() -> TaskCreateRequest {
             constraints: Vec::new(),
             decisions: Vec::new(),
             criteria: vec![criterion("c1", "csv works"), criterion("c2", "docs")],
-            discussion_refs: Vec::new(),
-            source_ids: Vec::new(),
+            discussion_refs: vec![DiscussionRef {
+                id: id("d1"),
+                version: 1,
+                requirements: Vec::new(),
+                constraints: Vec::new(),
+                decisions: Vec::new(),
+            }],
             dependencies: Vec::new(),
         },
     }
@@ -66,7 +71,6 @@ fn conclusion(criterion: &str, verdict: Verdict) -> ConclusionInput {
         verdict,
         evidence: "ran it".to_owned(),
         origin: origin(),
-        source_ids: Vec::new(),
         correction_refs: Vec::new(),
         dependency_refs: Vec::new(),
     }
@@ -99,6 +103,8 @@ fn a_task_needs_core_content() {
     assert!(new_task(create()).is_ok());
     for mutate in [
         (|r: &mut TaskCreateRequest| r.specification.goal = " ".to_owned()) as fn(&mut _),
+        |r| r.specification.discussion_refs.clear(),
+        |r| r.specification.discussion_refs[0].version = 0,
         |r| r.specification.deliverables.clear(),
         |r| r.specification.criteria.clear(),
         |r| r.specification.criteria[1].id = "c1".to_owned(),
@@ -341,7 +347,6 @@ fn requirement(verdict: Verdict, refs: Vec<RecordRef>) -> RequirementAcceptanceR
         discussion_id: id("d1"),
         discussion_version: 2,
         scope: RequirementScope::Discussion,
-        source_ids: Vec::new(),
         correction_refs: Vec::new(),
         expected_version: None,
         verdict,
@@ -364,18 +369,7 @@ fn task_ref(version: u32) -> RecordRef {
 
 #[test]
 fn requirement_state_ignores_task_completion_and_follows_revisions() {
-    let mut request = create();
-    request
-        .specification
-        .discussion_refs
-        .push(work_model::DiscussionRef {
-            id: id("d1"),
-            version: 1,
-            requirements: vec![],
-            constraints: vec![],
-            decisions: vec![],
-        });
-    let task = new_task(request).unwrap();
+    let task = new_task(create()).unwrap();
     // No conclusion: completed tasks do not make the requirement pass.
     assert_eq!(
         requirement_state(None, &[vec![task.clone()]]),
@@ -525,4 +519,15 @@ fn removed_task_item_ids_cannot_be_reused() {
         text: "different".to_owned(),
     });
     assert!(revise_task(&second, add, &[first]).is_err());
+}
+
+#[test]
+fn revision_cannot_remove_last_discussion_reference() {
+    let task = new_task(create()).unwrap();
+    let mut request = revise(1);
+    request.changes.discussion_refs.remove.push("d1".to_owned());
+    assert_eq!(
+        revise_task(&task, request, &[]).unwrap_err().reason,
+        Reason::RuleViolation
+    );
 }

@@ -451,9 +451,6 @@ fn coverage(
                             "plan invalidates an already satisfied requirement",
                         ));
                     }
-                    for id in &conclusion.source_ids {
-                        review.current(store, RecordKind::Source, id)?;
-                    }
                     for item in conclusion
                         .task_refs
                         .iter()
@@ -550,22 +547,11 @@ fn review_plan(
         for reference in &task.specification.discussion_refs {
             checked_reference(store, reference)?;
             discussion_ids.insert(reference.id.clone());
-            let pinned = read_discussion(store, &reference.id, reference.version)?;
-            for source in &pinned.source_ids {
-                review.current(store, RecordKind::Source, source)?;
-            }
-        }
-        for id in &task.specification.source_ids {
-            review.current(store, RecordKind::Source, id)?;
         }
     }
     let mut relevant = ids.clone();
     for id in discussion_ids {
-        let version = review.current(store, RecordKind::Discussion, &id)?;
-        let discussion = read_discussion(store, &id, version)?;
-        for source in &discussion.source_ids {
-            review.current(store, RecordKind::Source, source)?;
-        }
+        review.current(store, RecordKind::Discussion, &id)?;
         let members = review.collection(
             store,
             CollectionScope::TasksForDiscussion {

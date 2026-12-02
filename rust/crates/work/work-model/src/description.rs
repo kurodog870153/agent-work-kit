@@ -13,12 +13,11 @@ use crate::{
     DISCUSSION_RESPONSE, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA, EXECUTION_RECORD_SCHEMA,
     EXECUTION_RESPONSE, HISTORY_RESPONSE, PLANNING_CONTEXT_RESPONSE, PLANNING_CONTEXT_SCHEMA,
     PREVIEW_CONTEXT_RESPONSE, PROGRESS_RESPONSE, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA,
-    REQUIREMENT_ACCEPTANCE_RESPONSE, REQUIREMENT_CONTEXT_RESPONSE, SOURCE_CREATE_SCHEMA,
-    SOURCE_RESPONSE, STATUS_RESPONSE, TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RESPONSE,
-    TASK_APPLY_RESPONSE, TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CONTEXT_RESPONSE,
-    TASK_CREATE_SCHEMA, TASK_PLAN_RESPONSE, TASK_PLAN_SCHEMA, TASK_PREVIEW_RESPONSE,
-    TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA, TRACE_RESPONSE,
-    WRITE_RESPONSE,
+    REQUIREMENT_ACCEPTANCE_RESPONSE, REQUIREMENT_CONTEXT_RESPONSE, STATUS_RESPONSE,
+    TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RESPONSE, TASK_APPLY_RESPONSE,
+    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CONTEXT_RESPONSE, TASK_CREATE_SCHEMA,
+    TASK_PLAN_RESPONSE, TASK_PLAN_SCHEMA, TASK_PREVIEW_RESPONSE, TASK_PREVIEW_SCHEMA,
+    TASK_RESPONSE, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA, TRACE_RESPONSE, WRITE_RESPONSE,
 };
 
 pub const DOMAIN: &str = "work";
@@ -153,32 +152,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                 ("message", true, scalar(FieldType::String, "")),
                 ("diagnostic", false, nullable(reference("Diagnostic"))),
             ]),
-        ),
-        (
-            "SourceContent".to_owned(),
-            SchemaNode::Branch {
-                alternatives: vec![
-                    object(vec![
-                        ("kind", true, constant("text")),
-                        (
-                            "text",
-                            true,
-                            scalar(
-                                FieldType::String,
-                                "Non-blank text; preserve the original evidence verbatim.",
-                            ),
-                        ),
-                    ]),
-                    object(vec![
-                        ("kind", true, constant("binary")),
-                        (
-                            "bytes",
-                            true,
-                            array(scalar(FieldType::Integer, "Integer from 0 through 255.")),
-                        ),
-                    ]),
-                ],
-            },
         ),
         (
             "Origin".to_owned(),
@@ -456,7 +429,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
             "RecordKind".to_owned(),
             SchemaNode::Branch {
                 alternatives: vec![
-                    constant("source"),
                     constant("discussion"),
                     constant("correction"),
                     constant("task"),
@@ -535,52 +507,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
             ]),
         ),
         (
-            "SourceRecord".to_owned(),
-            object(vec![
-                ("schema", true, constant(crate::SOURCE_SCHEMA)),
-                (
-                    "id",
-                    true,
-                    scalar(
-                        FieldType::String,
-                        "Non-empty ASCII letters, digits, hyphen or underscore.",
-                    ),
-                ),
-                (
-                    "version",
-                    true,
-                    scalar(
-                        FieldType::Integer,
-                        "Positive u32 integer (1 through 4294967295); use the actual version where a record is referenced.",
-                    ),
-                ),
-                ("title", true, scalar(FieldType::String, "")),
-                (
-                    "locator",
-                    true,
-                    described(
-                        scalar(FieldType::String, ""),
-                        "Use the actual source locator.",
-                    ),
-                ),
-                ("content", true, reference("SourceContent")),
-                (
-                    "content_length",
-                    true,
-                    scalar(FieldType::Integer, "Non-negative u64 integer."),
-                ),
-                ("content_digest", true, scalar(FieldType::String, "")),
-                (
-                    "origin",
-                    true,
-                    described(
-                        reference("Origin"),
-                        "Identify the actual origin of the evidence or conclusion.",
-                    ),
-                ),
-            ]),
-        ),
-        (
             "CorrectionRecord".to_owned(),
             object(vec![
                 ("schema", true, constant(crate::CORRECTION_SCHEMA)),
@@ -647,17 +573,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                     "open_request_ids",
                     true,
                     array(scalar(FieldType::String, "")),
-                ),
-                (
-                    "source_ids",
-                    true,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
-                    ),
                 ),
                 ("questions", true, array(reference("Question"))),
                 ("pending", true, array(reference("Pending"))),
@@ -738,7 +653,11 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                 object(vec![
                     ("title", true, scalar(FieldType::String, "Non-blank text.")),
                     ("goal", true, scalar(FieldType::String, "Non-blank text.")),
-                    ("discussion_refs", false, array(reference("DiscussionRef"))),
+                    (
+                        "discussion_refs",
+                        true,
+                        nonempty_array(reference("DiscussionRef")),
+                    ),
                     ("deliverables", true, nonempty_array(reference("Item"))),
                     ("constraints", false, array(reference("Item"))),
                     ("decisions", false, array(reference("Item"))),
@@ -751,17 +670,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                         )),
                     ),
                     ("criteria", true, nonempty_array(reference("Criterion"))),
-                    (
-                        "source_ids",
-                        false,
-                        described(
-                            array(scalar(
-                                FieldType::String,
-                                "Non-empty ASCII letters, digits, hyphen or underscore.",
-                            )),
-                            "Use existing Source IDs when linking evidence.",
-                        ),
-                    ),
                 ]),
                 "Use unique IDs and references. Every deliverable needs a referenced criterion. Criterion references must name actual deliverables, Discussion item references must belong to the pinned version, and dependencies cannot include self, unknown or retired prerequisites for an open TASK, or form cycles.",
             ),
@@ -823,14 +731,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                 ("decisions", false, reference("ItemChanges_Item")),
                 ("dependencies", false, reference("ReferenceChanges")),
                 ("criteria", false, reference("ItemChanges_Criterion")),
-                (
-                    "source_ids",
-                    false,
-                    described(
-                        reference("ReferenceChanges"),
-                        "Use existing Source IDs when linking evidence.",
-                    ),
-                ),
             ]),
         ),
         (
@@ -1330,17 +1230,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                 ),
                 ("discussion", true, reference("RecordRef")),
                 ("current_state", true, reference("CurrentState")),
-                (
-                    "source_ids",
-                    true,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
-                    ),
-                ),
                 ("acceptance", true, nullable(reference("RecordRef"))),
                 ("overall", true, reference("RequirementState")),
                 (
@@ -1409,17 +1298,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                     ),
                 ),
                 ("task_refs", false, array(reference("RecordRef"))),
-                (
-                    "source_ids",
-                    false,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
-                    ),
-                ),
                 ("correction_refs", false, array(reference("RecordRef"))),
             ]),
         ),
@@ -1535,17 +1413,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                         ("before", true, array(reference("Criterion"))),
                     ]),
                     object(vec![
-                        ("field", true, constant("source_ids")),
-                        (
-                            "before",
-                            true,
-                            array(scalar(
-                                FieldType::String,
-                                "Non-empty ASCII letters, digits, hyphen or underscore.",
-                            )),
-                        ),
-                    ]),
-                    object(vec![
                         ("field", true, constant("status")),
                         ("before", true, reference("TaskStatus")),
                     ]),
@@ -1568,17 +1435,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                 ("requirements", true, array(reference("Item"))),
                 ("constraints", true, array(reference("Item"))),
                 ("decisions", true, array(reference("Decision"))),
-                (
-                    "source_ids",
-                    true,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
-                    ),
-                ),
                 (
                     "latest_version",
                     true,
@@ -1649,17 +1505,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                     described(
                         reference("Origin"),
                         "Identify the actual origin of the evidence or conclusion.",
-                    ),
-                ),
-                (
-                    "source_ids",
-                    false,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
                     ),
                 ),
                 ("correction_refs", false, array(reference("RecordRef"))),
@@ -1817,17 +1662,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                             "Identify the actual origin of the evidence or conclusion.",
                         ),
                     ),
-                    (
-                        "source_ids",
-                        false,
-                        described(
-                            array(scalar(
-                                FieldType::String,
-                                "Non-empty ASCII letters, digits, hyphen or underscore.",
-                            )),
-                            "Use existing Source IDs when linking evidence.",
-                        ),
-                    ),
                     ("correction_refs", false, array(reference("RecordRef"))),
                     (
                         "dependency_refs",
@@ -1979,14 +1813,6 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                         "Non-empty ASCII letters, digits, hyphen or underscore.",
                     )),
                 ),
-                (
-                    "sources",
-                    true,
-                    array(scalar(
-                        FieldType::String,
-                        "Non-empty ASCII letters, digits, hyphen or underscore.",
-                    )),
-                ),
                 ("executions", true, array(reference("ExecutionTrace"))),
                 (
                     "acceptance",
@@ -2040,67 +1866,6 @@ pub fn contract_records() -> Vec<ContractRecord> {
             &definitions,
         ),
         record(
-            SOURCE_CREATE_SCHEMA,
-            ContractKind::SemanticRequest,
-            vec![
-                (
-                    "schema",
-                    FieldType::String,
-                    true,
-                    false,
-                    constant(crate::SOURCE_CREATE_SCHEMA),
-                ),
-                (
-                    "id",
-                    FieldType::String,
-                    true,
-                    false,
-                    scalar(
-                        FieldType::String,
-                        "Non-empty ASCII letters, digits, hyphen or underscore.",
-                    ),
-                ),
-                (
-                    "title",
-                    FieldType::String,
-                    true,
-                    false,
-                    scalar(FieldType::String, "Non-blank text."),
-                ),
-                (
-                    "locator",
-                    FieldType::String,
-                    true,
-                    false,
-                    described(
-                        scalar(FieldType::String, "Non-blank text."),
-                        "Use the actual source locator.",
-                    ),
-                ),
-                (
-                    "content",
-                    FieldType::Object,
-                    false,
-                    true,
-                    described(
-                        nullable(reference("SourceContent")),
-                        "Supply actual text or binary content unless --from-file supplies the raw attachment; never supply both.",
-                    ),
-                ),
-                (
-                    "origin",
-                    FieldType::Object,
-                    true,
-                    false,
-                    described(
-                        reference("Origin"),
-                        "Identify the actual origin of the evidence or conclusion.",
-                    ),
-                ),
-            ],
-            &definitions,
-        ),
-        record(
             DISCUSSION_CREATE_SCHEMA,
             ContractKind::SemanticRequest,
             vec![
@@ -2129,19 +1894,6 @@ pub fn contract_records() -> Vec<ContractRecord> {
                     described(
                         nonempty_array(reference("RequirementInput")),
                         "Preserve at least one original user request verbatim; IDs must be unique.",
-                    ),
-                ),
-                (
-                    "source_ids",
-                    FieldType::Array,
-                    false,
-                    false,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
                     ),
                 ),
             ],
@@ -2226,16 +1978,6 @@ pub fn contract_records() -> Vec<ContractRecord> {
                     false,
                     false,
                     array(scalar(FieldType::String, "")),
-                ),
-                (
-                    "link_sources",
-                    FieldType::Array,
-                    false,
-                    false,
-                    array(scalar(
-                        FieldType::String,
-                        "Non-empty ASCII letters, digits, hyphen or underscore.",
-                    )),
                 ),
                 (
                     "ask",
@@ -2472,44 +2214,6 @@ pub fn contract_records() -> Vec<ContractRecord> {
             &definitions,
         ),
         record(
-            SOURCE_RESPONSE,
-            ContractKind::Response,
-            vec![
-                (
-                    "schema",
-                    FieldType::String,
-                    true,
-                    false,
-                    constant(crate::SOURCE_RESPONSE),
-                ),
-                (
-                    "record",
-                    FieldType::Object,
-                    true,
-                    false,
-                    reference("SourceRecord"),
-                ),
-                (
-                    "referenced_by",
-                    FieldType::Array,
-                    true,
-                    false,
-                    array(scalar(
-                        FieldType::String,
-                        "Non-empty ASCII letters, digits, hyphen or underscore.",
-                    )),
-                ),
-                (
-                    "corrections",
-                    FieldType::Array,
-                    true,
-                    false,
-                    array(reference("CorrectionRecord")),
-                ),
-            ],
-            &definitions,
-        ),
-        record(
             DISCUSSION_RESPONSE,
             ContractKind::Response,
             vec![
@@ -2654,19 +2358,6 @@ pub fn contract_records() -> Vec<ContractRecord> {
                     true,
                     false,
                     array(reference("RequirementInput")),
-                ),
-                (
-                    "source_ids",
-                    FieldType::Array,
-                    true,
-                    false,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
-                    ),
                 ),
                 (
                     "corrections",
@@ -3186,19 +2877,6 @@ pub fn contract_records() -> Vec<ContractRecord> {
                     reference("CurrentState"),
                 ),
                 (
-                    "source_ids",
-                    FieldType::Array,
-                    true,
-                    false,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
-                    ),
-                ),
-                (
                     "acceptance",
                     FieldType::Object,
                     true,
@@ -3611,19 +3289,6 @@ pub fn contract_records() -> Vec<ContractRecord> {
                     array(reference("RecordRef")),
                 ),
                 (
-                    "source_ids",
-                    FieldType::Array,
-                    false,
-                    false,
-                    described(
-                        array(scalar(
-                            FieldType::String,
-                            "Non-empty ASCII letters, digits, hyphen or underscore.",
-                        )),
-                        "Use existing Source IDs when linking evidence.",
-                    ),
-                ),
-                (
                     "correction_refs",
                     FieldType::Array,
                     false,
@@ -3847,16 +3512,6 @@ pub fn contract_records() -> Vec<ContractRecord> {
                     reference("RecordRef"),
                 ),
                 (
-                    "sources",
-                    FieldType::Array,
-                    true,
-                    false,
-                    array(scalar(
-                        FieldType::String,
-                        "Non-empty ASCII letters, digits, hyphen or underscore.",
-                    )),
-                ),
-                (
                     "discussions",
                     FieldType::Array,
                     true,
@@ -3882,6 +3537,13 @@ pub fn contract_records() -> Vec<ContractRecord> {
                         FieldType::String,
                         "Non-empty ASCII letters, digits, hyphen or underscore.",
                     )),
+                ),
+                (
+                    "corrections",
+                    FieldType::Array,
+                    true,
+                    false,
+                    array(reference("RecordRef")),
                 ),
             ],
             &definitions,

@@ -9,9 +9,8 @@ use work_model::{
     CorrectionApplyRequest, CorrectionDraftRequest, DISCUSSION_CREATE_SCHEMA,
     DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA, DiscussionCreateRequest, DiscussionRoundRequest,
     Origin, OriginSource, Question, QuestionOption, Reason, RecordId, RecordKind, RecordRef,
-    RequirementInput, ReviewedDependencies, SOURCE_CREATE_SCHEMA, SourceContent,
-    SourceCreateRequest, StateChanges, TASK_PREVIEW_FILE_SCHEMA, TaskPreview, TaskPreviewEnvelope,
-    WorkError,
+    RequirementInput, ReviewedDependencies, StateChanges, TASK_PREVIEW_FILE_SCHEMA, TaskPreview,
+    TaskPreviewEnvelope, WorkError,
 };
 
 use crate::*;
@@ -218,20 +217,7 @@ pub(crate) fn origin() -> Origin {
     }
 }
 
-pub(crate) fn source(name: &str) -> SourceCreateRequest {
-    SourceCreateRequest {
-        schema: SOURCE_CREATE_SCHEMA.to_owned(),
-        id: id(name),
-        title: "Issue".to_owned(),
-        locator: "https://example.test".to_owned(),
-        content: Some(SourceContent::Text {
-            text: "body\r\n".to_owned(),
-        }),
-        origin: origin(),
-    }
-}
-
-pub(crate) fn discussion(name: &str, sources: &[&str]) -> DiscussionCreateRequest {
+pub(crate) fn discussion(name: &str) -> DiscussionCreateRequest {
     DiscussionCreateRequest {
         schema: DISCUSSION_CREATE_SCHEMA.to_owned(),
         id: id(name),
@@ -239,7 +225,6 @@ pub(crate) fn discussion(name: &str, sources: &[&str]) -> DiscussionCreateReques
             id: "request-1".to_owned(),
             text: "build it".to_owned(),
         }],
-        source_ids: sources.iter().map(|value| id(value)).collect(),
     }
 }
 
@@ -255,7 +240,6 @@ pub(crate) fn round(name: &str, version: u32) -> DiscussionRoundRequest {
         round_evidence: Vec::new(),
         add_pending: Vec::new(),
         resolve_pending: Vec::new(),
-        link_sources: Vec::new(),
         ask: None,
         reopen: false,
         close: false,
@@ -287,8 +271,8 @@ fn draft(statement: &str) -> CorrectionDraftRequest {
         schema: DRAFT_REQUEST_SCHEMA.to_owned(),
         id: id("cor-1"),
         target: RecordRef {
-            kind: RecordKind::Source,
-            id: id("src-1"),
+            kind: RecordKind::Discussion,
+            id: id("d1"),
             version: 1,
         },
         statement: statement.to_owned(),
@@ -298,50 +282,21 @@ fn draft(statement: &str) -> CorrectionDraftRequest {
 }
 
 #[test]
-fn a_source_is_created_once_and_never_overwritten() {
-    let store = MemoryStore::default();
-    assert_eq!(create_source(&store, source("src-1")).unwrap().version, 1);
-    assert_eq!(
-        create_source(&store, source("src-1")).unwrap_err().reason,
-        Reason::AlreadyExists
-    );
-    let (record, linked, corrections) = show_source(&store, &id("src-1"), None).unwrap();
-    assert_eq!(
-        record.content,
-        SourceContent::Text {
-            text: "body\r\n".to_owned()
-        }
-    );
-    assert!(linked.is_empty() && corrections.is_empty());
-    assert_eq!(
-        show_source(&store, &id("ghost"), None).unwrap_err().reason,
-        Reason::NotFound
-    );
-}
-
-#[test]
 fn wrong_schema_is_rejected_before_any_write() {
     let store = MemoryStore::default();
-    let mut request = source("src-1");
+    let mut request = discussion("d1");
     request.schema = "other".to_owned();
     assert_eq!(
-        create_source(&store, request).unwrap_err().reason,
+        create_discussion(&store, request).unwrap_err().reason,
         Reason::InvalidRequest
     );
     assert!(status(&store).unwrap().is_empty());
 }
 
 #[test]
-fn discussions_link_sources_and_resume_across_sessions() {
+fn discussions_resume_across_sessions() {
     let store = MemoryStore::default();
-    assert_eq!(
-        create_discussion(&store, discussion("d1", &["src-1"]))
-            .unwrap_err()
-            .reason,
-        Reason::NotFound
-    );
-    create_source(&store, source("src-1")).unwrap();
-    create_discussion(&store, discussion("d1", &["src-1"])).unwrap();
+    create_discussion(&store, discussion("d1")).unwrap();
 
     let mut ask = round("d1", 1);
     ask.ask = Some(question());
@@ -379,26 +334,19 @@ fn discussions_link_sources_and_resume_across_sessions() {
     assert_eq!(history.len(), 3);
     assert_eq!(history[2].answers, 1);
 
-    let (_, referenced_by, _) = show_source(&store, &id("src-1"), None).unwrap();
-    assert_eq!(referenced_by, vec![id("d1")]);
+    assert_eq!(latest.requests[0].text, "build it");
 }
 
 #[test]
-fn stale_rounds_and_missing_links_are_rejected() {
+fn stale_rounds_are_rejected() {
     let store = MemoryStore::default();
-    create_discussion(&store, discussion("d1", &[])).unwrap();
+    create_discussion(&store, discussion("d1")).unwrap();
     let mut first = round("d1", 1);
     first.ask = Some(question());
     discussion_round(&store, first.clone()).unwrap();
     assert_eq!(
         discussion_round(&store, first).unwrap_err().reason,
         Reason::VersionConflict
-    );
-    let mut link = round("d1", 2);
-    link.link_sources = vec![id("ghost")];
-    assert_eq!(
-        discussion_round(&store, link).unwrap_err().reason,
-        Reason::NotFound
     );
     assert_eq!(discussion_history(&store, &id("d1")).unwrap().len(), 2);
 }
@@ -408,7 +356,9 @@ fn a_failed_commit_leaves_no_record() {
     let store = MemoryStore::default();
     *store.fail_commit.borrow_mut() = true;
     assert_eq!(
-        create_source(&store, source("src-1")).unwrap_err().reason,
+        create_discussion(&store, discussion("d1"))
+            .unwrap_err()
+            .reason,
         Reason::StorageFailure
     );
     assert!(status(&store).unwrap().is_empty());
@@ -417,14 +367,14 @@ fn a_failed_commit_leaves_no_record() {
 #[test]
 fn correction_needs_the_exact_reviewed_candidate_and_leaves_history_intact() {
     let store = MemoryStore::default();
-    create_source(&store, source("src-1")).unwrap();
+    create_discussion(&store, discussion("d1")).unwrap();
     let (candidate, reviewed) = correction_preview(&store, draft("fixed")).unwrap();
     assert_eq!(reviewed, 1);
     assert!(
         status(&store)
             .unwrap()
             .iter()
-            .all(|r| r.kind == RecordKind::Source)
+            .all(|r| r.kind == RecordKind::Discussion)
     );
 
     let apply = |text: &str, version: u32, statement: &str| {
@@ -454,13 +404,8 @@ fn correction_needs_the_exact_reviewed_candidate_and_leaves_history_intact() {
     );
     apply(&candidate, 1, "fixed").unwrap();
 
-    let (record, _, corrections) = show_source(&store, &id("src-1"), None).unwrap();
-    assert_eq!(
-        record.content,
-        SourceContent::Text {
-            text: "body\r\n".to_owned()
-        }
-    );
+    let (record, _, corrections) = show_discussion(&store, &id("d1"), None).unwrap();
+    assert_eq!(record.requests[0].text, "build it");
     assert_eq!(corrections.len(), 1);
     assert_eq!(corrections[0].statement, "fixed");
     assert_eq!(
@@ -478,30 +423,12 @@ fn correction_targets_must_exist() {
         correction_preview(&store, draft("x")).unwrap_err().reason,
         Reason::NotFound
     );
-    create_source(&store, source("src-1")).unwrap();
+    create_discussion(&store, discussion("d1")).unwrap();
     let mut far = draft("x");
     far.target.version = 5;
     assert_eq!(
         correction_preview(&store, far).unwrap_err().reason,
         Reason::NotFound
-    );
-}
-
-#[test]
-fn source_creation_preserves_exact_content_digest() {
-    let store = MemoryStore::default();
-    create_source(&store, source("text")).unwrap();
-    let (record, _, _) = show_source(&store, &id("text"), None).unwrap();
-    assert_eq!(record.content_digest, work_operations::digest(b"body\r\n"));
-    let mut request = source("binary");
-    request.content = Some(SourceContent::Binary {
-        bytes: vec![0, 255, 13, 10],
-    });
-    create_source(&store, request).unwrap();
-    let (record, _, _) = show_source(&store, &id("binary"), None).unwrap();
-    assert_eq!(
-        record.content_digest,
-        work_operations::digest(&[0, 255, 13, 10])
     );
 }
 

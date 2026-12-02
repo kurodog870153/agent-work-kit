@@ -9,8 +9,8 @@ use work_cli::{Output, execute, registry};
 use work_model::{
     CorrectionApplyRequest, CorrectionDraftRequest, DiscussionCreateRequest,
     DiscussionRoundRequest, ExecutionRecordRequest, RequirementAcceptanceRecordRequest,
-    SourceCreateRequest, TaskAcceptanceRecordRequest, TaskApplyRequest, TaskCompleteRequest,
-    TaskCreateRequest, TaskPreviewRequest, TaskReviseRequest,
+    TaskAcceptanceRecordRequest, TaskApplyRequest, TaskCompleteRequest, TaskCreateRequest,
+    TaskPreviewRequest, TaskReviseRequest,
 };
 
 struct Dir(PathBuf);
@@ -73,11 +73,10 @@ fn reason(output: &Output) -> String {
         .to_owned()
 }
 
-const SOURCE: &str = r#"{"schema":"work-source-create-request","id":"src-1","title":"Issue","locator":"https://example.test/1","content":{"kind":"text","text":"  raw\r\nbody "},"origin":{"source":"external"}}"#;
-const DISCUSSION: &str = r#"{"schema":"work-discussion-create-request","id":"disc-1","requests":[{"id":"request-1","text":"Add export"}],"source_ids":["src-1"]}"#;
+const DISCUSSION: &str = r#"{"schema":"work-discussion-create-request","id":"disc-1","requests":[{"id":"request-1","text":"  raw\r\nAdd export "}]}"#;
 const ASK: &str = r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":1,"ask":{"id":"q1","text":"Format?","options":[{"id":"1","text":"CSV"},{"id":"2","text":"PDF"}],"recommendation":"1","reason":"simple"}}"#;
 const ANSWER: &str = r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":2,"answer":{"question_id":"q1","option_id":"2"},"changes":{"decisions":{"add":[{"id":"dec1","text":"Use PDF"}]}},"round_evidence":[{"target":{"kind":"decision","id":"dec1"},"confirmed_by":[{"kind":"answer","id":"q1"}]}],"resolve_requests":["request-1"]}"#;
-const DRAFT: &str = r#"{"schema":"work-correction-draft-request","id":"cor-1","target":{"kind":"source","id":"src-1","version":1},"statement":"Locator is https://example.test/2","reason":"typo","origin":{"source":"user"}}"#;
+const DRAFT: &str = r#"{"schema":"work-correction-draft-request","id":"cor-1","target":{"kind":"discussion","id":"disc-1","version":1},"statement":"Original request corrected","reason":"typo","origin":{"source":"user"}}"#;
 
 #[test]
 fn the_clap_tree_is_consistent_with_the_registry_declaration() {
@@ -111,7 +110,6 @@ fn help_is_derived_from_the_declared_commands_and_has_no_migration() {
     let output = run(&["--help"]);
     assert_eq!(output.code, 0);
     for name in [
-        "source",
         "discussion",
         "correction",
         "task",
@@ -168,8 +166,8 @@ fn parser_rejects_bad_usage_with_exit_code_two() {
 fn list_describe_and_scaffold_serve_the_work_contract() {
     let listed = run(&["list"]);
     assert!(
-        ok(&listed).contains("work source create")
-            && listed.stdout.contains("work-source-create-request")
+        ok(&listed).contains("work discussion create")
+            && !listed.stdout.contains("work-source-create-request")
     );
     assert!(
         ok(&run(&["describe", "--command", "work discussion round"]))
@@ -179,12 +177,11 @@ fn list_describe_and_scaffold_serve_the_work_contract() {
         ok(&run(&[
             "describe",
             "--contract",
-            "work-source-create-request"
+            "work-discussion-create-request"
         ]))
-        .contains("locator")
+        .contains("requests")
     );
     for id in [
-        "work-source-create-request",
         "work-discussion-create-request",
         "work-discussion-round-request",
         "work-discussion-item-request",
@@ -236,7 +233,6 @@ fn declared_examples_deserialise_into_the_request_types() {
             }
         }
     }
-    examples::<SourceCreateRequest>("work-source-create-request");
     examples::<DiscussionCreateRequest>("work-discussion-create-request");
     examples::<work_model::DiscussionItemRequest>("work-discussion-item-request");
     examples::<DiscussionRoundRequest>("work-discussion-round-request");
@@ -256,16 +252,15 @@ fn declared_examples_deserialise_into_the_request_types() {
 }
 
 #[test]
-fn source_and_discussion_flow_end_to_end_with_resume_and_history() {
+fn discussion_flow_end_to_end_with_resume_and_history() {
     let dir = Dir::new("flow");
     let root = dir.path("data");
 
-    ok(&send(&root, &["source", "create"], SOURCE));
+    ok(&send(&root, &["discussion", "create"], DISCUSSION));
     assert_eq!(
-        reason(&send(&root, &["source", "create"], SOURCE)),
+        reason(&send(&root, &["discussion", "create"], DISCUSSION)),
         "already_exists"
     );
-    ok(&send(&root, &["discussion", "create"], DISCUSSION));
     ok(&send(&root, &["discussion", "round"], ASK));
 
     // A later session sees the open question and its numbered options.
@@ -310,15 +305,19 @@ fn source_and_discussion_flow_end_to_end_with_resume_and_history() {
     let latest = run(&["discussion", "show", "--root", &root, "--id", "disc-1"]);
     assert!(ok(&latest).contains("Use PDF"));
 
-    let source = run(&["source", "show", "--root", &root, "--id", "src-1"]);
-    let text = ok(&source);
-    assert!(text.contains("\"referenced_by\"") && text.contains("disc-1"));
-    assert!(text.contains(r"  raw\r\nbody "));
+    assert!(latest.stdout.contains(r"  raw\r\nAdd export "));
 
     let status = run(&["status", "--root", &root]);
     assert!(ok(&status).contains("\"latest_version\": 3"));
     assert_eq!(
-        reason(&run(&["source", "show", "--root", &root, "--id", "ghost"])),
+        reason(&run(&[
+            "discussion",
+            "show",
+            "--root",
+            &root,
+            "--id",
+            "ghost"
+        ])),
         "not_found"
     );
     assert_eq!(
@@ -334,12 +333,12 @@ fn source_and_discussion_flow_end_to_end_with_resume_and_history() {
     );
     assert_eq!(
         reason(&run(&[
-            "source",
+            "discussion",
             "show",
             "--root",
             &root,
             "--id",
-            "src-1",
+            "disc-1",
             "--version",
             "0"
         ])),
@@ -352,39 +351,35 @@ fn bad_requests_are_rejected_without_writing() {
     let dir = Dir::new("bad");
     let root = dir.path("data");
     assert_eq!(
-        reason(&send(&root, &["source", "create"], "{not json")),
+        reason(&send(&root, &["discussion", "create"], "{not json")),
         "invalid_request"
     );
     assert_eq!(
         reason(&send(
             &root,
-            &["source", "create"],
-            &SOURCE.replace("work-source-create-request", "other")
+            &["discussion", "create"],
+            &DISCUSSION.replace("work-discussion-create-request", "other")
         )),
         "invalid_request"
     );
     assert_eq!(
         reason(&send(
             &root,
-            &["source", "create"],
-            &SOURCE.replace("\"title\":\"Issue\",", "")
+            &["discussion", "create"],
+            &DISCUSSION.replace("\"requests\"", "\"missing\"")
         )),
         "invalid_request"
     );
     assert_eq!(
         reason(&send(
             &root,
-            &["source", "create"],
-            &SOURCE.replace("\"origin\"", "\"extra\":1,\"origin\"")
+            &["discussion", "create"],
+            &DISCUSSION.replace("\"requests\"", "\"extra\":1,\"requests\"")
         )),
         "invalid_request"
-    );
-    assert_eq!(
-        reason(&send(&root, &["discussion", "create"], DISCUSSION)),
-        "not_found"
     );
     let missing = run(&[
-        "source",
+        "discussion",
         "create",
         "--root",
         &root,
@@ -399,7 +394,7 @@ fn bad_requests_are_rejected_without_writing() {
 fn published_history_is_changed_only_by_an_approved_correction() {
     let dir = Dir::new("correction");
     let root = dir.path("data");
-    ok(&send(&root, &["source", "create"], SOURCE));
+    ok(&send(&root, &["discussion", "create"], DISCUSSION));
 
     let preview = send(&root, &["correction", "preview"], DRAFT);
     let text = ok(&preview).to_owned();
@@ -411,9 +406,9 @@ fn published_history_is_changed_only_by_an_approved_correction() {
             "--root",
             &root,
             "--kind",
-            "source",
+            "discussion",
             "--id",
-            "src-1"
+            "disc-1"
         ]))
         .contains("\"corrections\": []")
     );
@@ -449,20 +444,30 @@ fn published_history_is_changed_only_by_an_approved_correction() {
         "already_exists"
     );
 
-    let shown = run(&["source", "show", "--root", &root, "--id", "src-1"]);
+    let shown = run(&["discussion", "show", "--root", &root, "--id", "disc-1"]);
     let text = ok(&shown);
-    assert!(text.contains("  raw") && text.contains("Locator is https://example.test/2"));
+    assert!(text.contains("  raw") && text.contains("Original request corrected"));
     let listed = run(&[
         "correction",
         "list",
         "--root",
         &root,
         "--kind",
-        "source",
+        "discussion",
         "--id",
-        "src-1",
+        "disc-1",
     ]);
     assert!(ok(&listed).contains("cor-1"));
+    let traced = run(&[
+        "trace",
+        "--root",
+        &root,
+        "--kind",
+        "discussion",
+        "--id",
+        "disc-1",
+    ]);
+    assert!(ok(&traced).contains("\"corrections\"") && traced.stdout.contains("cor-1"));
 
     let missing_target = DRAFT
         .replace("cor-1", "cor-2")
@@ -473,7 +478,7 @@ fn published_history_is_changed_only_by_an_approved_correction() {
     );
     let on_correction = DRAFT
         .replace("cor-1", "cor-2")
-        .replace("\"kind\":\"source\"", "\"kind\":\"correction\"");
+        .replace("\"kind\":\"discussion\"", "\"kind\":\"correction\"");
     assert_eq!(
         reason(&send(&root, &["correction", "preview"], &on_correction)),
         "rule_violation"
@@ -484,22 +489,22 @@ fn published_history_is_changed_only_by_an_approved_correction() {
 fn abandoned_temporary_write_is_not_a_record_and_is_cleaned_by_next_write() {
     let dir = Dir::new("temporary-write");
     let root = dir.path("data");
-    ok(&send(&root, &["source", "create"], SOURCE));
+    ok(&send(&root, &["discussion", "create"], DISCUSSION));
     let temporary = dir.0.join("data/write.tmp");
     fs::write(&temporary, "partial").unwrap();
-    fs::create_dir_all(dir.0.join("data/records/source/half")).unwrap();
+    fs::create_dir_all(dir.0.join("data/records/discussion/half")).unwrap();
     let status = run(&["status", "--root", &root]);
-    assert!(ok(&status).contains("src-1") && !status.stdout.contains("half"));
+    assert!(ok(&status).contains("disc-1") && !status.stdout.contains("half"));
     ok(&send(
         &root,
-        &["source", "create"],
-        &SOURCE.replace("src-1", "src-2"),
+        &["discussion", "create"],
+        &DISCUSSION.replace("disc-1", "disc-2"),
     ));
     assert!(!temporary.exists());
     assert!(!dir.0.join("data/txn").exists());
 }
 
-const TASK: &str = r#"{"schema":"work-task-create-request","id":"task-1","specification":{"title":"Export","goal":"Users can export","deliverables":[{"id":"dl1","text":"Export as PDF"}],"criteria":[{"id":"c1","text":"PDF opens","deliverable_ids":["dl1"]},{"id":"c2","text":"Docs updated","deliverable_ids":[]}],"discussion_refs":[{"id":"disc-1","version":1,"requirements":[],"constraints":[],"decisions":[]}],"source_ids":["src-1"]}}"#;
+const TASK: &str = r#"{"schema":"work-task-create-request","id":"task-1","specification":{"title":"Export","goal":"Users can export","deliverables":[{"id":"dl1","text":"Export as PDF"}],"criteria":[{"id":"c1","text":"PDF opens","deliverable_ids":["dl1"]},{"id":"c2","text":"Docs updated","deliverable_ids":[]}],"discussion_refs":[{"id":"disc-1","version":1,"requirements":[],"constraints":[],"decisions":[]}]}}"#;
 const EXEC: &str = r#"{"schema":"work-execution-record-request","id":"exec-1","task_id":"task-1","task_version":1,"attempt":{"id":"at-1","result":"failed","changes":["added button"],"anomalies":["timeout"]}}"#;
 const EXEC_RETRY: &str = r#"{"schema":"work-execution-record-request","id":"exec-1","task_id":"task-1","task_version":1,"expected_version":1,"attempt":{"id":"at-2","result":"succeeded","changes":["fixed timeout"],"verification":["export test"]}}"#;
 const REVISE: &str = r#"{"schema":"work-task-revise-request","id":"task-1","expected_version":2,"reason":"also CSV","changes":{"deliverables":{"update":[{"id":"dl1","text":"Export as PDF and CSV"}]},"criteria":{"update":[{"id":"c1","text":"PDF and CSV open","deliverable_ids":["dl1"]}]}},"reconfirm_requirements":[{"discussion_id":"disc-1","scope":{"kind":"discussion"}}]}"#;
@@ -596,7 +601,6 @@ fn requirement(expected: Option<u32>, task_version: u32) -> String {
 }
 
 fn seed(root: &str) {
-    ok(&send(root, &["source", "create"], SOURCE));
     ok(&send(root, &["discussion", "create"], DISCUSSION));
 }
 
@@ -722,9 +726,8 @@ fn task_execution_and_acceptance_trace_end_to_end_with_revision() {
     let acceptance = show(&root, &["acceptance", "task-show", "--id", "acc-1"]);
     assert!(ok(&acceptance).matches("\"criterion_id\": \"c1\"").count() >= 3);
 
-    // Source → Discussion → TASK → Execution → Acceptance, from any anchor.
+    // Discussion → TASK → Execution → Acceptance, from any anchor.
     for (kind, id) in [
-        ("source", "src-1"),
         ("discussion", "disc-1"),
         ("task", "task-1"),
         ("execution", "exec-1"),
@@ -733,7 +736,7 @@ fn task_execution_and_acceptance_trace_end_to_end_with_revision() {
     ] {
         let traced = show(&root, &["trace", "--kind", kind, "--id", id]);
         let text = ok(&traced);
-        for expected in ["src-1", "disc-1", "task-1", "exec-1", "acc-1", "req-1"] {
+        for expected in ["disc-1", "task-1", "exec-1", "acc-1", "req-1"] {
             assert!(text.contains(expected), "{kind}/{id} lacks {expected}");
         }
     }
@@ -822,7 +825,7 @@ fn a_correction_can_target_a_task_but_never_rewrites_it() {
     seed(&root);
     ok(&task_save(&root, "create", TASK));
     let draft = DRAFT.replace(
-        r#""kind":"source","id":"src-1""#,
+        r#""kind":"discussion","id":"disc-1""#,
         r#""kind":"task","id":"task-1""#,
     );
     let preview = send(&root, &["correction", "preview"], &draft);
@@ -850,98 +853,6 @@ fn the_cli_exposes_no_handoff_workflow_selection_or_routing_surface() {
     ] {
         assert!(!text.contains(banned), "contract surface mentions {banned}");
     }
-}
-
-#[test]
-fn binary_source_from_file_matches_direct_request() {
-    use work_model::{SourceContent, SourceRecord};
-    #[derive(serde::Deserialize)]
-    struct Response {
-        data: Body,
-    }
-    #[derive(serde::Deserialize)]
-    struct Body {
-        record: SourceRecord,
-    }
-
-    let dir = Dir::new("binary-file");
-    let root = dir.path("data");
-    let file = dir.0.join("attachment.bin");
-    let bytes = vec![0, 255, 128, 13, 10, 0, 240];
-    fs::write(&file, &bytes).unwrap();
-    let metadata = r#"{"schema":"work-source-create-request","id":"from-file","title":"Attachment","locator":"uploaded","origin":{"source":"external"}}"#;
-    let output = run_stdin(
-        &[
-            "source",
-            "create",
-            "--root",
-            &root,
-            "--request",
-            "-",
-            "--from-file",
-            &file.to_string_lossy(),
-        ],
-        metadata,
-    );
-    ok(&output);
-
-    let direct = r#"{"schema":"work-source-create-request","id":"direct","title":"Attachment","locator":"uploaded","content":{"kind":"binary","bytes":[0,255,128,13,10,0,240]},"origin":{"source":"external"}}"#;
-    ok(&send(&root, &["source", "create"], direct));
-    let show = |id: &str| -> SourceRecord {
-        let output = run(&["source", "show", "--root", &root, "--id", id]);
-        serde_json::from_str::<Response>(ok(&output))
-            .unwrap()
-            .data
-            .record
-    };
-    let from_file = show("from-file");
-    let direct = show("direct");
-    assert_eq!(
-        from_file.content,
-        SourceContent::Binary {
-            bytes: bytes.clone()
-        }
-    );
-    assert_eq!(from_file.content, direct.content);
-    assert_eq!(from_file.content_length, bytes.len() as u64);
-    assert_eq!(from_file.content_length, direct.content_length);
-    assert_eq!(from_file.content_digest, direct.content_digest);
-
-    assert_eq!(
-        reason(&run_stdin(
-            &[
-                "source",
-                "create",
-                "--root",
-                &root,
-                "--request",
-                "-",
-                "--from-file",
-                &dir.path("missing.bin")
-            ],
-            &metadata.replace("from-file", "missing"),
-        )),
-        "invalid_request"
-    );
-    let conflict = r#"{"schema":"work-source-create-request","id":"conflict","title":"Attachment","locator":"uploaded","content":{"kind":"text","text":"already supplied"},"origin":{"source":"external"}}"#;
-    assert_eq!(
-        reason(&run_stdin(
-            &[
-                "source",
-                "create",
-                "--root",
-                &root,
-                "--request",
-                "-",
-                "--from-file",
-                &file.to_string_lossy()
-            ],
-            conflict,
-        )),
-        "invalid_request"
-    );
-    assert!(run(&["source", "show", "--root", &root, "--id", "missing"]).code != 0);
-    assert!(run(&["source", "show", "--root", &root, "--id", "conflict"]).code != 0);
 }
 
 #[test]
@@ -1096,7 +1007,6 @@ fn declared_discussion_constraints_match_business_rejections() {
         r#"{"schema":"work-discussion-create-request","id":"disc-1","requests":[]}"#,
     );
     assert_eq!(reason(&empty), "rule_violation");
-    ok(&send(&root, &["source", "create"], SOURCE));
     ok(&send(&root, &["discussion", "create"], DISCUSSION));
     ok(&send(&root, &["discussion", "round"], ASK));
     for answer in [
@@ -1123,17 +1033,17 @@ fn invalid_argument_diagnostics_do_not_echo_rejected_values() {
     let sentinel = "private/test-value";
     for (args, field) in [
         (
-            vec!["source", "show", "--root", &root, "--id", sentinel],
+            vec!["discussion", "show", "--root", &root, "--id", sentinel],
             "--id",
         ),
         (
             vec![
-                "source",
+                "discussion",
                 "show",
                 "--root",
                 &root,
                 "--id",
-                "src-1",
+                "disc-1",
                 "--version",
                 sentinel,
             ],
@@ -1201,11 +1111,11 @@ fn declared_discussion_answer_and_selector_examples_execute_against_actual_recor
 }
 
 #[test]
-fn source_text_constraint_matches_domain_validation() {
-    let dir = Dir::new("blank-source");
+fn request_text_constraint_matches_domain_validation() {
+    let dir = Dir::new("blank-request");
     let root = dir.path("data");
-    let request = SOURCE.replace(r#"  raw\r\nbody "#, "   ");
-    let output = send(&root, &["source", "create"], &request);
+    let request = DISCUSSION.replace(r#"  raw\r\nAdd export "#, "   ");
+    let output = send(&root, &["discussion", "create"], &request);
     assert_eq!(reason(&output), "invalid_request");
-    assert!(output.stdout.contains("content.text"));
+    assert!(output.stdout.contains("request.text"));
 }

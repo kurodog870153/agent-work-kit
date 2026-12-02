@@ -394,7 +394,7 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
     check(resolve("tooling") == {shared, tooling_root}, "H07 independent activation failed")
     check(evidence["independent_skills"] == ["work", "tooling"], "H07 isolation not verified")
     scenario_evidence(evidence, "H07", [
-        "Discovery absent: no invented recommendation; Work sources only.",
+        "Discovery absent: no invented recommendation; Work instruction sources only.",
         "Host discovery supplies applicable Tooling metadata; recommend and await acceptance.",
         "User accepts; independently activate Tooling from legitimate installation.",
     ], skill.calls[sw:], ["No Tooling source in Work resolution", "Independent Tooling Root", "Single-Skill isolation verified"])
@@ -435,12 +435,11 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
 
 def requirement_clarification(work, root, evidence):
     """One question at a time, answers bound to the asked question, resumed by a new process."""
-    source = declared_example(work, "work source create")
-    source["content"]["text"] = "  raw\r\nbody "
-    work.ok("source", "create", "--root", root, "--request", "-", stdin=request(**source))
     discussion = declared_example(work, "work discussion create")
-    discussion["source_ids"] = [source["id"]]
+    discussion["requests"][0]["text"] = "  raw\r\nbody "
     work.ok("discussion", "create", "--root", root, "--request", "-", stdin=request(**discussion))
+    original = work.ok("discussion", "show", "--root", root, "--id", discussion["id"])
+    check(original["record"]["requests"][0]["text"] == "  raw\r\nbody ", "original request changed")
     question = declared_example(work, "work discussion round")
     question["id"] = discussion["id"]
     ask = request(**question)
@@ -477,7 +476,6 @@ def task_and_acceptance(work, root, evidence):
         "title": "Export", "goal": "Users can export",
         "deliverables": [{"id": "dl1", "text": "Export as PDF"}],
         "discussion_refs": [{"id": "disc-1", "version": 3, "requirements": [], "constraints": [], "decisions": ["dec1"]}],
-        "source_ids": ["src-1"],
         "criteria": [{"id": "c1", "text": "PDF opens", "deliverable_ids": ["dl1"]},
                      {"id": "c2", "text": "Docs updated", "deliverable_ids": []}]})
     def reviewed_task(operation, draft):
@@ -559,20 +557,20 @@ def task_and_acceptance(work, root, evidence):
     send("task", "complete", body=complete(3))
     send("acceptance", "requirement-record", body=requirement(1, 4))
 
-    for kind, record in (("source", "src-1"), ("discussion", "disc-1"), ("task", "task-1"), ("execution", "exec-1"),
+    for kind, record in (("discussion", "disc-1"), ("task", "task-1"), ("execution", "exec-1"),
                          ("task_acceptance", "acc-1"), ("requirement_acceptance", "req-1")):
         traced = json.dumps(work.ok("trace", "--root", root, "--kind", kind, "--id", record))
-        for expected in ("src-1", "disc-1", "task-1", "exec-1", "acc-1", "req-1"):
+        for expected in ("disc-1", "task-1", "exec-1", "acc-1", "req-1"):
             check(expected in traced, f"trace from {kind} lacks {expected}")
     status = {item["id"] for item in work.ok("status", "--root", root)["records"]}
-    check({"src-1", "disc-1", "task-1", "exec-1", "acc-1", "req-1"} <= status, status)
+    check({"disc-1", "task-1", "exec-1", "acc-1", "req-1"} <= status, status)
     check(not (Path(root) / "txn").exists(), "unexpected transaction directory")
     check(not (Path(root) / "write.tmp").exists(), "temporary file survived a successful write")
     check("build.log" not in json.dumps(work.ok("status", "--root", root)), "Log leaked into formal status")
     shutil.rmtree(log)
     check("export test" in json.dumps(work.ok("execution", "show", "--root", root, "--id", "exec-1")),
           "formal verification depended on disposable Log")
-    evidence["trace_anchors"] = 6
+    evidence["trace_anchors"] = 5
     evidence["host_task_preview_and_log"] = True
     evidence["public_contract_examples_executed"] = True
     evidence["actual_success_and_error_wire_contracts_checked"] = True
@@ -603,10 +601,10 @@ def association_planning(work, root, evidence):
         return dict(id=id, version=version, scope={"kind": "all"} if items is None else
                     {"kind": "requirements", "requirement_ids": items})
 
-    def make_task(id, title, refs, sources):
+    def make_task(id, title, refs):
         return dict(schema="work-task-create-request", id=id, specification=dict(
             title=title, goal="Deliver the requested export", discussion_refs=refs,
-            source_ids=sources, deliverables=[{"id": "dl1", "text": title}],
+            deliverables=[{"id": "dl1", "text": title}],
             criteria=[{"id": "c1", "text": "Export opens and follows the selected scope",
                        "deliverable_ids": ["dl1"]}]))
 
@@ -630,14 +628,17 @@ def association_planning(work, root, evidence):
             schema="work-discussion-round-request", id=id, expected_version=1,
             changes=changes, round_evidence=[{"target": target,
                     "confirmed_by": [{"kind": "request", "id": "input-1"}]} for target in targets]))
-    direct_source = "direct-request"
-    send("source", "create", fields=dict(schema="work-source-create-request", id=direct_source,
-         title="Direct request", locator="user:direct", content={"kind": "text", "text": "Direct export"},
-         origin={"source": "user"}))
-    direct = make_task("direct-task", "Direct export", [], [direct_source])
+    direct_discussion = "direct-request"
+    send("discussion", "create", fields=dict(schema="work-discussion-create-request", id=direct_discussion,
+         requests=[{"id": "request-1", "text": "Direct export"}]))
+    send("discussion", "round", fields=dict(schema="work-discussion-round-request", id=direct_discussion,
+         expected_version=1, changes={"goal": "Direct export"}, resolve_requests=["request-1"],
+         round_evidence=[{"target": {"kind": "goal"}, "confirmed_by": [{"kind": "request", "id": "request-1"}]}]))
+    direct = make_task("direct-task", "Direct export", [dict(id=direct_discussion, version=2,
+         requirements=[], constraints=[], decisions=[])])
     combined = make_task("combined-task", "CSV and PDF", [
         dict(id=id, version=2, requirements=["R01"], constraints=["C01"], decisions=["D02"])
-        for id in ("scope-a", "scope-b")], [])
+        for id in ("scope-a", "scope-b")])
     combined["specification"]["deliverables"] = [
         {"id": "dl-csv", "text": "CSV export"}, {"id": "dl-pdf", "text": "PDF export"}]
     combined["specification"]["criteria"] = [
@@ -647,7 +648,7 @@ def association_planning(work, root, evidence):
     resolution = dict(discussion_ref=reference("discussion", "scope-a", 2), requirement_id="R02",
                       resolution={"kind": "deferred", "decision_id": "D01"})
     plan = dict(schema="work-task-plan-request", id="association-plan",
-                discussion_refs=[scope("scope-a", 2), scope("scope-b", 2)],
+                discussion_refs=[scope("scope-a", 2), scope("scope-b", 2), scope(direct_discussion, 2)],
                 drafts=[dict(operation="create", request=direct), dict(operation="create", request=combined)],
                 requirement_resolutions=[resolution])
     # A task-level criterion cannot substitute for delivery coverage.
@@ -675,7 +676,7 @@ def association_planning(work, root, evidence):
     check(context["resolutions"][0]["requirement"]["id"] == "R02" and
           context["resolutions"][0]["evidence"]["value"]["id"] == "D01", "deferred evidence not resolved")
     # Independent working Preview, same Discussion and TASK, different candidate.
-    alternative = make_task("combined-task", "Different export", combined["specification"]["discussion_refs"], [])
+    alternative = make_task("combined-task", "Different export", combined["specification"]["discussion_refs"])
     other_plan = {**plan, "id": "alternative-plan", "drafts": [dict(operation="create", request=alternative)]}
     other = save(other_plan)
     reject("approval_mismatch", "task", "apply", fields={**apply_fields(first), "approved_digest": other["digest"]})
@@ -691,8 +692,8 @@ def association_planning(work, root, evidence):
           "Keep review lost the exact specification")
     send("task", "apply", fields=apply_fields(kept_preview))
     direct_context = work.ok("task", "context", "--root", root, "--id", "direct-task")
-    check(not direct_context["discussions"] and direct_context["task"]["specification"]["source_ids"] == [direct_source],
-          "direct TASK lost its original Source")
+    check(direct_context["discussions"][0]["reference"]["id"] == direct_discussion,
+          "direct TASK lost its Discussion")
     # Deferral alone is not acceptance, while direct scoped evidence needs no TASK.
     overall = dict(schema="work-requirement-acceptance-record-request", id="scope-acceptance",
                    discussion_id="scope-a", discussion_version=2, scope={"kind": "discussion"},
@@ -818,7 +819,7 @@ def correction_preview(work, root, evidence):
     def send(*command, body):
         return work.ok(*command, "--root", root, "--request", "-", stdin=body)
     draft = dict(schema="work-correction-draft-request", id="cor-1",
-                 target={"kind": "source", "id": "src-1", "version": 1},
+                 target={"kind": "discussion", "id": "disc-1", "version": 1},
                  statement="first candidate", reason="typo", origin={"source": "user"})
     path = Path(root) / "preview" / "correction" / "cor-1.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -839,6 +840,8 @@ def correction_preview(work, root, evidence):
     send("correction", "apply", body=request(**apply))
     path.unlink()
     check("cor-1" in json.dumps(work.ok("status", "--root", root)), "approved Correction not published")
+    traced = work.ok("trace", "--root", root, "--kind", "discussion", "--id", "disc-1")
+    check(any(item["id"] == "cor-1" for item in traced["corrections"]), "Correction missing from trace")
     evidence["host_correction_preview"] = True
 
 
@@ -949,7 +952,7 @@ def run(work_binary=None, skill_binary=None, skills_dir=None, host_skills_dir=No
         scenario_evidence(evidence, "H02", [
             "User explicitly selects or accepts Discussion; do not ask again.",
             "Selection alone: no write; user separately authorizes record operation.",
-            "Execute existing Source/Discussion flow using actual public contracts.",
+            "Execute existing Discussion flow using actual public contracts.",
         ], work.calls[ww:], ["No record before authorization", "Actual create and three versions"])
 
         # H06: fresh CLI processes obtain actual prior decisions. Repeated

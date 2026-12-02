@@ -7,12 +7,11 @@ use work_model::{
     DiscussionCreateRequest, DiscussionData, DiscussionRoundRequest, EXECUTION_RESPONSE,
     ExecutionData, ExecutionRecordRequest, HISTORY_RESPONSE, HistoryData, ProgressData,
     REQUIREMENT_ACCEPTANCE_RESPONSE, RecordId, RecordKind, RecordRef, RequirementAcceptanceData,
-    RequirementAcceptanceRecordRequest, SOURCE_RESPONSE, STATUS_RESPONSE, SourceCreateRequest,
-    SourceData, StatusData, TASK_ACCEPTANCE_RESPONSE, TASK_APPLY_RESPONSE, TASK_PLAN_RESPONSE,
-    TASK_PREVIEW_RESPONSE, TASK_RESPONSE, TRACE_RESPONSE, TaskAcceptanceData,
-    TaskAcceptanceRecordRequest, TaskApplyData, TaskApplyRequest, TaskCompleteRequest, TaskData,
-    TaskPlanData, TaskPlanRequest, TaskPreviewData, TaskPreviewRequest, TraceData, WRITE_RESPONSE,
-    WorkError, WriteData,
+    RequirementAcceptanceRecordRequest, STATUS_RESPONSE, StatusData, TASK_ACCEPTANCE_RESPONSE,
+    TASK_APPLY_RESPONSE, TASK_PLAN_RESPONSE, TASK_PREVIEW_RESPONSE, TASK_RESPONSE, TRACE_RESPONSE,
+    TaskAcceptanceData, TaskAcceptanceRecordRequest, TaskApplyData, TaskApplyRequest,
+    TaskCompleteRequest, TaskData, TaskPlanData, TaskPlanRequest, TaskPreviewData,
+    TaskPreviewRequest, TraceData, WRITE_RESPONSE, WorkError, WriteData,
 };
 
 fn written(reference: RecordRef) -> WriteData {
@@ -22,27 +21,6 @@ fn written(reference: RecordRef) -> WriteData {
         id: reference.id,
         version: reference.version,
     }
-}
-
-pub fn source_create(
-    store: &impl RecordStore,
-    request: SourceCreateRequest,
-) -> Result<WriteData, WorkError> {
-    work_feature::create_source(store, request).map(written)
-}
-
-pub fn source_show(
-    store: &impl RecordStore,
-    id: &RecordId,
-    version: Option<u32>,
-) -> Result<SourceData, WorkError> {
-    let (record, referenced_by, corrections) = work_feature::show_source(store, id, version)?;
-    Ok(SourceData {
-        schema: SOURCE_RESPONSE,
-        record,
-        referenced_by,
-        corrections,
-    })
 }
 
 pub fn discussion_create(
@@ -113,7 +91,6 @@ pub fn discussion_progress(
         open_pending: view.open_pending,
         current_state: view.current_state,
         open_requests: view.open_requests,
-        source_ids: view.source_ids,
         corrections: view.corrections,
     })
 }
@@ -295,10 +272,10 @@ pub fn trace(
     Ok(TraceData {
         schema: TRACE_RESPONSE,
         root: view.root,
-        sources: view.sources,
         discussions: view.discussions,
         tasks: view.tasks,
         requirement_acceptances: view.requirement_acceptances,
+        corrections: view.corrections,
     })
 }
 
@@ -369,7 +346,6 @@ fn requirement_context_data(
         schema: work_model::REQUIREMENT_CONTEXT_RESPONSE,
         discussion: view.discussion,
         current_state: view.current_state,
-        source_ids: view.source_ids,
         acceptance: view.acceptance,
         overall: view.overall,
         requirements: view.requirements,

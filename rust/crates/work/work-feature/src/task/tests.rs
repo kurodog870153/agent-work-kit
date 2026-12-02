@@ -12,10 +12,16 @@ use work_model::{
     TaskPreviewRequest, TaskReviseRequest, TaskSpecification, TaskStatus, Verdict,
 };
 
-use crate::memory::{MemoryStore, discussion, id, source};
+use crate::memory::{MemoryStore, discussion, id};
 use crate::*;
 
 // Test helpers exercise the same mandatory review-and-approval path as the CLI.
+fn fixture_store() -> MemoryStore {
+    let store = MemoryStore::default();
+    create_discussion(&store, discussion("d0")).unwrap();
+    store
+}
+
 fn plan(drafts: Vec<TaskDraft>) -> TaskPlanRequest {
     TaskPlanRequest {
         schema: TASK_PLAN_SCHEMA.to_owned(),
@@ -85,7 +91,7 @@ fn criterion(name: &str, text: &str) -> Criterion {
     }
 }
 
-fn task(name: &str, discussions: &[&str], sources: &[&str]) -> TaskCreateRequest {
+fn task(name: &str, discussions: &[&str]) -> TaskCreateRequest {
     TaskCreateRequest {
         schema: TASK_CREATE_SCHEMA.to_owned(),
         id: id(name),
@@ -99,17 +105,20 @@ fn task(name: &str, discussions: &[&str], sources: &[&str]) -> TaskCreateRequest
             constraints: Vec::new(),
             decisions: Vec::new(),
             criteria: vec![criterion("c1", "csv"), criterion("c2", "pdf")],
-            discussion_refs: discussions
-                .iter()
-                .map(|v| DiscussionRef {
-                    id: id(v),
-                    version: 1,
-                    requirements: Vec::new(),
-                    constraints: Vec::new(),
-                    decisions: Vec::new(),
-                })
-                .collect(),
-            source_ids: sources.iter().map(|v| id(v)).collect(),
+            discussion_refs: (if discussions.is_empty() {
+                &["d0"][..]
+            } else {
+                discussions
+            })
+            .iter()
+            .map(|v| DiscussionRef {
+                id: id(v),
+                version: 1,
+                requirements: Vec::new(),
+                constraints: Vec::new(),
+                decisions: Vec::new(),
+            })
+            .collect(),
             dependencies: Vec::new(),
         },
     }
@@ -162,7 +171,6 @@ fn judge(
                 verdict: *verdict,
                 evidence: "checked".to_owned(),
                 origin: origin(OriginSource::Host),
-                source_ids: Vec::new(),
                 correction_refs: Vec::new(),
                 dependency_refs: Vec::new(),
             })
@@ -205,7 +213,6 @@ fn requirement(
         discussion_id: id(discussion),
         discussion_version: 1,
         scope: RequirementScope::Discussion,
-        source_ids: Vec::new(),
         correction_refs: Vec::new(),
         expected_version: expected,
         verdict: Verdict::Passed,
@@ -241,20 +248,28 @@ fn reason<T>(result: Result<T, work_model::WorkError>) -> Reason {
 
 #[test]
 fn tasks_link_existing_records_and_one_discussion_serves_many_tasks() {
-    let store = MemoryStore::default();
+    let store = fixture_store();
+    let mut without_discussion = task("unlinked", &[]);
+    without_discussion.specification.discussion_refs.clear();
     assert_eq!(
-        reason(create_task(&store, task("t1", &["d1"], &[]))),
+        reason(create_task(&store, without_discussion)),
+        Reason::RuleViolation
+    );
+    assert_eq!(
+        reason(create_task(&store, task("t1", &["d1"]))),
         Reason::NotFound
     );
-    create_source(&store, source("s1")).unwrap();
-    create_discussion(&store, discussion("d1", &["s1"])).unwrap();
-    create_task(&store, task("t1", &["d1"], &["s1"])).unwrap();
-    create_task(&store, task("t2", &["d1"], &[])).unwrap();
+    create_discussion(&store, discussion("d1")).unwrap();
+    let mut wrong_version = task("invalid-version", &["d1"]);
+    wrong_version.specification.discussion_refs[0].version = 2;
+    assert_eq!(reason(create_task(&store, wrong_version)), Reason::NotFound);
+    create_task(&store, task("t1", &["d1"])).unwrap();
+    create_task(&store, task("t2", &["d1"])).unwrap();
     assert_eq!(
-        reason(create_task(&store, task("t1", &[], &[]))),
+        reason(create_task(&store, task("t1", &[]))),
         Reason::AlreadyExists
     );
-    let mut wrong = task("t3", &[], &[]);
+    let mut wrong = task("t3", &[]);
     wrong.schema = "other".to_owned();
     assert_eq!(reason(create_task(&store, wrong)), Reason::InvalidRequest);
     let view = show_task(&store, &id("t1"), None).unwrap();
@@ -264,8 +279,8 @@ fn tasks_link_existing_records_and_one_discussion_serves_many_tasks() {
 
 #[test]
 fn a_task_completes_only_after_all_criteria_pass() {
-    let store = MemoryStore::default();
-    create_task(&store, task("t1", &[], &[])).unwrap();
+    let store = fixture_store();
+    create_task(&store, task("t1", &[])).unwrap();
     assert_eq!(
         reason(complete_task(&store, complete("t1", 1))),
         Reason::RuleViolation
@@ -319,9 +334,9 @@ fn a_task_completes_only_after_all_criteria_pass() {
 
 #[test]
 fn execution_results_and_task_completion_never_pass_acceptance_by_themselves() {
-    let store = MemoryStore::default();
-    create_discussion(&store, discussion("d1", &[])).unwrap();
-    create_task(&store, task("t1", &["d1"], &[])).unwrap();
+    let store = fixture_store();
+    create_discussion(&store, discussion("d1")).unwrap();
+    create_task(&store, task("t1", &["d1"])).unwrap();
     record_execution(&store, attempt("e1", "t1", None, "a1")).unwrap();
     assert_eq!(
         reason(complete_task(&store, complete("t1", 1))),
@@ -360,10 +375,10 @@ fn execution_results_and_task_completion_never_pass_acceptance_by_themselves() {
 
 #[test]
 fn acceptance_records_are_unique_per_subject_and_validate_references() {
-    let store = MemoryStore::default();
-    create_discussion(&store, discussion("d1", &[])).unwrap();
-    create_task(&store, task("t1", &["d1"], &[])).unwrap();
-    create_task(&store, task("t2", &[], &[])).unwrap();
+    let store = fixture_store();
+    create_discussion(&store, discussion("d1")).unwrap();
+    create_task(&store, task("t1", &["d1"])).unwrap();
+    create_task(&store, task("t2", &[])).unwrap();
 
     record_task_acceptance(
         &store,
@@ -418,7 +433,7 @@ fn acceptance_records_are_unique_per_subject_and_validate_references() {
         )),
         Reason::NotFound
     );
-    create_discussion(&store, discussion("d2", &[])).unwrap();
+    create_discussion(&store, discussion("d2")).unwrap();
     assert_eq!(
         reason(record_requirement_acceptance(
             &store,
@@ -437,9 +452,9 @@ fn acceptance_records_are_unique_per_subject_and_validate_references() {
 
 #[test]
 fn revising_a_task_reconfirms_only_what_it_affects_and_keeps_history() {
-    let store = MemoryStore::default();
-    create_discussion(&store, discussion("d1", &[])).unwrap();
-    create_task(&store, task("t1", &["d1"], &[])).unwrap();
+    let store = fixture_store();
+    create_discussion(&store, discussion("d1")).unwrap();
+    create_task(&store, task("t1", &["d1"])).unwrap();
     record_task_acceptance(
         &store,
         judge(
@@ -530,8 +545,8 @@ fn revising_a_task_reconfirms_only_what_it_affects_and_keeps_history() {
 
 #[test]
 fn an_independent_new_requirement_becomes_its_own_task() {
-    let store = MemoryStore::default();
-    create_task(&store, task("t1", &[], &[])).unwrap();
+    let store = fixture_store();
+    create_task(&store, task("t1", &[])).unwrap();
     record_task_acceptance(
         &store,
         judge(
@@ -544,7 +559,7 @@ fn an_independent_new_requirement_becomes_its_own_task() {
     )
     .unwrap();
     complete_task(&store, complete("t1", 1)).unwrap();
-    create_task(&store, task("t2", &[], &[])).unwrap();
+    create_task(&store, task("t2", &[])).unwrap();
     assert_eq!(
         show_task(&store, &id("t1"), None).unwrap().record.status,
         TaskStatus::Completed
@@ -557,13 +572,13 @@ fn an_independent_new_requirement_becomes_its_own_task() {
 
 #[test]
 fn executions_keep_every_attempt_and_stay_tied_to_one_task() {
-    let store = MemoryStore::default();
+    let store = fixture_store();
     assert_eq!(
         reason(record_execution(&store, attempt("e1", "ghost", None, "a1"))),
         Reason::NotFound
     );
-    create_task(&store, task("t1", &[], &[])).unwrap();
-    create_task(&store, task("t2", &[], &[])).unwrap();
+    create_task(&store, task("t1", &[])).unwrap();
+    create_task(&store, task("t2", &[])).unwrap();
     record_execution(&store, attempt("e1", "t1", None, "a1")).unwrap();
     let mut failed = attempt("e1", "t1", Some(1), "a2");
     failed.attempt.result = AttemptResult::Failed;
@@ -600,8 +615,8 @@ fn executions_keep_every_attempt_and_stay_tied_to_one_task() {
 
 #[test]
 fn a_failed_commit_leaves_acceptance_unchanged() {
-    let store = MemoryStore::default();
-    create_task(&store, task("t1", &[], &[])).unwrap();
+    let store = fixture_store();
+    create_task(&store, task("t1", &[])).unwrap();
     *store.fail_commit.borrow_mut() = true;
     assert_eq!(
         reason(record_task_acceptance(
@@ -624,13 +639,12 @@ fn a_failed_commit_leaves_acceptance_unchanged() {
 }
 
 #[test]
-fn trace_links_source_discussion_task_execution_and_acceptance() {
-    let store = MemoryStore::default();
-    create_source(&store, source("s1")).unwrap();
-    create_discussion(&store, discussion("d1", &["s1"])).unwrap();
-    create_task(&store, task("t1", &["d1"], &[])).unwrap();
-    create_task(&store, task("t2", &[], &["s1"])).unwrap();
-    create_task(&store, task("t3", &[], &[])).unwrap();
+fn trace_links_discussion_task_execution_and_acceptance() {
+    let store = fixture_store();
+    create_discussion(&store, discussion("d1")).unwrap();
+    create_task(&store, task("t1", &["d1"])).unwrap();
+    create_task(&store, task("t2", &["d1"])).unwrap();
+    create_task(&store, task("t3", &[])).unwrap();
     record_execution(&store, attempt("e1", "t1", None, "a1")).unwrap();
     record_task_acceptance(
         &store,
@@ -639,12 +653,16 @@ fn trace_links_source_discussion_task_execution_and_acceptance() {
     .unwrap();
     record_requirement_acceptance(&store, requirement("r1", "d1", None, Vec::new())).unwrap();
 
-    let from_source = trace(&store, RecordKind::Source, &id("s1")).unwrap();
-    let task_ids: Vec<_> = from_source.tasks.iter().map(|t| t.id.as_str()).collect();
+    let from_discussion = trace(&store, RecordKind::Discussion, &id("d1")).unwrap();
+    let task_ids: Vec<_> = from_discussion
+        .tasks
+        .iter()
+        .map(|t| t.id.as_str())
+        .collect();
     assert_eq!(task_ids, ["t1", "t2"]);
-    assert_eq!(from_source.discussions, [id("d1")]);
-    assert_eq!(from_source.requirement_acceptances, [id("r1")]);
-    let first = &from_source.tasks[0];
+    assert_eq!(from_discussion.discussions, [id("d1")]);
+    assert_eq!(from_discussion.requirement_acceptances, [id("r1")]);
+    let first = &from_discussion.tasks[0];
     assert_eq!(first.executions[0].attempts, 1);
     assert_eq!(first.acceptance, Some(id("a1")));
     assert_eq!(first.criteria[0].status, CriterionStatus::Passed);
@@ -655,7 +673,6 @@ fn trace_links_source_discussion_task_execution_and_acceptance() {
         (RecordKind::TaskAcceptance, "a1"),
     ] {
         let found = trace(&store, kind, &id(name)).unwrap();
-        assert_eq!(found.sources, [id("s1")], "{name}");
         assert_eq!(found.discussions, [id("d1")], "{name}");
         assert_eq!(found.tasks.len(), 1, "{name}");
         assert_eq!(found.requirement_acceptances, [id("r1")], "{name}");
@@ -665,7 +682,7 @@ fn trace_links_source_discussion_task_execution_and_acceptance() {
             .unwrap()
             .tasks
             .len(),
-        1
+        2
     );
     let from_requirement = trace(&store, RecordKind::RequirementAcceptance, &id("r1")).unwrap();
     assert_eq!(from_requirement.tasks[0].id, id("t1"));
@@ -681,10 +698,9 @@ fn trace_links_source_discussion_task_execution_and_acceptance() {
 
 #[test]
 fn task_approval_rejects_missing_changed_or_stale_review() {
-    let store = MemoryStore::default();
-    create_source(&store, source("s1")).unwrap();
-    create_discussion(&store, discussion("d1", &["s1"])).unwrap();
-    let input = plan(vec![TaskDraft::Create(task("t1", &["d1"], &["s1"]))]);
+    let store = fixture_store();
+    create_discussion(&store, discussion("d1")).unwrap();
+    let input = plan(vec![TaskDraft::Create(task("t1", &["d1"]))]);
     let reviewed = preview(&store, input.clone(), None).unwrap();
     assert_eq!(
         reason(apply(&store, String::new())),
@@ -714,8 +730,8 @@ fn task_approval_rejects_missing_changed_or_stale_review() {
 
 #[test]
 fn revision_approval_rejects_replacement_and_new_acceptance() {
-    let store = MemoryStore::default();
-    create_task(&store, task("t1", &[], &[])).unwrap();
+    let store = fixture_store();
+    create_task(&store, task("t1", &[])).unwrap();
     let mut revision = revise("t1", 1);
     revision.changes.goal = Some("Add CSV".to_owned());
     let input = plan(vec![TaskDraft::Revise(Box::new(revision.clone()))]);
@@ -751,9 +767,9 @@ fn revision_approval_rejects_replacement_and_new_acceptance() {
 
 #[test]
 fn multi_task_plan_publishes_dependencies_first_and_recovers_exact_partial_results() {
-    let store = MemoryStore::default();
-    let upstream = task("upstream", &[], &[]);
-    let mut downstream = task("downstream", &[], &[]);
+    let store = fixture_store();
+    let upstream = task("upstream", &[]);
+    let mut downstream = task("downstream", &[]);
     downstream.specification.dependencies.push(id("upstream"));
     let reviewed = preview(
         &store,
@@ -811,9 +827,9 @@ fn multi_task_plan_publishes_dependencies_first_and_recovers_exact_partial_resul
 
 #[test]
 fn a_cycle_is_rejected_before_any_publication() {
-    let store = MemoryStore::default();
-    let mut a = task("a", &[], &[]);
-    let mut b = task("b", &[], &[]);
+    let store = fixture_store();
+    let mut a = task("a", &[]);
+    let mut b = task("b", &[]);
     a.specification.dependencies.push(id("b"));
     b.specification.dependencies.push(id("a"));
     assert_eq!(
@@ -828,9 +844,8 @@ fn a_cycle_is_rejected_before_any_publication() {
 
 #[test]
 fn context_survives_preview_cleanup_and_correction_invalidates_old_evidence() {
-    let store = MemoryStore::default();
-    create_source(&store, source("s1")).unwrap();
-    create_task(&store, task("t1", &[], &["s1"])).unwrap();
+    let store = fixture_store();
+    create_task(&store, task("t1", &[])).unwrap();
     record_task_acceptance(
         &store,
         judge(
@@ -847,11 +862,11 @@ fn context_survives_preview_cleanup_and_correction_invalidates_old_evidence() {
         schema: work_model::DRAFT_REQUEST_SCHEMA.to_owned(),
         id: id("fix1"),
         target: RecordRef {
-            kind: RecordKind::Source,
-            id: id("s1"),
+            kind: RecordKind::Discussion,
+            id: id("d0"),
             version: 1,
         },
-        statement: "corrected source".to_owned(),
+        statement: "corrected requirement".to_owned(),
         reason: "evidence changed".to_owned(),
         origin: origin(OriginSource::User),
     };
@@ -893,12 +908,11 @@ fn context_survives_preview_cleanup_and_correction_invalidates_old_evidence() {
 
 #[test]
 fn preview_context_reports_stale_dependencies_without_replacing_the_candidate() {
-    let store = MemoryStore::default();
-    create_source(&store, source("s1")).unwrap();
-    create_discussion(&store, discussion("d1", &["s1"])).unwrap();
+    let store = fixture_store();
+    create_discussion(&store, discussion("d1")).unwrap();
     let envelope = preview(
         &store,
-        plan(vec![TaskDraft::Create(task("t1", &["d1"], &[]))]),
+        plan(vec![TaskDraft::Create(task("t1", &["d1"]))]),
         None,
     )
     .unwrap();
@@ -909,7 +923,7 @@ fn preview_context_reports_stale_dependencies_without_replacing_the_candidate() 
 }
 
 fn add_requirement(store: &MemoryStore, name: &str, value: &str) {
-    create_discussion(store, discussion(name, &[])).unwrap();
+    create_discussion(store, discussion(name)).unwrap();
     let mut change = crate::memory::round(name, 1);
     change.changes.requirements.add.push(Item {
         id: "R01".to_owned(),
@@ -942,7 +956,7 @@ fn scoped_request(
 
 #[test]
 fn overall_pass_cannot_hide_a_known_failed_requirement() {
-    let store = MemoryStore::default();
+    let store = fixture_store();
     add_requirement(&store, "d1", "CSV");
     let mut overall = requirement("req-a", "d1", None, Vec::new());
     overall.discussion_version = 2;
@@ -978,10 +992,10 @@ fn all_scope(name: &str, version: u32) -> work_model::PlanningDiscussionRef {
 
 #[test]
 fn multi_discussion_coverage_is_qualified_and_intermediate_changes_require_revision() {
-    let store = MemoryStore::default();
+    let store = fixture_store();
     add_requirement(&store, "d1", "CSV");
     add_requirement(&store, "d2", "PDF");
-    let mut request = task("combined", &["d1", "d2"], &[]);
+    let mut request = task("combined", &["d1", "d2"]);
     for reference in &mut request.specification.discussion_refs {
         reference.version = 2;
         reference.requirements.push("R01".to_owned());
@@ -1031,9 +1045,9 @@ fn multi_discussion_coverage_is_qualified_and_intermediate_changes_require_revis
 
 #[test]
 fn direct_scoped_resolution_must_not_be_invalidated_by_its_own_plan() {
-    let store = MemoryStore::default();
+    let store = fixture_store();
     add_requirement(&store, "d1", "CSV");
-    let mut request = task("evidence", &["d1"], &[]);
+    let mut request = task("evidence", &["d1"]);
     request.specification.discussion_refs[0].version = 2;
     request.specification.discussion_refs[0]
         .requirements
@@ -1071,14 +1085,27 @@ fn direct_scoped_resolution_must_not_be_invalidated_by_its_own_plan() {
 
 #[test]
 fn apply_revalidates_canonical_candidates_and_required_dependency_sets() {
-    let store = MemoryStore::default();
-    let plan = task_plan(&store, plan(vec![TaskDraft::Create(task("t1", &[], &[]))])).unwrap();
+    let store = fixture_store();
+    let plan = task_plan(&store, plan(vec![TaskDraft::Create(task("t1", &[]))])).unwrap();
     let mut invalid = plan.clone();
     let work_model::TaskPlanItem::Create { candidate } = &mut invalid.tasks[0] else {
         panic!("expected create");
     };
     candidate.status = TaskStatus::Completed;
     let saved = store.save_preview(&invalid, None).unwrap();
+    assert!(!preview_context(&store, &id("plan-1")).unwrap().consistent);
+    assert_eq!(
+        reason(apply(&store, saved.digest.clone())),
+        Reason::RuleViolation
+    );
+    assert!(store.ids(RecordKind::Task).unwrap().is_empty());
+
+    let mut unlinked = plan.clone();
+    let work_model::TaskPlanItem::Create { candidate } = &mut unlinked.tasks[0] else {
+        panic!("expected create");
+    };
+    candidate.specification.discussion_refs.clear();
+    let saved = store.save_preview(&unlinked, Some(&saved.digest)).unwrap();
     assert!(!preview_context(&store, &id("plan-1")).unwrap().consistent);
     assert_eq!(
         reason(apply(&store, saved.digest.clone())),
@@ -1098,17 +1125,16 @@ fn apply_revalidates_canonical_candidates_and_required_dependency_sets() {
 
 #[test]
 fn new_related_correction_stales_approval_but_unrelated_correction_does_not() {
-    let store = MemoryStore::default();
-    create_source(&store, source("s1")).unwrap();
-    create_source(&store, source("s2")).unwrap();
-    let proposal = plan(vec![TaskDraft::Create(task("t1", &[], &["s1"]))]);
+    let store = fixture_store();
+    create_discussion(&store, discussion("d-other")).unwrap();
+    let proposal = plan(vec![TaskDraft::Create(task("t1", &[]))]);
     let reviewed = preview(&store, proposal.clone(), None).unwrap();
-    for (name, target) in [("fix-other", "s2"), ("fix-related", "s1")] {
+    for (name, target) in [("fix-other", "d-other"), ("fix-related", "d0")] {
         let draft = work_model::CorrectionDraftRequest {
             schema: work_model::DRAFT_REQUEST_SCHEMA.to_owned(),
             id: id(name),
             target: RecordRef {
-                kind: RecordKind::Source,
+                kind: RecordKind::Discussion,
                 id: id(target),
                 version: 1,
             },
@@ -1128,7 +1154,7 @@ fn new_related_correction_stales_approval_but_unrelated_correction_does_not() {
         )
         .unwrap();
         let view = preview_context(&store, &id("plan-1")).unwrap();
-        assert_eq!(view.consistent, target == "s2");
+        assert_eq!(view.consistent, target == "d-other");
     }
     assert_eq!(
         reason(apply(&store, reviewed.digest.clone())),
@@ -1140,10 +1166,10 @@ fn new_related_correction_stales_approval_but_unrelated_correction_does_not() {
 
 #[test]
 fn apply_recovers_when_publication_succeeds_but_return_fails() {
-    let store = MemoryStore::default();
+    let store = fixture_store();
     let proposal = plan(vec![
-        TaskDraft::Create(task("t1", &[], &[])),
-        TaskDraft::Create(task("t2", &[], &[])),
+        TaskDraft::Create(task("t1", &[])),
+        TaskDraft::Create(task("t2", &[])),
     ]);
     let saved = preview(&store, proposal, None).unwrap();
     *store.fail_after_commit.borrow_mut() = true;
@@ -1167,10 +1193,9 @@ fn apply_recovers_when_publication_succeeds_but_return_fails() {
 
 #[test]
 fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
-    let store = MemoryStore::default();
-    create_source(&store, source("s1")).unwrap();
-    create_task(&store, task("upstream", &[], &["s1"])).unwrap();
-    let mut request = task("downstream", &[], &[]);
+    let store = fixture_store();
+    create_task(&store, task("upstream", &[])).unwrap();
+    let mut request = task("downstream", &[]);
     request.specification.dependencies.push(id("upstream"));
     create_task(&store, request).unwrap();
     record_task_acceptance(
@@ -1217,8 +1242,8 @@ fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
         schema: work_model::DRAFT_REQUEST_SCHEMA.to_owned(),
         id: id("fix-upstream"),
         target: RecordRef {
-            kind: RecordKind::Source,
-            id: id("s1"),
+            kind: RecordKind::Discussion,
+            id: id("d0"),
             version: 1,
         },
         statement: "corrected prerequisite evidence".to_owned(),
@@ -1264,9 +1289,9 @@ fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
 
 #[test]
 fn preview_diff_contains_exact_before_values_and_keep_specification() {
-    let store = MemoryStore::default();
-    create_task(&store, task("t1", &[], &[])).unwrap();
-    create_task(&store, task("t2", &[], &[])).unwrap();
+    let store = fixture_store();
+    create_task(&store, task("t1", &[])).unwrap();
+    create_task(&store, task("t2", &[])).unwrap();
     let mut change = revise("t1", 1);
     change.changes.goal = Some("New goal".to_owned());
     change.changes.deliverables.update.push(Item {
@@ -1302,28 +1327,24 @@ fn preview_diff_contains_exact_before_values_and_keep_specification() {
 }
 
 #[test]
-fn planning_context_resolves_scope_coverage_and_source_corrections_without_acceptance() {
-    let store = MemoryStore::default();
-    create_source(&store, source("s1")).unwrap();
+fn planning_context_resolves_scope_coverage_and_discussion_corrections_without_acceptance() {
+    let store = fixture_store();
     add_requirement(&store, "d1", "CSV");
-    let mut change = crate::memory::round("d1", 2);
-    change.link_sources.push(id("s1"));
-    discussion_round(&store, change).unwrap();
-    let mut request = task("t1", &["d1"], &[]);
-    request.specification.discussion_refs[0].version = 3;
+    let mut request = task("t1", &["d1"]);
+    request.specification.discussion_refs[0].version = 2;
     request.specification.discussion_refs[0]
         .requirements
         .push("R01".to_owned());
     create_task(&store, request.clone()).unwrap();
     let draft = work_model::CorrectionDraftRequest {
         schema: work_model::DRAFT_REQUEST_SCHEMA.to_owned(),
-        id: id("source-fix"),
+        id: id("discussion-fix"),
         target: RecordRef {
-            kind: RecordKind::Source,
-            id: id("s1"),
-            version: 1,
+            kind: RecordKind::Discussion,
+            id: id("d1"),
+            version: 2,
         },
-        statement: "corrected source".to_owned(),
+        statement: "corrected requirement".to_owned(),
         reason: "typo".to_owned(),
         origin: origin(OriginSource::User),
     };
@@ -1342,24 +1363,26 @@ fn planning_context_resolves_scope_coverage_and_source_corrections_without_accep
         &store,
         work_model::PlanningContextRequest {
             schema: work_model::PLANNING_CONTEXT_SCHEMA.to_owned(),
-            discussion_refs: vec![all_scope("d1", 3)],
+            discussion_refs: vec![all_scope("d1", 2)],
             preview_id: None,
         },
     )
     .unwrap();
-    assert_eq!(context.discussions[0].source_ids, vec![id("s1")]);
-    assert_eq!(context.discussions[0].corrections[0].id, id("source-fix"));
+    assert_eq!(
+        context.discussions[0].corrections[0].id,
+        id("discussion-fix")
+    );
     assert!(context.discussions[0].acceptance.is_none());
     assert_eq!(context.tasks[0].specification, request.specification);
     assert_eq!(context.tasks[0].coverage[0].requirement_ids, vec!["R01"]);
-    assert_eq!(context.tasks[0].corrections[0].id, id("source-fix"));
+    assert_eq!(context.tasks[0].corrections[0].id, id("discussion-fix"));
 }
 
 #[test]
 fn revised_prerequisite_reconfirms_only_conclusions_that_cite_its_result() {
-    let store = MemoryStore::default();
-    create_task(&store, task("upstream", &[], &[])).unwrap();
-    let mut downstream = task("downstream", &[], &[]);
+    let store = fixture_store();
+    create_task(&store, task("upstream", &[])).unwrap();
+    let mut downstream = task("downstream", &[]);
     downstream.specification.dependencies.push(id("upstream"));
     create_task(&store, downstream).unwrap();
 
@@ -1447,9 +1470,9 @@ fn revised_prerequisite_reconfirms_only_conclusions_that_cite_its_result() {
 
 #[test]
 fn conclusion_cannot_cite_an_unrelated_task_as_a_prerequisite() {
-    let store = MemoryStore::default();
-    create_task(&store, task("unrelated", &[], &[])).unwrap();
-    create_task(&store, task("own", &[], &[])).unwrap();
+    let store = fixture_store();
+    create_task(&store, task("unrelated", &[])).unwrap();
+    create_task(&store, task("own", &[])).unwrap();
     let mut accepted = judge("own-acc", "own", 1, None, &[("c1", Verdict::Passed)]);
     accepted.conclusions[0]
         .dependency_refs
@@ -1462,7 +1485,7 @@ fn conclusion_cannot_cite_an_unrelated_task_as_a_prerequisite() {
 
 #[test]
 fn changed_referenced_constraint_blocks_current_execution_and_completion() {
-    let store = MemoryStore::default();
+    let store = fixture_store();
     add_requirement(&store, "d1", "CSV");
     let mut change = crate::memory::round("d1", 2);
     change.changes.constraints.add.push(Item {
@@ -1478,7 +1501,7 @@ fn changed_referenced_constraint_blocks_current_execution_and_completion() {
         }],
     });
     discussion_round(&store, change).unwrap();
-    let mut request = task("t1", &["d1"], &[]);
+    let mut request = task("t1", &["d1"]);
     request.specification.discussion_refs[0].version = 3;
     request.specification.discussion_refs[0]
         .requirements
@@ -1527,10 +1550,10 @@ fn changed_referenced_constraint_blocks_current_execution_and_completion() {
 
 #[test]
 fn reconfirmed_prerequisite_correction_still_needs_review_by_its_consuming_criterion() {
-    let store = MemoryStore::default();
-    create_source(&store, source("upstream-source")).unwrap();
-    create_task(&store, task("upstream", &[], &["upstream-source"])).unwrap();
-    let mut downstream = task("downstream", &[], &[]);
+    let store = fixture_store();
+    create_discussion(&store, discussion("d-upstream")).unwrap();
+    create_task(&store, task("upstream", &["d-upstream"])).unwrap();
+    let mut downstream = task("downstream", &[]);
     downstream.specification.dependencies.push(id("upstream"));
     create_task(&store, downstream).unwrap();
     record_task_acceptance(
@@ -1560,8 +1583,8 @@ fn reconfirmed_prerequisite_correction_still_needs_review_by_its_consuming_crite
         schema: work_model::DRAFT_REQUEST_SCHEMA.to_owned(),
         id: id("upstream-fix"),
         target: RecordRef {
-            kind: RecordKind::Source,
-            id: id("upstream-source"),
+            kind: RecordKind::Discussion,
+            id: id("d-upstream"),
             version: 1,
         },
         statement: "corrected evidence".to_owned(),

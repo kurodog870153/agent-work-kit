@@ -52,24 +52,6 @@ pub(super) fn observe(
     Ok(expected)
 }
 
-pub(super) fn observe_sources(
-    store: &impl RecordStore,
-    review: &mut ReviewedDependencies,
-    ids: &[RecordId],
-    corrections: &mut Vec<RecordRef>,
-) -> Result<(), WorkError> {
-    for id in ids {
-        corrections.extend(observe(
-            store,
-            review,
-            RecordKind::Source,
-            id,
-            latest(store, RecordKind::Source, id)?,
-        )?);
-    }
-    Ok(())
-}
-
 pub(super) fn append_review(to: &mut ReviewedDependencies, from: ReviewedDependencies) {
     to.records.extend(from.records);
     to.collections.extend(from.collections);
@@ -194,12 +176,6 @@ pub(super) fn task_basis(
 ) -> Result<(bool, Vec<RecordRef>), WorkError> {
     let mut corrections = observe(store, review, RecordKind::Task, &task.id, task.version)?;
     let mut changed = false;
-    observe_sources(
-        store,
-        review,
-        &task.specification.source_ids,
-        &mut corrections,
-    )?;
     for reference in &task.specification.discussion_refs {
         let pinned = read_discussion(store, &reference.id, reference.version)?;
         let newest = latest(store, RecordKind::Discussion, &reference.id)?;
@@ -210,7 +186,6 @@ pub(super) fn task_basis(
             &reference.id,
             newest,
         )?);
-        observe_sources(store, review, &pinned.source_ids, &mut corrections)?;
         changed |= changes_since(store, &pinned, newest)?
             .iter()
             .any(|target| direct_change(reference, target));
@@ -404,7 +379,6 @@ pub(super) fn effective_criteria(
         });
         if let Some(conclusion) = conclusion {
             let mut corrections = common.clone();
-            observe_sources(store, &mut review, &conclusion.source_ids, &mut corrections)?;
             let mut dependency_review = empty_review();
             let dependency_valid = dependency_evidence(
                 store,
@@ -507,9 +481,6 @@ pub(super) fn effective_requirement(
         &acceptance.id,
         acceptance.version,
     )?);
-    let pinned = read_discussion(store, &discussion.id, conclusion.discussion_version)?;
-    observe_sources(store, &mut review, &pinned.source_ids, &mut corrections)?;
-    observe_sources(store, &mut review, &conclusion.source_ids, &mut corrections)?;
     for reference in &conclusion.task_refs {
         let history = task_history(store, &reference.id)?;
         let task = history

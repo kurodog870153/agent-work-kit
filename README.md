@@ -5,12 +5,12 @@ Agent Work Kit（`agent-work-kit`）提供 Work 與 Tooling 兩個 Skill，協�
 ## 1. 功能
 
 1. **Work：需求釐清**：逐題確認需求，保留原始 Requests、Current State、問答及決策證據，之後可從同一份 Discussion 繼續。
-2. **Work：任務規劃**：Host 依需求選擇直接 TASK 或關聯零至多份 Discussion；規劃完整交付規格、相依及必要 Criteria。
+2. **Work：任務規劃**：Host 依需求關聯至少一份實際 Discussion；規劃完整交付規格、相依及必要 Criteria。
 3. **Work：任務執行與驗收**：保存 Execution、Attempt、結果與證據，分別記錄 TASK 與需求兩層驗收；必要驗收全部通過才能完成 TASK。
 4. **Work：需求修訂**：調整既有需求影響的 TASK 或建立獨立新 TASK，受影響的驗收須重新確認，既有歷史與未受影響的結果保留。
 5. **Tooling：工具規範**：依實際操作選擇並驗證適用的工具政策；由 Host 提供、授權與執行工具。
 
-Work 的正式資料只透過 Work CLI 讀寫，以 Source、Discussion、TASK、Execution、Acceptance 與 Correction 記錄保存；已發布的歷史不可覆寫，錯誤以 Correction 或合法修訂處理。Skill CLI 負責依需要載入 Skill 的指令。
+Work 的正式資料只透過 Work CLI 讀寫，以 Discussion、TASK、Execution、Acceptance 與 Correction 記錄保存；已發布的歷史不可覆寫，錯誤以 Correction 或合法修訂處理。外部檔案由 Host 管理，必要資訊透過 Discussion 保存。Skill CLI 負責依需要載入 Skill 的指令。
 
 ## 2. 安裝
 
@@ -29,11 +29,11 @@ $work 為網站新增聯絡表單，送出後顯示成功或失敗訊息，並�
 
 接著依對話完成規劃：
 
-1. 說明目標與限制。Work 一次問一個問題，提供編號選項、建議與理由，並保存每一輪的討論進度。
+1. 說明目標與限制。Work 在需要釐清時一次問一個問題，提供編號選項、建議與理由，並保存每一輪的討論進度；明確需求可直接確認。
 2. Work 透過 `work task plan`、`work task preview` 產生具獨立 ID 與 Digest 的整體工作 Preview；使用 `work task preview-context` 檢查完整候選、固定需求、限制、差異及驗收條件。
 3. 明確同意該 Preview Digest 後，Work 才能透過 `work task apply` 核對批准內容與相依版本及集合，逐筆原子發布正式 TASK；部分失敗保留 Preview 以便核對恢復。這一步不會開始執行；不提供直接寫入的 `task create`／`task revise` 命令。
 
-若中途離開，稍後在新的對話請 Work 繼續同一份 Discussion，它會從已保存的記錄接續尚未回答的問題。要開始工作時，指定正式 TASK、使用 `work task context` 檢查固定規格、目前影響、前置與證據並明確授權執行；執行、驗收與修訂都會保存在 Work 記錄，可從 Source、Discussion、TASK、Execution 追溯到 Acceptance。
+若中途離開，稍後在新的對話請 Work 繼續同一份 Discussion，它會從已保存的記錄接續尚未回答的問題。要開始工作時，指定正式 TASK、使用 `work task context` 檢查固定規格、目前影響、前置與證據並明確授權執行；執行、驗收與修訂都會保存在 Work 記錄，可從 Discussion、TASK、Execution 追溯到 Acceptance。
 
 Tooling 是獨立的 Skill，不依賴 Work 或 Global Instructions，可以單獨使用；Work 的操作需要工具規範時，Host 也會動態載入 Tooling。載入 Tooling 不代表授權執行工具。
 

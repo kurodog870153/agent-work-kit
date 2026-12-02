@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::{
     CorrectionRecord, CurrentState, DiscussionRecord, DiscussionStatus, Pending, Question,
-    RecordId, RecordKind, RequirementInput, SourceRecord,
+    RecordId, RecordKind, RequirementInput,
 };
 
 /// Public CLI success and failure envelope.
@@ -25,7 +25,6 @@ pub struct ErrorData {
 }
 
 pub const WRITE_RESPONSE: &str = "work-write-response";
-pub const SOURCE_RESPONSE: &str = "work-source-response";
 pub const DISCUSSION_RESPONSE: &str = "work-discussion-response";
 pub const HISTORY_RESPONSE: &str = "work-history-response";
 pub const PROGRESS_RESPONSE: &str = "work-progress-response";
@@ -39,14 +38,6 @@ pub struct WriteData {
     pub kind: RecordKind,
     pub id: RecordId,
     pub version: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SourceData {
-    pub schema: &'static str,
-    pub record: SourceRecord,
-    pub referenced_by: Vec<RecordId>,
-    pub corrections: Vec<CorrectionRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -86,7 +77,6 @@ pub struct ProgressData {
     pub open_pending: Vec<Pending>,
     pub current_state: CurrentState,
     pub open_requests: Vec<RequirementInput>,
-    pub source_ids: Vec<RecordId>,
     pub corrections: Vec<CorrectionRecord>,
 }
 

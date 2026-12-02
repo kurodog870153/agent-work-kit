@@ -1,22 +1,23 @@
 use super::*;
-use work_model::{Origin, OriginSource, RecordId, SOURCE_SCHEMA, SourceContent, SourceRecord};
+use work_model::{
+    CurrentState, DISCUSSION_SCHEMA, DiscussionRecord, DiscussionStatus, RecordId, RequirementInput,
+};
 
-fn record() -> SourceRecord {
-    SourceRecord {
-        schema: SOURCE_SCHEMA.to_owned(),
+fn record() -> DiscussionRecord {
+    DiscussionRecord {
+        schema: DISCUSSION_SCHEMA.to_owned(),
         id: RecordId::parse("src-1").unwrap(),
         version: 1,
-        title: "t".to_owned(),
-        locator: "l".to_owned(),
-        content: SourceContent::Text {
+        status: DiscussionStatus::Open,
+        requests: vec![RequirementInput {
+            id: "request-1".to_owned(),
             text: "a\r\n  b\t".to_owned(),
-        },
-        content_length: "a\r\n  b\t".len() as u64,
-        content_digest: "codec-test-digest".to_owned(),
-        origin: Origin {
-            source: OriginSource::External,
-            reference: None,
-        },
+        }],
+        current_state: CurrentState::default(),
+        open_request_ids: vec!["request-1".to_owned()],
+        questions: Vec::new(),
+        pending: Vec::new(),
+        round_evidence: Vec::new(),
     }
 }
 
@@ -24,7 +25,7 @@ fn record() -> SourceRecord {
 fn encoding_round_trips_without_changing_bytes() {
     let text = encode(&record()).unwrap();
     assert!(text.ends_with('\n'));
-    let decoded: SourceRecord = decode(&text).unwrap();
+    let decoded: DiscussionRecord = decode(&text).unwrap();
     assert_eq!(decoded, record());
     assert_eq!(encode(&decoded).unwrap(), text);
 }
@@ -33,10 +34,10 @@ fn encoding_round_trips_without_changing_bytes() {
 fn unknown_fields_and_malformed_text_are_rejected() {
     let text = encode(&record())
         .unwrap()
-        .replace("\"title\"", "\"extra\": 1, \"title\"");
+        .replace("\"requests\"", "\"extra\": 1, \"requests\"");
     assert_eq!(
-        decode::<SourceRecord>(&text).unwrap_err().reason,
+        decode::<DiscussionRecord>(&text).unwrap_err().reason,
         Reason::InvalidRecord
     );
-    assert!(decode::<SourceRecord>("{").is_err());
+    assert!(decode::<DiscussionRecord>("{").is_err());
 }

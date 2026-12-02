@@ -230,7 +230,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 | 節點 | 職責 |
 | --- | --- |
-| Root | 正式紀錄前的功能適用性評估、Source／Discussion／TASK／Execution／Acceptance／Correction 功能摘要；正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
+| Root | 正式紀錄前的功能適用性評估、Discussion／TASK／Execution／Acceptance／Correction 功能摘要；正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
 | Task | 單一需求討論、成果導向規劃、Preview 審查及修訂入口；其技術節點保存具有實質價值的偏好、限制、風險及驗收要求。 |
 | Execute | 僅保留 Execute Root；依正式 TASK 及適用 Context 自主執行、驗證、紀錄及驗收。 |
 
@@ -243,14 +243,14 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 ### 4.2 正式資料邊界
 
 1. **資料權威**
-   1. 正式保存的 Source、Discussion、TASK、Execution、Attempt、Acceptance、Correction 等紀錄是唯一狀態及歷史權威。
+   1. 正式保存的 Discussion、TASK、Execution、Attempt、Acceptance、Correction 等紀錄是唯一狀態及歷史權威。
    2. 保存原始需求證據、已確認決策、任務關聯、狀態、執行及驗收結果。
    3. 正式紀錄由 Work CLI 管理；Host 管理非正式 Preview 與執行 Log 生命週期；TASK Preview 由 Work CLI 以獨立 ID 安全保存、CAS 替換與清理於 `.work/preview/task/{preview-id}.json`，Correction 保留獨立候選契約，Log 位於 `.work/log/{task-id}/`，皆非正式歷史。Infrastructure 內部暫存與鎖由 Work CLI 獨立管理。`.work/` 整體屬本機工作資料，不納入 Git 版本控制。
 2. **完整性與歷史**
    1. Work 驗證資料格式、關聯、版本、完整性、合法狀態轉換及保存規則，不判斷外部回報真實性、工具授權或語意驗收。
    2. 已發布歷史與原始證據不可覆寫；錯誤以合法修訂或新增修正紀錄處理。
    3. 只接受現行契約的正式紀錄，不提供舊版資料 Migration、格式轉換、舊格式 Parser 或相關公開契約；現行紀錄的錯誤以 Revise、Correction 處理。
-   4. 不得正規化歷史原始 bytes、偽造批准或將未驗證結果標為通過。
+   4. 不得正規化歷史原始需求文字、偽造批准或將未驗證結果標為通過。
 3. **批准與交易**
    1. 使用者決策、Host 權限、正式候選批准三者獨立。
    2. 批准須綁定實際審查候選及必要相依資料版本；單筆正式寫入須維持原子性及歷史完整性。
@@ -258,7 +258,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 ### 4.3 上下文與正式需求
 
-1. Host 動態選取指令、Reference、外部 Skill 及 Native Subagent。Source 不負責指令選取。
+1. Host 動態選取指令、Reference、外部 Skill 及 Native Subagent；Work 正式紀錄不負責指令選取。
 2. 不要求：
    1. 每個 TASK 綁定一個外部 Skill。
    2. Task、Execute 使用相同指令快照。
@@ -271,9 +271,8 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 | 紀錄 | 職責 |
 | --- | --- |
-| Source | 按需保存 GitHub Issue、外部文件、附件等需保留原始證據的來源內容及出處；可被 Discussion、TASK 關聯，不強制重複保存。使用者直接提出的原始需求由 Discussion Requests 原文保存；無 Discussion 時以 Source 保存必要證據。 |
-| Discussion | append-only Requests、Current State、Question/Answer、Round Evidence、Pending／Open Requests、增量 Round 與 Close/Reopen；完整 Snapshot、查詢歷史及跨 Session 恢復。 |
-| TASK | 共享 TaskSpecification：目標、固定版本 Discussion References、Deliverables、限制、決策、Hard Dependencies、Criteria、來源。每個 Deliverable 對應必要 Criteria，無 optional Criteria；Retire 不可逆且保存歷史。 |
+| Discussion | append-only Requests 原始文字與順序、Current State、Question/Answer、Round Evidence、Pending／Open Requests、增量 Round 與 Close/Reopen；明確需求可直接透過有效 Round 確認，不強制問答；完整 Snapshot、查詢歷史及跨 Session 恢復。Host 管理外部檔案並透過既有機制保存必要資訊，外部資料本身不是使用者確認證據。 |
+| TASK | 共享 TaskSpecification：目標、至少一個固定版本 Discussion Reference、Deliverables、限制、決策、Hard Dependencies、Criteria。每個 Deliverable 對應必要 Criteria，無 optional Criteria；Retire 不可逆且保存歷史。 |
 | Execution／Attempt | 保存重要變更、執行結果、異常、驗收結果及必要證據，支援重試與歷史追蹤。 |
 | Requirement Acceptance | 實際 Discussion 版本的整體與個別 Requirement 獨立結論、來源及證據。 |
 | TASK Acceptance | 個別 TASK 的實際版本與 Criterion 結論、來源、證據及該結論實際依賴的已完成前置 TASK 版本（dependency_refs）。 |
@@ -283,8 +282,8 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
    2. 每輪回答後重新整理需求並檢查衝突；Host 自主調查專案事實及判斷一般技術事項，只確認未決重大事項、實質影響或無法調和的規範衝突；必要資訊明確即停止提問。
    3. Work 保存正式討論紀錄，不提供固定的問答流程引擎；恢復後的回答須對應正確的問題與選項。
 2. **關聯與追溯**
-   1. Host 依功能感知規範推薦及確認 Discussion／TASK 等適用功能；Preview 是 TASK 規劃的必要子操作，不獨立確認；TASK 可關聯零至多 Discussion，一份 Discussion 可關聯多 TASK／Preview。不設單一歸屬、固定步驟或 Closed 前提。規劃明確聲明整體或選定需求 scope，生成各候選完整 Criteria，已符合／延期以正式有效依據覆蓋。
-   2. Source、Discussion、TASK、Execution 與兩層 Acceptance 的關聯，須足以追溯原始需求、已確認決策及實際驗收。
+   1. Host 依功能感知規範推薦及確認 Discussion／TASK 等適用功能；Preview 是 TASK 規劃的必要子操作，不獨立確認；TASK 須關聯至少一個實際 Discussion 版本，一份 Discussion 可關聯多 TASK／Preview。不設單一歸屬、固定步驟或 Closed 前提。規劃明確聲明整體或選定需求 scope，生成各候選完整 Criteria，已符合／延期以正式有效依據覆蓋。
+   2. Discussion、TASK、Execution 與兩層 Acceptance 的關聯，須足以追溯原始需求、已確認決策及實際驗收。
    3. 依完整交付成果、獨立驗收價值及真正的前置成果依賴規劃 TASK，不依檔案、技術分層或操作步驟強制拆分。Criteria 描述明確、可驗證且必要的結果；驗證方式由 Host 決定，僅在其本身屬正式需求時固定。
 3. **執行紀錄**
    1. 不要求逐一記錄每次指令、工具操作或驗證步驟，也不事前綁定每次工具操作。Host 自主決定實質 Execution／Attempt 粒度、實作及安全重試；未知結果先確認實際狀態，未確認的實質規格或授權變更須先處理。

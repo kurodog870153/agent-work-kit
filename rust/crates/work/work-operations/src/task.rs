@@ -66,9 +66,11 @@ fn check_specification(spec: &TaskSpecification, id: &RecordId) -> Result<(), Wo
     check_items(&spec.constraints)?;
     check_items(&spec.decisions)?;
     require_unique_ids("dependency", &spec.dependencies)?;
-    require_unique_ids("source", &spec.source_ids)?;
     if spec.dependencies.contains(id) {
         return Err(violation("a TASK cannot depend on itself"));
+    }
+    if spec.discussion_refs.is_empty() {
+        return Err(violation("a TASK needs at least one Discussion reference"));
     }
     let mut discussions = BTreeSet::new();
     for reference in &spec.discussion_refs {
@@ -237,7 +239,6 @@ pub fn revise_task(
             .collect(),
     )?;
     patch_refs(&mut spec.dependencies, changes.dependencies)?;
-    patch_refs(&mut spec.source_ids, changes.source_ids)?;
     check_specification(spec, &next.id)?;
 
     let previous = &base.specification;
@@ -576,7 +577,6 @@ fn conclusions_of(
             verdict: input.verdict,
             evidence: input.evidence,
             origin: input.origin,
-            source_ids: input.source_ids,
             correction_refs: input.correction_refs,
             dependency_refs: input.dependency_refs,
         });
@@ -651,7 +651,6 @@ fn requirement_conclusion(
         evidence: request.evidence,
         origin: request.origin,
         task_refs: request.task_refs,
-        source_ids: request.source_ids,
         correction_refs: request.correction_refs,
     })
 }
