@@ -22,9 +22,9 @@ use work_model::{
     TaskRecord, TaskStatus, TaskTrace, WorkError,
 };
 use work_operations::{
-    add_attempt, append_requirement_acceptance, append_task_acceptance, complete_task as complete,
-    completion_blockers, criterion_states, new_execution, new_requirement_acceptance,
-    new_task_acceptance,
+    add_attempt, append_requirement_acceptance, append_task_acceptance, check_record_refs,
+    complete_task as complete, completion_blockers, criterion_states, new_execution,
+    new_requirement_acceptance, new_task_acceptance,
 };
 
 use crate::port::{Precondition, RecordStore, StoredRecord};
@@ -347,15 +347,14 @@ fn evidence_preconditions(
     store: &impl RecordStore,
     corrections: &[RecordRef],
 ) -> Result<Vec<Precondition>, WorkError> {
+    check_record_refs(
+        corrections,
+        RecordKind::Correction,
+        false,
+        "invalid or duplicate Correction evidence",
+    )?;
     let mut conditions = Vec::new();
-    let mut seen = BTreeSet::new();
     for item in corrections {
-        if item.kind != RecordKind::Correction || !seen.insert(&item.id) {
-            return Err(WorkError::new(
-                Reason::RuleViolation,
-                "invalid or duplicate Correction evidence",
-            ));
-        }
         store.read(item.kind, &item.id, item.version)?;
         conditions.push(only(
             item.kind,
@@ -495,14 +494,14 @@ fn check_task_refs(
     store: &impl RecordStore,
     request: &RequirementAcceptanceRecordRequest,
 ) -> Result<Vec<Precondition>, WorkError> {
+    check_record_refs(
+        &request.task_refs,
+        RecordKind::Task,
+        true,
+        "invalid or duplicate TASK reference",
+    )?;
     let mut preconditions = Vec::new();
     for item in &request.task_refs {
-        if item.kind != RecordKind::Task {
-            return Err(WorkError::new(
-                Reason::RuleViolation,
-                "task_refs may only reference TASK versions",
-            ));
-        }
         let newest = latest(store, RecordKind::Task, &item.id)?;
         if item.version == 0 || item.version > newest {
             return Err(WorkError::new(

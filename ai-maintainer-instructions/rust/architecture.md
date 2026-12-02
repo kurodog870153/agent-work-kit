@@ -34,7 +34,7 @@ flowchart LR
 
 Work 驗證正式紀錄的格式、來源與關聯、版本、保存完整性及狀態規則，保存原始需求、確認決策、外部回報及驗收結論；外部執行、AI 審查及指定使用者確認須有明確來源。Work 不自行判斷外部執行真實性或外部驗收是否通過；正式紀錄操作限制不等同 Host 工具授權。移除強制 Hierarchy Selection、Instruction Selection、Skill Selection 正式綁定、衍生指紋與 Routing Catalog；正式需求中指定的技術或規範限制仍須保存，實際使用來源可作為必要證據。
 
-Work 正式狀態與歷史查詢以已保存的正式紀錄為唯一權威。Host 自主選擇 Discussion／TASK／Preview 關聯及工作順序；每個正式 TASK 至少關聯一個固定版本 Discussion，與兩層驗收分離。Core + On-demand Context 為共享 Resolver 的非持久化階段投影，Context CLI 採 Compact JSON，正式及 Preview 儲存採 Pretty JSON；不以衍生狀態取代原紀錄。已發布的正式歷史不可覆寫，目前狀態依領域契約更新，錯誤結果以新增修正紀錄處理。Work 管理 Discussion、TASK、Execution、Attempt、Requirement／TASK Acceptance、Revise 及 Correction，各紀錄的職責與規則見 [Skill 架構](../skills/architecture.md) 第 4 節；外部檔案由 Host 管理，必要資訊經 Discussion 保存，不將外部資訊冒充使用者確認證據。Work 不提供資料 Migration 功能或公開契約，也不支援舊版 CLI、Schema 或資料格式。Skill 的指令操作不建立或變更 Work 正式紀錄，失效來源僅影響相依操作。
+Work 正式狀態與歷史查詢以已保存的正式紀錄為唯一權威。Host 自主選擇 Discussion／TASK／Preview 關聯及工作順序；每個正式 TASK 至少關聯一個固定版本 Discussion，與兩層驗收分離。Core + On-demand Context 為共享 Resolver 的非持久化階段投影，Context CLI 採 Compact JSON，正式及 Preview 儲存採 Pretty JSON；不以衍生狀態取代原紀錄。正常業務的已發布正式歷史不可覆寫，目前狀態依領域契約更新，錯誤結果以新增修正紀錄處理；授權離線修復僅依本節獨立限制執行。Work 管理 Discussion、TASK、Execution、Attempt、Requirement／TASK Acceptance、Revise 及 Correction，各紀錄的職責與規則見 [Skill 架構](../skills/architecture.md) 第 4 節；外部檔案由 Host 管理，必要資訊經 Discussion 保存，不將外部資訊冒充使用者確認證據。Work 不提供版本式資料 Migration，也不支援舊版 CLI、Schema 或資料格式；提供無持久化副作用的現行 Record 契約、單筆驗證及完整性 Digest 封裝能力。Host 經授權在離線副本執行資料修復、備份及替換，不得將 Seal 視為批准或正常正式寫入。Skill 的指令操作不建立或變更 Work 正式紀錄，失效來源僅影響相依操作。
 
 Skill 使用統一 Root／Node／Reference 階層模型及文件格式契約，每個採用指令階層的 Skill 只有直接位於其 `instructions/` 的單一 Root；Work 的 Task、Execute 為子節點，不保留 Work 的 general 特殊 Root、模式專屬 Root 或 Workflow 專屬載入機制。普通 Runtime 探索只讀直接子節點 Metadata，不全樹掃描或建立持久化 Metadata Index。按選取集合解析完整祖先、適用 Reference 與 Module，驗證來源、去重與增量載入；集合異動須重新驗證完整候選，不強制 SHA 或 Fingerprint。
 
@@ -78,7 +78,7 @@ Flow 不直接呼叫 Operations 或 Infrastructure。重新匯出、測試、bui
 
 ### 3.3 Port／Adapter
 
-Feature 依業務需要定義 Port，透過 Port 使用外部能力，不直接依賴 Infrastructure。Infrastructure 實作 Port，由 CLI 組裝及注入；Infrastructure 可使用 Operations 的純規則處理技術資料，但不接管業務授權、交易內容、狀態政策或反向呼叫 Feature 取得業務決策。Work 的 SHA-256 與 Approval Digest 純運算由 Operations 統一提供，正式 FsStore 與測試 MemoryStore 使用同一實作；檔案鎖、原子發布、Record Envelope 及完整性驗證仍由 Infrastructure 負責。Infrastructure 內部技術操作不強制抽象化。
+Feature 依業務需要定義 Port，透過 Port 使用外部能力，不直接依賴 Infrastructure。Infrastructure 實作 Port，由 CLI 組裝及注入；Infrastructure 可使用 Operations 的純規則處理技術資料，但不接管業務授權、交易內容、狀態政策或反向呼叫 Feature 取得業務決策。Work 的 SHA-256 與 Approval Digest 純運算由 Operations 統一提供，正式 FsStore 與測試 MemoryStore 使用同一實作；Record Envelope 的純封裝及 Digest 核對由 Operations 共用；Infrastructure 負責正式檔案的完整性驗證、身分與版本、檔案鎖及原子發布。Record Validate／Seal 不依賴 Store，不提供正式資料寫入或 Approval Digest。Infrastructure 內部技術操作不強制抽象化。
 
 ```mermaid
 flowchart LR

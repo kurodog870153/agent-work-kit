@@ -155,12 +155,14 @@ pub struct Question {
     pub id: String,
     pub text: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub options: Vec<QuestionOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommendation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::serde_object::optional")]
     pub answer: Option<Answer>,
 }
 
@@ -190,8 +192,11 @@ pub struct Decision {
 #[serde(deny_unknown_fields)]
 pub struct CurrentState {
     pub goal: String,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub requirements: Vec<Item>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub constraints: Vec<Item>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub decisions: Vec<Decision>,
 }
 
@@ -215,7 +220,9 @@ pub enum EvidenceRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoundEvidence {
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub target: StateTarget,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub confirmed_by: Vec<EvidenceRef>,
 }
 
@@ -236,11 +243,16 @@ pub struct DiscussionRecord {
     pub id: RecordId,
     pub version: u32,
     pub status: DiscussionStatus,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub requests: Vec<RequirementInput>,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub current_state: CurrentState,
     pub open_request_ids: Vec<String>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub questions: Vec<Question>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub pending: Vec<Pending>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub round_evidence: Vec<RoundEvidence>,
 }
 
@@ -251,8 +263,10 @@ pub struct CorrectionRecord {
     pub schema: String,
     pub id: RecordId,
     pub version: u32,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub target: RecordRef,
     pub statement: String,
     pub reason: String,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub origin: Origin,
 }

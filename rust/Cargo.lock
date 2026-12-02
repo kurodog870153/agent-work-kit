@@ -10,7 +10,7 @@ checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
 
 [[package]]
 name = "architecture-guard"
-version = "4.0.0"
+version = "4.1.0"
 
 [[package]]
 name = "block-buffer"
@@ -54,7 +54,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "contract-core"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "clap",
  "serde",
@@ -220,6 +220,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -232,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "skill-cli"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "clap",
  "contract-core",
@@ -245,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "skill-feature"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "skill-model",
  "skill-operations",
@@ -253,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "skill-flow"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "serde_json",
  "skill-feature",
@@ -262,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "skill-infrastructure"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "skill-feature",
  "skill-model",
@@ -271,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "skill-model"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "contract-core",
  "serde",
@@ -279,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "skill-operations"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "serde_yaml_ng",
  "skill-model",
@@ -322,7 +333,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "work-cli"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "clap",
  "contract-core",
@@ -335,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "work-feature"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "work-model",
  "work-operations",
@@ -343,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "work-flow"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "work-feature",
  "work-model",
@@ -351,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "work-infrastructure"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "serde",
  "work-feature",
@@ -361,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "work-model"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "contract-core",
  "serde",
@@ -369,10 +380,11 @@ dependencies = [
 
 [[package]]
 name = "work-operations"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2",
  "work-model",
 ]

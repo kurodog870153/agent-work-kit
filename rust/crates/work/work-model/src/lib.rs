@@ -12,9 +12,15 @@ mod error;
 mod example;
 mod preview;
 mod record;
+mod repair;
 mod request;
 mod response;
+mod serde_object;
+mod stored_record;
 mod task;
+
+pub use repair::*;
+pub use stored_record::StoredRecord;
 
 pub use context::*;
 pub use description::{DOMAIN, contract_records};
@@ -62,7 +68,7 @@ pub use task::{
 
 /// Stored form of one published version: the record and the integrity digest
 /// of its canonical text. The model fixes the shape only; the digest algorithm
-/// is chosen, computed and verified by the infrastructure.
+/// is computed by shared pure operations and verified by the store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEnvelope<T> {

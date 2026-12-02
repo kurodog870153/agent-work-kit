@@ -13,7 +13,7 @@ use contract_core::query::{self, ListScope};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work_infrastructure::FsStore;
-use work_model::{Envelope, ErrorData, Reason, RecordId, RecordKind, WorkError};
+use work_model::{Envelope, ErrorData, Reason, RecordDiagnostic, RecordId, RecordKind, WorkError};
 
 mod commands;
 
@@ -86,6 +86,16 @@ fn work_failure(error: &WorkError) -> Output {
     })
 }
 
+fn record_failure(error: RecordDiagnostic) -> Output {
+    failure(ErrorData {
+        reason: error.code.as_str().to_owned(),
+        message: error.message,
+        diagnostic: error.path.map(|path| {
+            contract_core::error::Diagnostic::request(path, "Current formal record contract.")
+        }),
+    })
+}
+
 fn contract_failure(error: &contract_core::ContractError) -> Output {
     failure(ErrorData {
         reason: error.reason().to_owned(),
@@ -139,10 +149,7 @@ fn version(matches: &ArgMatches) -> Result<Option<u32>, WorkError> {
         .transpose()
 }
 
-fn read_request<T: DeserializeOwned>(
-    path: &str,
-    stdin: &mut dyn FnMut() -> String,
-) -> Result<T, WorkError> {
+fn request_text(path: &str, stdin: &mut dyn FnMut() -> String) -> Result<String, WorkError> {
     let body = if path == "-" {
         stdin()
     } else {
@@ -157,6 +164,14 @@ fn read_request<T: DeserializeOwned>(
             ))
         })?
     };
+    Ok(body)
+}
+
+fn read_request<T: DeserializeOwned>(
+    path: &str,
+    stdin: &mut dyn FnMut() -> String,
+) -> Result<T, WorkError> {
+    let body = request_text(path, stdin)?;
     serde_json::from_str(&body).map_err(|error| {
         use serde_json::error::Category;
         let location = format!("JSON line {}, column {}", error.line(), error.column());
@@ -269,6 +284,20 @@ fn run_record_command(
     stdin: &mut dyn FnMut() -> String,
 ) -> Result<Output, WorkError> {
     match name {
+        "record" => {
+            let (leaf, args) = sub.subcommand().ok_or_else(|| {
+                WorkError::new(Reason::InvalidRequest, "record needs validate or seal")
+            })?;
+            let body = request_text(required(args, "request")?, stdin)?;
+            match leaf {
+                "validate" => Ok(success(work_flow::record_validate(&body))),
+                "seal" => Ok(work_flow::record_seal(&body).map_or_else(record_failure, success)),
+                _ => Err(WorkError::new(
+                    Reason::InvalidRequest,
+                    "unknown record command",
+                )),
+            }
+        }
         "status" => Ok(success(work_flow::status(&store(sub)?)?)),
         "trace" => Ok(success(work_flow::trace(
             &store(sub)?,

@@ -10,7 +10,7 @@ Agent Work Kit（`agent-work-kit`）提供 Work 與 Tooling 兩個 Skill，協�
 4. **Work：需求修訂**：調整既有需求影響的 TASK 或建立獨立新 TASK，受影響的驗收須重新確認，既有歷史與未受影響的結果保留。
 5. **Tooling：工具規範**：依實際操作選擇並驗證適用的工具政策；由 Host 提供、授權與執行工具。
 
-Work 的正式資料只透過 Work CLI 讀寫，以 Discussion、TASK、Execution、Acceptance 與 Correction 記錄保存；已發布的歷史不可覆寫，錯誤以 Correction 或合法修訂處理。外部檔案由 Host 管理，必要資訊透過 Discussion 保存。Skill CLI 負責依需要載入 Skill 的指令。
+正常業務的正式資料只透過 Work CLI 讀寫，以 Discussion、TASK、Execution、Acceptance 與 Correction 記錄保存；已發布的歷史不可覆寫，錯誤以 Correction 或合法修訂處理。授權的離線資料修復另見第 4 節。外部檔案由 Host 管理，必要資訊透過 Discussion 保存。Skill CLI 負責依需要載入 Skill 的指令。
 
 ## 2. 安裝
 
@@ -39,13 +39,36 @@ Tooling 是獨立的 Skill，不依賴 Work 或 Global Instructions，可以單�
 
 Work 的 Task 按需組合適用技術規範，將必要限制、決策及驗收標準保存至正式 TASK；Execute 以正式 TASK 為依據自主執行、驗證與記錄，不重新載入 Task 技術指令。Work／Skill CLI 保持正式資料與指令來源的既有責任邊界。
 
-## 4. 進一步閱讀
+## 4. 正式紀錄離線修復
+
+Host 僅在取得修復授權、完整備份原始資料並隔離所有寫入後，對副本使用現行契約。以下為單筆 Discussion 的使用例；實際 ID、版本與路徑須取自副本，其他 Record 查詢依 Describe 的現行介面選擇。
+
+```bash
+work record validate --request record.json
+work describe --contract work-discussion
+# Host 依契約與原始證據修改副本 record.json，再反覆驗證
+work record validate --request record.json
+work record seal --request record.json
+# Host 另行保存成功回應的 data（完整 Record Envelope）到隔離副本的正確位置
+work discussion show --root repaired-copy --id disc-1 --version 1
+work discussion history --root repaired-copy --id disc-1
+work status --root repaired-copy
+```
+
+1. Validate 回報單筆結果及 Digest 狀態；不符現行 canonical Digest 不等同舊資料遭竄改。錯誤行列以 envelope 或 record JSON 為基準；無可靠 JSON Pointer 時省略。
+2. Seal 回傳完整正式 Envelope，CLI 外層成功回應的 `data` 才是儲存內容。兩個命令不存取 Store、不修改檔案、不產生批准。
+3. Host 應檢查修復後各必要的 pinned version、實際引用、歷史及原始語意、證據，並經確認及另行授權才替換；無法確認時保留原始備份、不替換或宣稱修復完成。現有查詢不保證全資料集一致性或外部證據真實。
+4. Issue #153 移除 Source：不能僅刪除 `source_ids`、`link_sources` 就宣稱有效的 Discussion/TASK 歷史，也不得捏造 Discussion、使用者確認、證據或版本。缺乏可靠對應時停止該紀錄修復。
+5. 不提供舊版 Parser、自動 Migration 或直接修改正式檔案的命令；正常業務的 Revise/Correction、Preview/Apply、正式歷史與批准保護維持不變。
+
+## 5. 進一步閱讀
 
 1. [AI 維護規範入口](ai-maintainer-instructions/README.md)。
 2. [Skill 架構](ai-maintainer-instructions/skills/architecture.md)。
 3. [Rust 架構](ai-maintainer-instructions/rust/architecture.md)。
 4. [安裝器架構](ai-maintainer-instructions/release/installer-architecture.md)。
 
-## 5. 授權
+## 6. 授權
 
 本專案採用 [PolyForm Noncommercial License 1.0.0](LICENSE)。商業用途需要著作權人另行授權；詳細條款以 [LICENSE](LICENSE) 為準。
+

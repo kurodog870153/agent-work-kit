@@ -42,7 +42,7 @@ fn require_unique_ids(field: &str, ids: &[RecordId]) -> Result<(), WorkError> {
     }
 }
 
-fn check_items(items: &[Item]) -> Result<(), WorkError> {
+pub(crate) fn check_items(items: &[Item]) -> Result<(), WorkError> {
     let mut seen = BTreeSet::new();
     for item in items {
         require("item.id", &item.id)?;
@@ -54,7 +54,10 @@ fn check_items(items: &[Item]) -> Result<(), WorkError> {
     Ok(())
 }
 
-fn check_specification(spec: &TaskSpecification, id: &RecordId) -> Result<(), WorkError> {
+pub(crate) fn check_specification(
+    spec: &TaskSpecification,
+    id: &RecordId,
+) -> Result<(), WorkError> {
     require("title", &spec.title)?;
     require("goal", &spec.goal)?;
     if spec.deliverables.is_empty() || spec.criteria.is_empty() {
@@ -273,6 +276,7 @@ pub fn revise_task(
     }
     let mut impacts = BTreeSet::new();
     for impact in request.reconfirm_requirements {
+        check_requirement_scope(&impact.scope)?;
         let references = previous
             .discussion_refs
             .iter()
@@ -488,12 +492,7 @@ fn attempt_of(request: ExecutionRecordRequest, task_version: u32) -> Result<Atte
         return Err(violation("invalid actual TASK version"));
     }
     let input = request.attempt;
-    require("attempt.id", &input.id)?;
-    require_all("change", &input.changes)?;
-    require_all("anomaly", &input.anomalies)?;
-    require_all("verification", &input.verification)?;
-    require_all("evidence", &input.evidence)?;
-    Ok(Attempt {
+    let attempt = Attempt {
         id: input.id,
         task_version,
         result: input.result,
@@ -501,7 +500,20 @@ fn attempt_of(request: ExecutionRecordRequest, task_version: u32) -> Result<Atte
         anomalies: input.anomalies,
         verification: input.verification,
         evidence: input.evidence,
-    })
+    };
+    check_attempt(&attempt)?;
+    Ok(attempt)
+}
+
+pub(crate) fn check_attempt(attempt: &Attempt) -> Result<(), WorkError> {
+    if attempt.task_version == 0 {
+        return Err(violation("invalid actual TASK version"));
+    }
+    require("attempt.id", &attempt.id)?;
+    require_all("change", &attempt.changes)?;
+    require_all("anomaly", &attempt.anomalies)?;
+    require_all("verification", &attempt.verification)?;
+    require_all("evidence", &attempt.evidence)
 }
 
 /// First version of an Execution, holding its first attempt.
@@ -550,7 +562,6 @@ fn conclusions_of(
     if inputs.is_empty() {
         return Err(violation("at least one conclusion is required"));
     }
-    let mut seen = BTreeSet::new();
     let mut conclusions = Vec::new();
     for input in inputs {
         if !task
@@ -564,13 +575,6 @@ fn conclusions_of(
                 input.criterion_id
             )));
         }
-        if !seen.insert(input.criterion_id.clone()) {
-            return Err(violation(format!(
-                "criterion concluded twice: {}",
-                input.criterion_id
-            )));
-        }
-        require("evidence", &input.evidence)?;
         conclusions.push(TaskConclusion {
             criterion_id: input.criterion_id,
             task_version,
@@ -581,7 +585,132 @@ fn conclusions_of(
             dependency_refs: input.dependency_refs,
         });
     }
+    check_task_conclusion_batch(&task.id, &conclusions)?;
     Ok(conclusions)
+}
+
+pub(crate) fn check_task_conclusion(
+    task_id: &RecordId,
+    conclusion: &TaskConclusion,
+) -> Result<(), WorkError> {
+    require("criterion_id", &conclusion.criterion_id)?;
+    require("evidence", &conclusion.evidence)?;
+    if conclusion.task_version == 0 {
+        return Err(violation("invalid TASK version"));
+    }
+    check_record_refs(
+        &conclusion.correction_refs,
+        work_model::RecordKind::Correction,
+        false,
+        "invalid or duplicate Correction evidence",
+    )?;
+    check_record_refs(
+        &conclusion.dependency_refs,
+        work_model::RecordKind::Task,
+        false,
+        "invalid or duplicate prerequisite evidence",
+    )?;
+    if conclusion
+        .dependency_refs
+        .iter()
+        .any(|reference| &reference.id == task_id)
+    {
+        return Err(violation(
+            "a TASK cannot reference itself as prerequisite evidence",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_task_conclusion_batch(
+    task_id: &RecordId,
+    conclusions: &[TaskConclusion],
+) -> Result<(), WorkError> {
+    let first = conclusions
+        .first()
+        .ok_or_else(|| violation("at least one conclusion is required"))?;
+    let mut seen = BTreeSet::new();
+    for conclusion in conclusions {
+        check_task_conclusion(task_id, conclusion)?;
+        if conclusion.task_version != first.task_version {
+            return Err(violation("a conclusion batch must use one TASK version"));
+        }
+        if !seen.insert(&conclusion.criterion_id) {
+            return Err(violation("criterion concluded twice in one batch"));
+        }
+    }
+    Ok(())
+}
+
+/// Later batches are judged on the latest TASK; equal versions and repeated
+/// criteria across batches are legal. Actual batch boundaries need history.
+pub(crate) fn check_task_conclusion_order(conclusions: &[TaskConclusion]) -> Result<(), WorkError> {
+    if conclusions
+        .windows(2)
+        .any(|pair| pair[0].task_version > pair[1].task_version)
+    {
+        return Err(violation(
+            "TASK Acceptance conclusion versions cannot decrease",
+        ));
+    }
+    Ok(())
+}
+
+/// Shared reference shape; actual existence and approved versions remain Store checks.
+pub fn check_record_refs(
+    references: &[work_model::RecordRef],
+    kind: work_model::RecordKind,
+    unique_version: bool,
+    message: &'static str,
+) -> Result<(), WorkError> {
+    let mut seen = BTreeSet::new();
+    for reference in references {
+        if reference.kind != kind {
+            return Err(violation(message));
+        }
+        if reference.version == 0 {
+            return Err(violation("record reference version starts at 1"));
+        }
+        if kind == work_model::RecordKind::Correction && reference.version != 1 {
+            return Err(violation("Correction references must use version 1"));
+        }
+        if !seen.insert((
+            &reference.id,
+            if unique_version { reference.version } else { 0 },
+        )) {
+            return Err(violation(message));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_requirement_scope(scope: &RequirementScope) -> Result<(), WorkError> {
+    if let RequirementScope::Requirement { requirement_id } = scope {
+        require("requirement_id", requirement_id)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_requirement_conclusion(
+    conclusion: &RequirementConclusion,
+) -> Result<(), WorkError> {
+    require("evidence", &conclusion.evidence)?;
+    check_requirement_scope(&conclusion.scope)?;
+    if conclusion.discussion_version == 0 {
+        return Err(violation("invalid Discussion version"));
+    }
+    check_record_refs(
+        &conclusion.task_refs,
+        work_model::RecordKind::Task,
+        true,
+        "invalid or duplicate TASK reference",
+    )?;
+    check_record_refs(
+        &conclusion.correction_refs,
+        work_model::RecordKind::Correction,
+        false,
+        "invalid or duplicate Correction evidence",
+    )
 }
 
 fn judged_on_latest(task: &TaskRecord, task_version: u32) -> Result<(), WorkError> {
@@ -632,6 +761,7 @@ pub fn append_task_acceptance(
         request.task_version,
         request.conclusions,
     )?);
+    check_task_conclusion_order(&next.conclusions)?;
     Ok(next)
 }
 
@@ -639,12 +769,10 @@ fn requirement_conclusion(
     request: RequirementAcceptanceRecordRequest,
     discussion_version: u32,
 ) -> Result<RequirementConclusion, WorkError> {
-    require("evidence", &request.evidence)?;
-    require_task_refs_unique(&request)?;
     if discussion_version == 0 || discussion_version != request.discussion_version {
         return Err(violation("invalid actual Discussion version"));
     }
-    Ok(RequirementConclusion {
+    let conclusion = RequirementConclusion {
         discussion_version,
         scope: request.scope,
         verdict: request.verdict,
@@ -652,20 +780,9 @@ fn requirement_conclusion(
         origin: request.origin,
         task_refs: request.task_refs,
         correction_refs: request.correction_refs,
-    })
-}
-
-fn require_task_refs_unique(request: &RequirementAcceptanceRecordRequest) -> Result<(), WorkError> {
-    let mut seen = BTreeSet::new();
-    if request
-        .task_refs
-        .iter()
-        .all(|item| seen.insert((item.id.clone(), item.version)))
-    {
-        Ok(())
-    } else {
-        Err(violation("duplicate TASK reference"))
-    }
+    };
+    check_requirement_conclusion(&conclusion)?;
+    Ok(conclusion)
 }
 
 pub fn new_requirement_acceptance(

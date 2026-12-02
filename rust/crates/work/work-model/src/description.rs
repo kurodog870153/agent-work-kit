@@ -422,7 +422,7 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                         ),
                     ),
                 ]),
-                "Use the actual kind, ID and published version of the referenced record, not a guessed ID or version.",
+                "Use the actual kind, ID and published version of the referenced record, not a guessed ID or version. Correction references use version 1.",
             ),
         ),
         (
@@ -1513,7 +1513,7 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                     false,
                     described(
                         array(reference("RecordRef")),
-                        "Use the actual completed prerequisite versions on which this conclusion relied.",
+                        "Use the actual completed prerequisite versions on which this conclusion relied; never reference the owner TASK itself.",
                     ),
                 ),
             ]),
@@ -1740,7 +1740,14 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
                         "Use the actual target TASK ID.",
                     ),
                 ),
-                ("conclusions", true, array(reference("TaskConclusion"))),
+                (
+                    "conclusions",
+                    true,
+                    described(
+                        array(reference("TaskConclusion")),
+                        "Oldest first, with nondecreasing TASK versions. The first batch uses one TASK version and unique criterion IDs; later batches may repeat criteria.",
+                    ),
+                ),
             ]),
         ),
         (
@@ -1849,7 +1856,125 @@ fn definitions() -> BTreeMap<String, SchemaNode> {
 /// Every public contract of the Work CLI.
 pub fn contract_records() -> Vec<ContractRecord> {
     let definitions = definitions();
-    vec![
+    let formal_records = [
+        (crate::DISCUSSION_SCHEMA, "DiscussionRecord"),
+        (crate::CORRECTION_SCHEMA, "CorrectionRecord"),
+        (crate::TASK_SCHEMA, "TaskRecord"),
+        (crate::EXECUTION_SCHEMA, "ExecutionRecord"),
+        (crate::TASK_ACCEPTANCE_SCHEMA, "TaskAcceptanceRecord"),
+        (
+            crate::REQUIREMENT_ACCEPTANCE_SCHEMA,
+            "RequirementAcceptanceRecord",
+        ),
+    ];
+    let record_union = || SchemaNode::Branch {
+        // Scaffold's branch selector resolves a direct object constant, not a
+        // Reference alternative. Reuse the same owned schema definitions.
+        alternatives: formal_records
+            .iter()
+            .map(|(_, name)| definitions[*name].clone())
+            .collect(),
+    };
+    let mut contracts = vec![
+        record(
+            crate::RECORD_REPAIR_REQUEST,
+            ContractKind::SemanticRequest,
+            vec![
+                (
+                    "digest",
+                    FieldType::String,
+                    false,
+                    false,
+                    scalar(
+                        FieldType::String,
+                        "Optional previous digest; not an approval.",
+                    ),
+                ),
+                ("record", FieldType::Object, true, false, record_union()),
+            ],
+            &definitions,
+        ),
+        record(
+            crate::RECORD_VALIDATE_RESPONSE,
+            ContractKind::Response,
+            vec![
+                (
+                    "valid",
+                    FieldType::Boolean,
+                    true,
+                    false,
+                    scalar(FieldType::Boolean, "Single-record validity only."),
+                ),
+                (
+                    "digest_status",
+                    FieldType::String,
+                    true,
+                    false,
+                    SchemaNode::Branch {
+                        alternatives: ["valid", "mismatch", "missing", "not_checked"]
+                            .into_iter()
+                            .map(constant)
+                            .collect(),
+                    },
+                ),
+                (
+                    "error",
+                    FieldType::Object,
+                    false,
+                    false,
+                    object(vec![
+                        (
+                            "code",
+                            true,
+                            SchemaNode::Branch {
+                                alternatives: [
+                                    "invalid_json",
+                                    "missing_field",
+                                    "unknown_field",
+                                    "duplicate_field",
+                                    "invalid_type",
+                                    "unsupported_schema",
+                                    "rule_violation",
+                                    "invalid_record",
+                                ]
+                                .into_iter()
+                                .map(constant)
+                                .collect(),
+                            },
+                        ),
+                        (
+                            "path",
+                            false,
+                            scalar(
+                                FieldType::String,
+                                "RFC 6901 JSON Pointer, if reliably known.",
+                            ),
+                        ),
+                        (
+                            "message",
+                            true,
+                            scalar(FieldType::String, "First validation error."),
+                        ),
+                    ]),
+                ),
+            ],
+            &definitions,
+        ),
+        record(
+            crate::RECORD_SEAL_RESPONSE,
+            ContractKind::Response,
+            vec![
+                (
+                    "digest",
+                    FieldType::String,
+                    true,
+                    false,
+                    scalar(FieldType::String, "SHA-256 of canonical record text."),
+                ),
+                ("record", FieldType::Object, true, false, record_union()),
+            ],
+            &definitions,
+        ),
         record(
             "work-error-response",
             ContractKind::Envelope,
@@ -3548,5 +3673,23 @@ pub fn contract_records() -> Vec<ContractRecord> {
             ],
             &definitions,
         ),
-    ]
+    ];
+    for (schema, name) in formal_records {
+        contracts.push(record(
+            schema,
+            ContractKind::Artifact,
+            vec![
+                (
+                    "digest",
+                    FieldType::String,
+                    true,
+                    false,
+                    scalar(FieldType::String, "SHA-256 of canonical record text."),
+                ),
+                ("record", FieldType::Object, true, false, reference(name)),
+            ],
+            &definitions,
+        ));
+    }
+    contracts
 }

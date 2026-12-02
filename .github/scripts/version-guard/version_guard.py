@@ -104,28 +104,13 @@ def validate_lock(root, manifest):
 
 
 def baseline_version(root, base_ref):
-    result = subprocess.run(
+    return subprocess.run(
         ["git", "show", f"{base_ref}:VERSION"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode == 0:
-        return result.stdout
-    if not (
-        "path 'VERSION' does not exist" in result.stderr
-        or "path 'VERSION' exists on disk, but not in" in result.stderr
-    ):
-        raise subprocess.CalledProcessError(result.returncode, result.args, stderr=result.stderr)
-    # The first migration PR compares against main's former version source.
-    manifest = subprocess.run(
-        ["git", "show", f"{base_ref}:rust/Cargo.toml"],
         cwd=root,
         check=True,
         capture_output=True,
         text=True,
     ).stdout
-    return workspace_version(tomllib.loads(manifest))
 
 
 def main():

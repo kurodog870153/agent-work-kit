@@ -19,18 +19,6 @@ class VersionGuardTests(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ["git", "show", "main:VERSION"])
 
-    def test_baseline_migrates_from_cargo(self):
-        old = Mock(returncode=0, stdout='[workspace.package]\nversion = "1.0.0"\n')
-        for message in (
-            "fatal: path 'VERSION' does not exist in 'main'",
-            "fatal: path 'VERSION' exists on disk, but not in 'main'",
-        ):
-            with self.subTest(message=message):
-                missing = Mock(returncode=128, stderr=message)
-                with patch.object(guard.subprocess, "run", side_effect=[missing, old]) as run:
-                    self.assertEqual(guard.baseline_version(Path("."), "main"), "1.0.0")
-                self.assertEqual(run.call_args_list[1].args[0], ["git", "show", "main:rust/Cargo.toml"])
-
     def test_semver_ordering(self):
         for newer, older in [
             ("0.10.0", "0.9.9"),
