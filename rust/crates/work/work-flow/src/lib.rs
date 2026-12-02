@@ -3,7 +3,9 @@
 //! Flow composes Feature use cases behind typed requests and responses. The
 //! public contracts belong to `work-model`, the command tree to `work-cli`.
 
+mod repair;
 mod run;
+pub use repair::{record_seal, record_validate};
 pub use run::{
     correction_apply, correction_list, correction_preview, discussion_create, discussion_history,
     discussion_item, discussion_progress, discussion_round, discussion_show, execution_record,

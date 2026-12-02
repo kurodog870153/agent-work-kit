@@ -8,7 +8,7 @@ use work_model::{
     RequirementState, ReviewedDependencies, StateTarget, TaskAcceptanceRecord, TaskRecord,
     TaskStatus, Verdict, WorkError,
 };
-use work_operations::scoped_requirement_state;
+use work_operations::{check_record_refs, scoped_requirement_state};
 
 use super::{acceptance_of_task, only, prerequisite_conditions, states_at, task_history};
 use crate::port::RecordStore;
@@ -263,15 +263,14 @@ pub(super) fn dependency_evidence(
                 .push(only(RecordKind::Task, &current.id, Some(current.version)));
         }
     }
-    let mut seen = BTreeSet::new();
+    check_record_refs(
+        references,
+        RecordKind::Task,
+        false,
+        "invalid or duplicate prerequisite evidence",
+    )?;
     let mut valid = true;
     for reference in references {
-        if reference.kind != RecordKind::Task || !seen.insert(&reference.id) {
-            return Err(WorkError::new(
-                Reason::RuleViolation,
-                "invalid or duplicate prerequisite evidence",
-            ));
-        }
         let Some(history) = histories.get(&reference.id) else {
             if writing {
                 return Err(WorkError::new(

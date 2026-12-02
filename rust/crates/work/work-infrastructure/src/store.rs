@@ -9,16 +9,14 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
 
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use work_feature::{Precondition, RecordStore, StoredRecord};
 use work_model::{
     CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, DISCUSSION_SCHEMA,
-    EXECUTION_SCHEMA, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordEnvelope, RecordId, RecordKind,
-    RecordRef, ReviewedDependencies, TASK_ACCEPTANCE_SCHEMA, TASK_PREVIEW_FILE_SCHEMA, TASK_SCHEMA,
+    EXECUTION_SCHEMA, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordId, RecordKind, RecordRef,
+    ReviewedDependencies, TASK_ACCEPTANCE_SCHEMA, TASK_PREVIEW_FILE_SCHEMA, TASK_SCHEMA,
     TaskPreview, TaskPreviewEnvelope, WorkError,
 };
-use work_operations::{approval_digest, decode, digest, encode};
+use work_operations::{approval_digest, decode, encode, seal, unseal};
 
 const LOCK_FILE: &str = "lock";
 const RECORDS: &str = "records";
@@ -49,24 +47,6 @@ pub struct FsStore {
 
 fn storage(error: &std::io::Error, context: &str) -> WorkError {
     WorkError::new(Reason::StorageFailure, format!("{context}: {error}"))
-}
-
-/// Encode a record into its envelope text with the digest of its canonical text.
-fn seal<T: Serialize>(record: &T) -> Result<String, WorkError> {
-    let digest = digest(encode(record)?.as_bytes());
-    encode(&RecordEnvelope { digest, record })
-}
-
-/// Decode an envelope and recompute the digest; a mismatch is an invalid record.
-fn unseal<T: Serialize + DeserializeOwned>(text: &str) -> Result<T, WorkError> {
-    let envelope: RecordEnvelope<T> = decode(text)?;
-    if digest(encode(&envelope.record)?.as_bytes()) != envelope.digest {
-        return Err(WorkError::new(
-            Reason::InvalidRecord,
-            "record content does not match its stored digest",
-        ));
-    }
-    Ok(envelope.record)
 }
 
 // Never follow an existing alias or accept the wrong entry type inside the

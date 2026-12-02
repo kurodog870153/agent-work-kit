@@ -4,6 +4,8 @@
 //! port declared in this crate.
 
 mod port;
+mod repair;
+pub use repair::{seal_record, validate_record};
 mod task;
 mod usecase;
 

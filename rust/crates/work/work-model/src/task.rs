@@ -49,6 +49,7 @@ pub enum TaskStatus {
 pub struct Revision {
     pub reason: String,
     pub affected_criteria: Vec<String>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub reconfirm_requirements: Vec<RequirementImpact>,
 }
 
@@ -75,14 +76,19 @@ pub struct DiscussionRef {
 pub struct TaskSpecification {
     pub title: String,
     pub goal: String,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub discussion_refs: Vec<DiscussionRef>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub deliverables: Vec<Item>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub constraints: Vec<Item>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub decisions: Vec<Item>,
     #[serde(default)]
     pub dependencies: Vec<RecordId>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub criteria: Vec<Criterion>,
 }
 
@@ -92,11 +98,14 @@ pub struct TaskRecord {
     pub schema: String,
     pub id: RecordId,
     pub version: u32,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub specification: TaskSpecification,
     pub status: TaskStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::serde_object::optional")]
     pub revision: Option<Revision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::serde_object::optional")]
     pub retirement: Option<Retirement>,
 }
 
@@ -165,6 +174,7 @@ pub struct ExecutionRecord {
     pub id: RecordId,
     pub version: u32,
     pub task_id: RecordId,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub attempts: Vec<Attempt>,
 }
 
@@ -198,11 +208,14 @@ pub struct TaskConclusion {
     pub task_version: u32,
     pub verdict: Verdict,
     pub evidence: String,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub origin: Origin,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub correction_refs: Vec<RecordRef>,
     /// Exact prerequisite results this individual conclusion relies on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub dependency_refs: Vec<RecordRef>,
 }
 
@@ -214,6 +227,7 @@ pub struct TaskAcceptanceRecord {
     pub id: RecordId,
     pub version: u32,
     pub task_id: RecordId,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub conclusions: Vec<TaskConclusion>,
 }
 
@@ -230,6 +244,7 @@ pub enum RequirementScope {
 #[serde(deny_unknown_fields)]
 pub struct RequirementImpact {
     pub discussion_id: RecordId,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub scope: RequirementScope,
 }
 
@@ -238,14 +253,18 @@ pub struct RequirementImpact {
 #[serde(deny_unknown_fields)]
 pub struct RequirementConclusion {
     pub discussion_version: u32,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub scope: RequirementScope,
     pub verdict: Verdict,
     pub evidence: String,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub origin: Origin,
     /// TASK versions the conclusion was judged against.
     #[serde(default)]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub task_refs: Vec<RecordRef>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub correction_refs: Vec<RecordRef>,
 }
 
@@ -256,6 +275,7 @@ pub struct RequirementAcceptanceRecord {
     pub id: RecordId,
     pub version: u32,
     pub discussion_id: RecordId,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub conclusions: Vec<RequirementConclusion>,
 }
 

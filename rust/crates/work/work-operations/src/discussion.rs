@@ -20,17 +20,7 @@ fn require(field: &'static str, value: &str) -> Result<(), WorkError> {
 
 /// Build an open Discussion; original inputs are never normalised.
 pub fn new_discussion(request: DiscussionCreateRequest) -> Result<DiscussionRecord, WorkError> {
-    if request.requests.is_empty() {
-        return Err(violation("a Discussion needs an original request"));
-    }
-    let mut seen = BTreeSet::new();
-    for input in &request.requests {
-        require("request.id", &input.id)?;
-        require("request.text", &input.text)?;
-        if !seen.insert(&input.id) {
-            return Err(violation("duplicate request ID"));
-        }
-    }
+    check_requests(&request.requests)?;
     Ok(DiscussionRecord {
         schema: DISCUSSION_SCHEMA.to_owned(),
         id: request.id,
@@ -49,6 +39,21 @@ pub fn new_discussion(request: DiscussionCreateRequest) -> Result<DiscussionReco
     })
 }
 
+pub(crate) fn check_requests(requests: &[work_model::RequirementInput]) -> Result<(), WorkError> {
+    if requests.is_empty() {
+        return Err(violation("a Discussion needs an original request"));
+    }
+    let mut seen = BTreeSet::new();
+    for input in requests {
+        require("request.id", &input.id)?;
+        require("request.text", &input.text)?;
+        if !seen.insert(&input.id) {
+            return Err(violation("duplicate request ID"));
+        }
+    }
+    Ok(())
+}
+
 pub fn outstanding_question(record: &DiscussionRecord) -> Option<&Question> {
     record
         .questions
@@ -57,13 +62,17 @@ pub fn outstanding_question(record: &DiscussionRecord) -> Option<&Question> {
 }
 
 fn check_question(question: &Question, existing: &[Question]) -> Result<(), WorkError> {
-    require("question.id", &question.id)?;
-    require("question.text", &question.text)?;
     if question.answer.is_some() || existing.iter().any(|item| item.id == question.id) {
         return Err(violation(
             "a new question must have an unused ID and no answer",
         ));
     }
+    check_question_shape(question)
+}
+
+pub(crate) fn check_question_shape(question: &Question) -> Result<(), WorkError> {
+    require("question.id", &question.id)?;
+    require("question.text", &question.text)?;
     let mut ids = BTreeSet::new();
     for option in &question.options {
         require("option.id", &option.id)?;
@@ -131,13 +140,19 @@ pub(crate) fn change_items<T: PartialEq>(
     Ok(targets)
 }
 
-fn check_evidence(
+pub(crate) fn check_evidence(
     record: &DiscussionRecord,
     targets: &BTreeSet<StateTarget>,
     evidence: &[RoundEvidence],
 ) -> Result<(), WorkError> {
     let mut seen = BTreeSet::new();
     for entry in evidence {
+        match &entry.target {
+            StateTarget::Goal => {}
+            StateTarget::Requirement { id }
+            | StateTarget::Constraint { id }
+            | StateTarget::Decision { id } => require("round_evidence.target.id", id)?,
+        }
         if !targets.contains(&entry.target)
             || !seen.insert(entry.target.clone())
             || entry.confirmed_by.is_empty()
@@ -162,6 +177,63 @@ fn check_evidence(
     }
     if &seen != targets {
         return Err(violation("missing evidence for an effective state change"));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_answer(
+    question: &Question,
+    requests: &[work_model::RequirementInput],
+    answer: &Answer,
+) -> Result<(), WorkError> {
+    if let Some(option) = &answer.option_id
+        && !question.options.iter().any(|item| &item.id == option)
+    {
+        return Err(violation("answer option does not belong to the question"));
+    }
+    if answer.text.is_some() && answer.request_id.is_some() {
+        return Err(violation(
+            "answer text and original request reference are mutually exclusive",
+        ));
+    }
+    if let Some(text) = &answer.text {
+        require("answer.text", text)?;
+    }
+    if let Some(id) = &answer.request_id
+        && !requests.iter().any(|input| &input.id == id)
+    {
+        return Err(violation("answer refers to an unknown original request"));
+    }
+    if answer.option_id.is_none() && answer.text.is_none() && answer.request_id.is_none() {
+        return Err(violation(
+            "an answer needs an option, text or original request",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_close(record: &DiscussionRecord) -> Result<(), WorkError> {
+    if outstanding_question(record).is_some()
+        || record.pending.iter().any(|item| !item.resolved)
+        || !record.open_request_ids.is_empty()
+    {
+        return Err(violation(
+            "cannot close with unanswered questions, pending items or open requests",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_deferrals(state: &work_model::CurrentState) -> Result<(), WorkError> {
+    for decision in &state.decisions {
+        let mut ids = BTreeSet::new();
+        for id in &decision.deferred_requirement_ids {
+            if !ids.insert(id) || !state.requirements.iter().any(|item| &item.id == id) {
+                return Err(violation(
+                    "deferral must name distinct effective requirements",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -220,34 +292,13 @@ pub fn apply_round(
         if question.answer.is_some() {
             return Err(violation("question already answered"));
         }
-        if let Some(option) = &answer.option_id
-            && !question.options.iter().any(|item| &item.id == option)
-        {
-            return Err(violation("answer option does not belong to the question"));
-        }
-        if answer.text.is_some() && answer.request_id.is_some() {
-            return Err(violation(
-                "answer text and original request reference are mutually exclusive",
-            ));
-        }
-        if let Some(text) = &answer.text {
-            require("answer.text", text)?;
-        }
-        if let Some(id) = &answer.request_id
-            && !next.requests.iter().any(|input| &input.id == id)
-        {
-            return Err(violation("answer refers to an unknown original request"));
-        }
-        if answer.option_id.is_none() && answer.text.is_none() && answer.request_id.is_none() {
-            return Err(violation(
-                "an answer needs an option, text or original request",
-            ));
-        }
-        question.answer = Some(Answer {
+        let answer = Answer {
             option_id: answer.option_id,
             text: answer.text,
             request_id: answer.request_id,
-        });
+        };
+        check_answer(question, &next.requests, &answer)?;
+        question.answer = Some(answer);
     }
 
     let changes = request.changes;
@@ -298,22 +349,7 @@ pub fn apply_round(
     )? {
         targets.insert(StateTarget::Decision { id });
     }
-    for decision in &next.current_state.decisions {
-        let mut ids = BTreeSet::new();
-        for id in &decision.deferred_requirement_ids {
-            if !ids.insert(id)
-                || !next
-                    .current_state
-                    .requirements
-                    .iter()
-                    .any(|item| &item.id == id)
-            {
-                return Err(violation(
-                    "deferral must name distinct effective requirements",
-                ));
-            }
-        }
-    }
+    check_deferrals(&next.current_state)?;
     check_evidence(&next, &targets, &request.round_evidence)?;
     next.round_evidence = request.round_evidence;
 
@@ -356,14 +392,7 @@ pub fn apply_round(
         next.questions.push(question);
     }
     if request.close {
-        if outstanding_question(&next).is_some()
-            || next.pending.iter().any(|item| !item.resolved)
-            || !next.open_request_ids.is_empty()
-        {
-            return Err(violation(
-                "cannot close with unanswered questions, pending items or open requests",
-            ));
-        }
+        check_close(&next)?;
         next.status = DiscussionStatus::Closed;
     }
     let mut unchanged = next.clone();

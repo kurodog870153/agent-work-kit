@@ -503,5 +503,219 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
         )],
         &[],
     );
+    let stored_examples = [
+        (
+            "work-discussion",
+            "3b29eb7d520eec8f44d95e82021d7580644762a1bf523a06069f937b441e0f2d",
+            object(vec![
+                ("schema", text("work-discussion")),
+                ("id", text("disc-1")),
+                ("version", ContractValue::Integer(1)),
+                ("status", text("open")),
+                (
+                    "requests",
+                    ContractValue::Array(vec![object(vec![
+                        ("id", text("R01")),
+                        ("text", text("  Original request\n")),
+                    ])]),
+                ),
+                (
+                    "current_state",
+                    object(vec![
+                        ("goal", text("")),
+                        ("requirements", ContractValue::Array(Vec::new())),
+                        ("constraints", ContractValue::Array(Vec::new())),
+                        ("decisions", ContractValue::Array(Vec::new())),
+                    ]),
+                ),
+                ("open_request_ids", ContractValue::Array(vec![text("R01")])),
+                ("questions", ContractValue::Array(Vec::new())),
+                ("pending", ContractValue::Array(Vec::new())),
+                ("round_evidence", ContractValue::Array(Vec::new())),
+            ]),
+        ),
+        (
+            "work-correction",
+            "25f250b847ff06129f61eccfa6c1a41ee0105f8128cc6232b91e2cf28346789b",
+            object(vec![
+                ("schema", text("work-correction")),
+                ("id", text("cor-1")),
+                ("version", ContractValue::Integer(1)),
+                (
+                    "target",
+                    object(vec![
+                        ("kind", text("discussion")),
+                        ("id", text("disc-1")),
+                        ("version", ContractValue::Integer(1)),
+                    ]),
+                ),
+                ("statement", text("Correct evidence.")),
+                ("reason", text("Typo.")),
+                ("origin", object(vec![("source", text("user"))])),
+            ]),
+        ),
+        (
+            "work-task",
+            "5bbe3f87f673633a9f9d45e9a4a1c8a74bd89a7deb34a907dafcc53790e56859",
+            object(vec![
+                ("schema", text("work-task")),
+                ("id", text("task-1")),
+                ("version", ContractValue::Integer(1)),
+                (
+                    "specification",
+                    object(vec![
+                        ("title", text("Report")),
+                        ("goal", text("Export report")),
+                        (
+                            "discussion_refs",
+                            ContractValue::Array(vec![object(vec![
+                                ("id", text("disc-1")),
+                                ("version", ContractValue::Integer(1)),
+                                ("requirements", ContractValue::Array(Vec::new())),
+                                ("constraints", ContractValue::Array(Vec::new())),
+                                ("decisions", ContractValue::Array(Vec::new())),
+                            ])]),
+                        ),
+                        (
+                            "deliverables",
+                            ContractValue::Array(vec![object(vec![
+                                ("id", text("d1")),
+                                ("text", text("PDF")),
+                            ])]),
+                        ),
+                        ("constraints", ContractValue::Array(Vec::new())),
+                        ("decisions", ContractValue::Array(Vec::new())),
+                        ("dependencies", ContractValue::Array(Vec::new())),
+                        (
+                            "criteria",
+                            ContractValue::Array(vec![object(vec![
+                                ("id", text("c1")),
+                                ("text", text("PDF opens")),
+                                ("deliverable_ids", ContractValue::Array(vec![text("d1")])),
+                            ])]),
+                        ),
+                    ]),
+                ),
+                ("status", text("open")),
+            ]),
+        ),
+        (
+            "work-execution",
+            "275535f2a3b793a14908c3fde7c45f72b798e2ee2215a8b3b4d91c889bde2d28",
+            object(vec![
+                ("schema", text("work-execution")),
+                ("id", text("exec-1")),
+                ("version", ContractValue::Integer(1)),
+                ("task_id", text("task-1")),
+                (
+                    "attempts",
+                    ContractValue::Array(vec![object(vec![
+                        ("id", text("a1")),
+                        ("task_version", ContractValue::Integer(1)),
+                        ("result", text("succeeded")),
+                        ("changes", ContractValue::Array(Vec::new())),
+                        ("anomalies", ContractValue::Array(Vec::new())),
+                        ("verification", ContractValue::Array(Vec::new())),
+                        ("evidence", ContractValue::Array(Vec::new())),
+                    ])]),
+                ),
+            ]),
+        ),
+        (
+            "work-task-acceptance",
+            "1b4abb1de263aa616bde52fd8bfbf3567c5d231244b36d4e521157c644e7118b",
+            object(vec![
+                ("schema", text("work-task-acceptance")),
+                ("id", text("ta-1")),
+                ("version", ContractValue::Integer(1)),
+                ("task_id", text("task-1")),
+                (
+                    "conclusions",
+                    ContractValue::Array(vec![object(vec![
+                        ("criterion_id", text("c1")),
+                        ("task_version", ContractValue::Integer(1)),
+                        ("verdict", text("passed")),
+                        ("evidence", text("PDF opens.")),
+                        ("origin", object(vec![("source", text("user"))])),
+                        ("correction_refs", ContractValue::Array(Vec::new())),
+                    ])]),
+                ),
+            ]),
+        ),
+        (
+            "work-requirement-acceptance",
+            "fabdfaaa471db4b2d3c513fabcc869a77e32c36ce074ba7517e2f43683cdd9c3",
+            object(vec![
+                ("schema", text("work-requirement-acceptance")),
+                ("id", text("ra-1")),
+                ("version", ContractValue::Integer(1)),
+                ("discussion_id", text("disc-1")),
+                (
+                    "conclusions",
+                    ContractValue::Array(vec![object(vec![
+                        ("discussion_version", ContractValue::Integer(1)),
+                        ("scope", object(vec![("kind", text("discussion"))])),
+                        ("verdict", text("passed")),
+                        ("evidence", text("Verified.")),
+                        ("origin", object(vec![("source", text("user"))])),
+                        ("task_refs", ContractValue::Array(Vec::new())),
+                        ("correction_refs", ContractValue::Array(Vec::new())),
+                    ])]),
+                ),
+            ]),
+        ),
+    ];
+    let mut repair = BTreeMap::new();
+    let mut sealed = BTreeMap::new();
+    for (schema, hash, formal_record) in stored_examples {
+        let envelope = object(vec![
+            ("digest", text(hash)),
+            ("record", formal_record.clone()),
+        ]);
+        examples.insert(
+            schema.to_owned(),
+            BTreeMap::from([(
+                "default".to_owned(),
+                Example {
+                    valid: true,
+                    example: envelope.clone(),
+                },
+            )]),
+        );
+        let scenario = if schema == crate::DISCUSSION_SCHEMA {
+            "default"
+        } else {
+            schema
+        };
+        repair.insert(
+            scenario.to_owned(),
+            Example {
+                valid: true,
+                example: object(vec![("record", formal_record)]),
+            },
+        );
+        sealed.insert(
+            scenario.to_owned(),
+            Example {
+                valid: true,
+                example: envelope,
+            },
+        );
+    }
+    examples.insert(crate::RECORD_REPAIR_REQUEST.to_owned(), repair);
+    examples.insert(crate::RECORD_SEAL_RESPONSE.to_owned(), sealed);
+    examples.insert(
+        crate::RECORD_VALIDATE_RESPONSE.to_owned(),
+        BTreeMap::from([(
+            "default".to_owned(),
+            Example {
+                valid: true,
+                example: object(vec![
+                    ("valid", ContractValue::Boolean(true)),
+                    ("digest_status", text("missing")),
+                ]),
+            },
+        )]),
+    );
     examples
 }

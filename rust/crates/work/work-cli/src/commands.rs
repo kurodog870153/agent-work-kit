@@ -89,6 +89,10 @@ fn leaf(
     node.request_contract = request.map(str::to_owned);
     node.response_contract = Some(response.to_owned());
     let (preconditions, side_effects) = match request {
+        Some(work_model::RECORD_REPAIR_REQUEST) => (
+            "Use the current record schema and an envelope with optional old digest; single-record checks do not validate actual history or approval.",
+            "No store or filesystem writes; return data only.",
+        ),
         Some(DISCUSSION_CREATE_SCHEMA) => (
             "Use a new Discussion ID and at least one non-blank original request with unique IDs.",
             "Publish a Discussion version.",
@@ -185,6 +189,26 @@ fn commands() -> CommandNode {
 
     let mut root = command("work", "Work formal record manager.", Vec::new());
     root.children = vec![
+        group(
+            "record",
+            "Validate and seal a single current formal record without a store.",
+            vec![
+                leaf(
+                    "validate",
+                    "Check current record rules and report digest status.",
+                    vec![request_argument()],
+                    Some(work_model::RECORD_REPAIR_REQUEST),
+                    work_model::RECORD_VALIDATE_RESPONSE,
+                ),
+                leaf(
+                    "seal",
+                    "Validate and return a complete envelope with a regenerated integrity digest.",
+                    vec![request_argument()],
+                    Some(work_model::RECORD_REPAIR_REQUEST),
+                    work_model::RECORD_SEAL_RESPONSE,
+                ),
+            ],
+        ),
         group(
             "discussion",
             "Requirement discussion records.",

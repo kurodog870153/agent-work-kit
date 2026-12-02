@@ -531,3 +531,48 @@ fn revision_cannot_remove_last_discussion_reference() {
         Reason::RuleViolation
     );
 }
+
+#[test]
+fn acceptance_write_rules_share_reference_and_version_order_validation() {
+    let task = new_task(create()).unwrap();
+    let mut item = conclusion("c1", Verdict::Passed);
+    item.correction_refs.push(RecordRef {
+        kind: RecordKind::Correction,
+        id: id("cor1"),
+        version: 2,
+    });
+    let mut request = TaskAcceptanceRecordRequest {
+        schema: String::new(),
+        id: id("a1"),
+        task_id: task.id.clone(),
+        task_version: task.version,
+        expected_version: None,
+        conclusions: vec![item],
+    };
+    assert!(new_task_acceptance(request.clone(), &task).is_err());
+    request.conclusions[0].correction_refs[0].version = 1;
+    request.conclusions[0].dependency_refs.push(RecordRef {
+        kind: RecordKind::Task,
+        id: task.id.clone(),
+        version: 1,
+    });
+    assert!(new_task_acceptance(request.clone(), &task).is_err());
+    request.conclusions[0].dependency_refs[0].id = id("other-task");
+    request.conclusions[0].dependency_refs[0].version = 0;
+    assert!(new_task_acceptance(request.clone(), &task).is_err());
+    request.conclusions[0].dependency_refs[0].version = 1;
+    let mut record = new_task_acceptance(request.clone(), &task).unwrap();
+
+    request.expected_version = Some(1);
+    let repeated = append_task_acceptance(&record, request.clone(), 1, &task).unwrap();
+    assert_eq!(repeated.conclusions.len(), 2);
+
+    let mut revision = revise(1);
+    revision.changes.goal = Some("updated goal".to_owned());
+    let newer = revise_task(&task, revision, std::slice::from_ref(&task)).unwrap();
+    request.task_version = newer.version;
+    record = append_task_acceptance(&record, request.clone(), 1, &newer).unwrap();
+    request.expected_version = Some(2);
+    request.task_version = task.version;
+    assert!(append_task_acceptance(&record, request, 2, &task).is_err());
+}

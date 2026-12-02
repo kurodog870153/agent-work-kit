@@ -845,6 +845,71 @@ def correction_preview(work, root, evidence):
     evidence["host_correction_preview"] = True
 
 
+def record_repair_scenario(work, scratch, evidence):
+    """Reject incompatible data, repair a copy, and read back only a Host-published envelope."""
+    start = len(work.calls)
+    original = declared_example(work, "work record validate")
+    original["digest"] = "old-digest"
+    original["record"]["source_ids"] = ["obsolete"]
+    path = scratch / "repair-input.json"
+    path.write_text(request(**original), encoding="utf-8")
+    before = path.read_bytes()
+    formal_root = scratch / ".work"
+    check(not formal_root.exists(), "repair scenario must begin without a formal store")
+    invalid = work.ok("record", "validate", "--request", path)
+    check(not invalid["valid"] and invalid["digest_status"] == "not_checked",
+          "incompatible record accepted")
+    check(invalid["error"]["code"] == "unknown_field", invalid)
+    work.reject("unknown_field", "record", "seal", "--request", path)
+    current = copy.deepcopy(original)
+    del current["record"]["source_ids"]
+    contract = work.ok("describe", "--contract", current["record"]["schema"])
+    check(contract["contract_id"] == current["record"]["schema"], "missing stored contract")
+    valid = work.ok("record", "validate", "--request", "-", stdin=request(**current))
+    check(valid["valid"] and valid["digest_status"] == "mismatch", valid)
+    envelope = work.ok("record", "seal", "--request", "-", stdin=request(**current))
+    check(envelope["record"] == current["record"] and envelope["digest"] != current["digest"],
+          "Seal changed the original record or did not regenerate the digest")
+    validated = work.ok("record", "validate", "--request", "-", stdin=request(**envelope))
+    check(validated["valid"] and validated["digest_status"] == "valid", validated)
+    check(path.read_bytes() == before and not formal_root.exists(),
+          "repair command modified the original input or initialized a formal store")
+
+    # The test Host explicitly writes a separate, isolated copy, not the tool.
+    repaired_root = scratch / "repaired-copy"
+    target = repaired_root / "records" / "discussion" / current["record"]["id"] / "v0001.json"
+    target.parent.mkdir(parents=True)
+    target.write_text(json.dumps(envelope, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    saved = target.read_bytes()
+    shown = work.ok("discussion", "show", "--root", repaired_root, "--id", current["record"]["id"])
+    check(shown["record"] == envelope["record"], "normal reader could not read the sealed record")
+    def snapshot(directory):
+        return {item.relative_to(directory).as_posix(): item.read_bytes() if item.is_file() else None
+                for item in directory.rglob("*")}
+
+    before_tree = snapshot(repaired_root)
+    work.ok("record", "validate", "--request", target)
+    work.ok("record", "seal", "--request", target)
+    work.ok("record", "validate", "--request", path)
+    work.reject("unknown_field", "record", "seal", "--request", path)
+    check(snapshot(repaired_root) == before_tree and target.read_bytes() == saved
+          and path.read_bytes() == before and not formal_root.exists(),
+          "repair operation modified the published copy or original")
+    evidence["host_record_repair"] = {
+        "status": "passed",
+        "scenario": "Current-contract offline record repair",
+        "observed_cli": sorted({f"{command}: exit {code}" for command, code in work.calls[start:]}),
+        "assertions": [
+            "Incompatible field rejected without Store",
+            "Host corrected a copy using the current contract",
+            "Mismatch reported independently and regenerated digest validated",
+            "Strict formal reader accepted the Host-written isolated envelope",
+            "Original input and repaired record unchanged by Validate/Seal",
+        ],
+    }
+    print("[PASS] Host Simulation record repair", file=sys.stderr)
+
+
 def physical(path, directory=False):
     """Check physical files/directories without following a reparse point."""
     try:
@@ -939,6 +1004,7 @@ def run(work_binary=None, skill_binary=None, skills_dir=None, host_skills_dir=No
         cli_contract_smoke(work, skill, evidence)
         skill.ok("validate", "--install", skills_dir)
         on_demand_loading(skill, skills_dir, scratch, evidence)
+        record_repair_scenario(work, scratch, evidence)
         root = str(scratch / ".work")
         capability_boundary_scenarios(work, skill, skills_dir, root, evidence)
 

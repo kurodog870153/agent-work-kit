@@ -1119,3 +1119,60 @@ fn request_text_constraint_matches_domain_validation() {
     assert_eq!(reason(&output), "invalid_request");
     assert!(output.stdout.contains("request.text"));
 }
+
+#[test]
+fn record_repair_contract_examples_and_read_only_boundary() {
+    let registry = registry().unwrap();
+    for schema in [
+        "work-discussion",
+        "work-correction",
+        "work-task",
+        "work-execution",
+        "work-task-acceptance",
+        "work-requirement-acceptance",
+    ] {
+        let example = &registry.example(schema, "default").unwrap().example;
+        let input = serde_json::to_string(example).unwrap();
+        let validated = run_stdin(&["record", "validate", "--request", "-"], &input);
+        assert!(
+            ok(&validated).contains("\"digest_status\": \"valid\""),
+            "{schema}: {}",
+            validated.stdout
+        );
+        let sealed = run_stdin(&["record", "seal", "--request", "-"], &input);
+        assert!(ok(&sealed).contains("\"digest\":"));
+        assert!(ok(&run(&["describe", "--contract", schema])).contains(schema));
+        let branch = format!("/record={schema}");
+        let scaffold = run(&[
+            "scaffold",
+            "--contract",
+            "work-record-repair-request",
+            "--branch",
+            &branch,
+        ]);
+        assert!(ok(&scaffold).contains(schema));
+        let invalid_version = input.replace("\"version\":1", "\"version\":0");
+        assert_ne!(input, invalid_version);
+        let invalid = run_stdin(&["record", "validate", "--request", "-"], &invalid_version);
+        assert!(ok(&invalid).contains("\"valid\": false"));
+        assert!(ok(&invalid).contains("\"not_checked\""));
+        assert_eq!(
+            run_stdin(&["record", "seal", "--request", "-"], &invalid_version).code,
+            1
+        );
+    }
+    let invalid = r#"{"record":{"schema":"work-source"}}"#;
+    let result = run_stdin(&["record", "validate", "--request", "-"], invalid);
+    assert!(ok(&result).contains("\"valid\": false"));
+    assert!(ok(&result).contains("\"not_checked\""));
+    assert_eq!(
+        run_stdin(&["record", "seal", "--request", "-"], invalid).code,
+        1
+    );
+    for flag in ["--kind", "--root", "--output", "--force"] {
+        assert_eq!(
+            run(&["record", "seal", "--request", "-", flag, "unused"]).code,
+            2
+        );
+    }
+}
