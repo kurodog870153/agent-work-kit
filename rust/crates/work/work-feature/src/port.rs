@@ -3,13 +3,12 @@
 use work_model::{
     CollectionPrecondition, CollectionScope, CorrectionRecord, DiscussionRecord, ExecutionRecord,
     RecordId, RecordKind, RecordRef, RequirementAcceptanceRecord, ReviewedDependencies,
-    SourceRecord, TaskAcceptanceRecord, TaskPreview, TaskPreviewEnvelope, TaskRecord, WorkError,
+    TaskAcceptanceRecord, TaskPreview, TaskPreviewEnvelope, TaskRecord, WorkError,
 };
 
 /// One published version of a record, typed by kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoredRecord {
-    Source(SourceRecord),
     Discussion(DiscussionRecord),
     Correction(CorrectionRecord),
     Task(TaskRecord),
@@ -21,7 +20,6 @@ pub enum StoredRecord {
 macro_rules! each_record {
     ($value:expr, $record:ident => $body:expr) => {
         match $value {
-            StoredRecord::Source($record) => $body,
             StoredRecord::Discussion($record) => $body,
             StoredRecord::Correction($record) => $body,
             StoredRecord::Task($record) => $body,
@@ -35,7 +33,6 @@ macro_rules! each_record {
 impl StoredRecord {
     pub fn kind(&self) -> RecordKind {
         match self {
-            Self::Source(_) => RecordKind::Source,
             Self::Discussion(_) => RecordKind::Discussion,
             Self::Correction(_) => RecordKind::Correction,
             Self::Task(_) => RecordKind::Task,

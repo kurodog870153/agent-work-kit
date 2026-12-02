@@ -1,6 +1,6 @@
 ---
 name: work
-description: Manage formal Work records (Source, Discussion, TASK, Execution, Acceptance, Correction) through the Work CLI. Use for requirement clarification, Host-directed task planning, approved execution, acceptance, revision and retirement.
+description: Manage formal Work records (Discussion, TASK, Execution, Acceptance, Correction) through the Work CLI. Use for requirement clarification, Host-directed task planning, approved execution, acceptance, revision and retirement.
 ---
 
 # Work

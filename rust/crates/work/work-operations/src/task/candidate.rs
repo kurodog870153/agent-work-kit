@@ -59,7 +59,6 @@ fn specification_changes(before: &TaskSpecification, after: &TaskSpecification) 
         decisions: item_changes(&before.decisions, &after.decisions, |item| &item.id),
         dependencies: reference_changes(&before.dependencies, &after.dependencies),
         criteria: item_changes(&before.criteria, &after.criteria, |item| &item.id),
-        source_ids: reference_changes(&before.source_ids, &after.source_ids),
     }
 }
 

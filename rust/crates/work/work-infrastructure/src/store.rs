@@ -15,8 +15,8 @@ use work_feature::{Precondition, RecordStore, StoredRecord};
 use work_model::{
     CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, DISCUSSION_SCHEMA,
     EXECUTION_SCHEMA, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordEnvelope, RecordId, RecordKind,
-    RecordRef, ReviewedDependencies, SOURCE_SCHEMA, SourceRecord, TASK_ACCEPTANCE_SCHEMA,
-    TASK_PREVIEW_FILE_SCHEMA, TASK_SCHEMA, TaskPreview, TaskPreviewEnvelope, WorkError,
+    RecordRef, ReviewedDependencies, TASK_ACCEPTANCE_SCHEMA, TASK_PREVIEW_FILE_SCHEMA, TASK_SCHEMA,
+    TaskPreview, TaskPreviewEnvelope, WorkError,
 };
 use work_operations::{approval_digest, decode, digest, encode};
 
@@ -67,18 +67,6 @@ fn unseal<T: Serialize + DeserializeOwned>(text: &str) -> Result<T, WorkError> {
         ));
     }
     Ok(envelope.record)
-}
-
-/// Check the independent digest and byte count of original Source evidence.
-fn validate_source(record: &SourceRecord) -> Result<(), WorkError> {
-    let bytes = record.content.bytes();
-    if record.content_length != bytes.len() as u64 || record.content_digest != digest(bytes) {
-        return Err(WorkError::new(
-            Reason::InvalidRecord,
-            "Source content length or digest does not match its original bytes",
-        ));
-    }
-    Ok(())
 }
 
 // Never follow an existing alias or accept the wrong entry type inside the
@@ -223,11 +211,6 @@ impl FsStore {
             Err(error) => return Err(storage(&error, "read record")),
         };
         let record = match kind {
-            RecordKind::Source => {
-                let record: SourceRecord = unseal(&text)?;
-                validate_source(&record)?;
-                StoredRecord::Source(record)
-            }
             RecordKind::Discussion => StoredRecord::Discussion(unseal(&text)?),
             RecordKind::Correction => StoredRecord::Correction(unseal(&text)?),
             RecordKind::Task => StoredRecord::Task(unseal(&text)?),
@@ -238,7 +221,6 @@ impl FsStore {
             }
         };
         let expected_schema = match kind {
-            RecordKind::Source => SOURCE_SCHEMA,
             RecordKind::Discussion => DISCUSSION_SCHEMA,
             RecordKind::Correction => CORRECTION_SCHEMA,
             RecordKind::Task => TASK_SCHEMA,
@@ -418,10 +400,6 @@ impl FsStore {
             ));
         }
         let text = match record {
-            StoredRecord::Source(value) => {
-                validate_source(value)?;
-                seal(value)?
-            }
             StoredRecord::Discussion(value) => seal(value)?,
             StoredRecord::Correction(value) => seal(value)?,
             StoredRecord::Task(value) => seal(value)?,

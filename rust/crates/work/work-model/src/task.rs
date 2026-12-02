@@ -69,13 +69,12 @@ pub struct DiscussionRef {
     pub decisions: Vec<String>,
 }
 
-/// Shared delivery specification; no required Discussion ownership.
+/// Shared delivery specification with at least one Discussion reference.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskSpecification {
     pub title: String,
     pub goal: String,
-    #[serde(default)]
     pub discussion_refs: Vec<DiscussionRef>,
     pub deliverables: Vec<Item>,
     #[serde(default)]
@@ -85,8 +84,6 @@ pub struct TaskSpecification {
     #[serde(default)]
     pub dependencies: Vec<RecordId>,
     pub criteria: Vec<Criterion>,
-    #[serde(default)]
-    pub source_ids: Vec<RecordId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,8 +184,6 @@ pub struct ConclusionInput {
     pub evidence: String,
     pub origin: Origin,
     #[serde(default)]
-    pub source_ids: Vec<RecordId>,
-    #[serde(default)]
     pub correction_refs: Vec<RecordRef>,
     /// Exact prerequisite results this individual conclusion relies on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -204,8 +199,6 @@ pub struct TaskConclusion {
     pub verdict: Verdict,
     pub evidence: String,
     pub origin: Origin,
-    #[serde(default)]
-    pub source_ids: Vec<RecordId>,
     #[serde(default)]
     pub correction_refs: Vec<RecordRef>,
     /// Exact prerequisite results this individual conclusion relies on.
@@ -253,8 +246,6 @@ pub struct RequirementConclusion {
     #[serde(default)]
     pub task_refs: Vec<RecordRef>,
     #[serde(default)]
-    pub source_ids: Vec<RecordId>,
-    #[serde(default)]
     pub correction_refs: Vec<RecordRef>,
 }
 
@@ -294,7 +285,6 @@ pub struct TaskChanges {
     pub decisions: ItemChanges<Item>,
     pub dependencies: ReferenceChanges,
     pub criteria: ItemChanges<Criterion>,
-    pub source_ids: ReferenceChanges,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -382,8 +372,6 @@ pub struct RequirementAcceptanceRecordRequest {
     #[serde(default)]
     pub task_refs: Vec<RecordRef>,
     #[serde(default)]
-    pub source_ids: Vec<RecordId>,
-    #[serde(default)]
     pub correction_refs: Vec<RecordRef>,
 }
 
@@ -469,19 +457,18 @@ pub struct TaskTrace {
     pub version: u32,
     pub status: TaskStatus,
     pub discussions: Vec<RecordId>,
-    pub sources: Vec<RecordId>,
     pub executions: Vec<ExecutionTrace>,
     pub acceptance: Option<RecordId>,
     pub criteria: Vec<CriterionState>,
 }
 
-/// Source → Discussion → TASK → Execution → Acceptance links around one record.
+/// Discussion → TASK → Execution → Acceptance links around one record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TraceData {
     pub schema: &'static str,
     pub root: RecordRef,
-    pub sources: Vec<RecordId>,
     pub discussions: Vec<RecordId>,
     pub tasks: Vec<TaskTrace>,
     pub requirement_acceptances: Vec<RecordId>,
+    pub corrections: Vec<RecordRef>,
 }

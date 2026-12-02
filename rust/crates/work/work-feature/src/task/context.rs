@@ -38,7 +38,6 @@ pub struct TaskContextView {
 pub struct RequirementContextView {
     pub discussion: RecordRef,
     pub current_state: CurrentState,
-    pub source_ids: Vec<RecordId>,
     pub acceptance: Option<RecordRef>,
     pub overall: RequirementState,
     pub requirements: Vec<RequirementItemState>,
@@ -118,7 +117,6 @@ fn resolve_discussion(
             .into_iter()
             .filter(|item| reference.decisions.contains(&item.id))
             .collect(),
-        source_ids: pinned.source_ids,
         latest_version,
         direct_changes,
         other_changes,
@@ -234,11 +232,6 @@ pub fn requirement_context(
         .into_iter()
         .map(|record| (record.id.clone(), record))
         .collect();
-    for source in &discussion.source_ids {
-        for correction in corrections_for(store, RecordKind::Source, source)? {
-            corrections.insert(correction.id.clone(), correction);
-        }
-    }
     let (overall, requirements, conclusions) = if let Some(record) = &acceptance {
         let view = show_requirement_acceptance(store, &record.id, None)?;
         let history = (1..=version)
@@ -297,7 +290,6 @@ pub fn requirement_context(
     Ok(RequirementContextView {
         discussion: reference(RecordKind::Discussion, id, version),
         current_state: discussion.current_state,
-        source_ids: discussion.source_ids,
         acceptance: acceptance.map(|record| {
             reference(
                 RecordKind::RequirementAcceptance,
@@ -455,7 +447,6 @@ fn changed_values(before: &TaskRecord, after: &TaskRecord) -> Vec<TaskFieldBefor
     field!(decisions, Decisions);
     field!(dependencies, Dependencies);
     field!(criteria, Criteria);
-    field!(source_ids, SourceIds);
     if before.status != after.status {
         changes.push(TaskFieldBefore::Status(before.status));
     }

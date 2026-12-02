@@ -13,10 +13,7 @@ use contract_core::query::{self, ListScope};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work_infrastructure::FsStore;
-use work_model::{
-    Envelope, ErrorData, Reason, RecordId, RecordKind, SourceContent, SourceCreateRequest,
-    WorkError,
-};
+use work_model::{Envelope, ErrorData, Reason, RecordId, RecordKind, WorkError};
 
 mod commands;
 
@@ -288,42 +285,6 @@ fn run_record_command(
             let store = store(leaf_matches)?;
             let request = || required(leaf_matches, "request");
             Ok(match (group, leaf) {
-                ("source", "create") => {
-                    let mut source: SourceCreateRequest = read_request(request()?, stdin)?;
-                    if let Some(path) = text(leaf_matches, "from-file") {
-                        if source.content.is_some() {
-                            return Err(WorkError::new(
-                                Reason::InvalidRequest,
-                                "--from-file requires the request to omit content",
-                            )
-                            .with_diagnostic(
-                                contract_core::error::Diagnostic::request(
-                                    "/content".to_owned(),
-                                    "Omit content when --from-file supplies the attachment.",
-                                ),
-                            ));
-                        }
-                        let bytes = fs::read(path).map_err(|error| {
-                            WorkError::new(
-                                Reason::InvalidRequest,
-                                format!("Cannot read Source attachment file: {:?}", error.kind()),
-                            )
-                            .with_diagnostic(
-                                contract_core::error::Diagnostic::request(
-                                    "--from-file".to_owned(),
-                                    "Readable file containing the actual attachment bytes.",
-                                ),
-                            )
-                        })?;
-                        source.content = Some(SourceContent::Binary { bytes });
-                    }
-                    success(work_flow::source_create(&store, source)?)
-                }
-                ("source", "show") => success(work_flow::source_show(
-                    &store,
-                    &record_id(leaf_matches)?,
-                    version(leaf_matches)?,
-                )?),
                 ("discussion", "create") => success(work_flow::discussion_create(
                     &store,
                     read_request(request()?, stdin)?,

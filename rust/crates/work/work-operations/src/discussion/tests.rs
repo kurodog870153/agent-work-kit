@@ -12,7 +12,6 @@ fn base() -> DiscussionRecord {
             id: "input".to_owned(),
             text: " raw\r\nrequest ".to_owned(),
         }],
-        source_ids: Vec::new(),
     })
     .unwrap()
 }
@@ -29,7 +28,6 @@ fn round(version: u32) -> DiscussionRoundRequest {
         round_evidence: Vec::new(),
         add_pending: Vec::new(),
         resolve_pending: Vec::new(),
-        link_sources: Vec::new(),
         ask: None,
         reopen: false,
         close: false,
@@ -253,4 +251,63 @@ fn pending_deferral_close_and_reopen_follow_their_rules() {
     let opened = apply_round(&closed, reopen, &[]).unwrap();
     assert_eq!(opened.status, DiscussionStatus::Open);
     assert_eq!(opened.current_state, closed.current_state);
+}
+
+#[test]
+fn explicit_request_can_be_confirmed_and_closed_without_questions() {
+    let original = base();
+    let mut request = round(1);
+    request.changes.goal = Some("deliver".to_owned());
+    request.changes.requirements.add.push(item("r1", "deliver"));
+    request.round_evidence = vec![
+        evidence(StateTarget::Goal),
+        evidence(StateTarget::Requirement {
+            id: "r1".to_owned(),
+        }),
+    ];
+    request.resolve_requests.push("input".to_owned());
+    request.close = true;
+    let closed = apply_round(&original, request, &[]).unwrap();
+    assert_eq!(closed.status, DiscussionStatus::Closed);
+    assert!(closed.questions.is_empty());
+    assert!(closed.open_request_ids.is_empty());
+    assert_eq!(closed.requests, original.requests);
+    assert_eq!(original.status, DiscussionStatus::Open);
+}
+
+#[test]
+fn external_information_cannot_be_claimed_as_user_request_evidence() {
+    let original = base();
+    let mut request = round(1);
+    request.changes.goal = Some("deliver".to_owned());
+    request.round_evidence.push(RoundEvidence {
+        target: StateTarget::Goal,
+        confirmed_by: vec![EvidenceRef::Request {
+            id: "external-file".to_owned(),
+        }],
+    });
+    assert_eq!(
+        apply_round(&original, request, &[]).unwrap_err().reason,
+        Reason::RuleViolation
+    );
+    assert_eq!(original.version, 1);
+}
+
+#[test]
+fn supplemental_requests_preserve_original_order_and_text() {
+    let original = base();
+    let mut request = round(1);
+    request.add_requests.push(RequirementInput {
+        id: "input-2".to_owned(),
+        text: "  follow-up\r\n  ".to_owned(),
+    });
+    let next = apply_round(&original, request, &[]).unwrap();
+    assert_eq!(next.requests[0], original.requests[0]);
+    assert_eq!(next.requests[1].id, "input-2");
+    assert_eq!(next.requests[1].text, "  follow-up\r\n  ");
+    assert_eq!(next.open_request_ids, ["input", "input-2"]);
+    let mut duplicate = round(2);
+    duplicate.add_requests.push(original.requests[0].clone());
+    assert!(apply_round(&next, duplicate, &[]).is_err());
+    assert_eq!(original.requests.len(), 1);
 }

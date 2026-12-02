@@ -31,10 +31,6 @@ pub fn new_discussion(request: DiscussionCreateRequest) -> Result<DiscussionReco
             return Err(violation("duplicate request ID"));
         }
     }
-    let mut seen = BTreeSet::new();
-    if !request.source_ids.iter().all(|id| seen.insert(id)) {
-        return Err(violation("duplicate source link"));
-    }
     Ok(DiscussionRecord {
         schema: DISCUSSION_SCHEMA.to_owned(),
         id: request.id,
@@ -47,7 +43,6 @@ pub fn new_discussion(request: DiscussionCreateRequest) -> Result<DiscussionReco
             .collect(),
         requests: request.requests,
         current_state: Default::default(),
-        source_ids: request.source_ids,
         questions: Vec::new(),
         pending: Vec::new(),
         round_evidence: Vec::new(),
@@ -352,12 +347,6 @@ pub fn apply_round(
             text: item.text,
             resolved: false,
         });
-    }
-    for id in request.link_sources {
-        if next.source_ids.contains(&id) {
-            return Err(violation(format!("source already linked: {}", id.as_str())));
-        }
-        next.source_ids.push(id);
     }
     if let Some(question) = request.ask {
         if outstanding_question(&next).is_some() {

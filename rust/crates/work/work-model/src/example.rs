@@ -7,9 +7,9 @@ use contract_core::model::{ContractValue, Example};
 use crate::{
     APPLY_REQUEST_SCHEMA, DISCUSSION_CREATE_SCHEMA, DISCUSSION_ITEM_SCHEMA,
     DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA, EXECUTION_RECORD_SCHEMA,
-    PLANNING_CONTEXT_SCHEMA, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, SOURCE_CREATE_SCHEMA,
-    TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA,
-    TASK_PLAN_SCHEMA, TASK_PREVIEW_SCHEMA, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA,
+    PLANNING_CONTEXT_SCHEMA, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RECORD_SCHEMA,
+    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA, TASK_PLAN_SCHEMA,
+    TASK_PREVIEW_SCHEMA, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA,
 };
 
 fn text(value: &str) -> ContractValue {
@@ -36,13 +36,13 @@ fn draft() -> ContractValue {
         (
             "target",
             object(vec![
-                ("kind", text("source")),
-                ("id", text("src-1")),
+                ("kind", text("discussion")),
+                ("id", text("disc-1")),
                 ("version", ContractValue::Integer(1)),
             ]),
         ),
-        ("statement", text("The locator is https://example.test/2.")),
-        ("reason", text("Mistyped locator.")),
+        ("statement", text("The requirement is export as PDF.")),
+        ("reason", text("Mistyped requirement.")),
         ("origin", origin()),
     ])
 }
@@ -70,6 +70,16 @@ fn task_create() -> ContractValue {
             object(vec![
                 ("title", text("Report export")),
                 ("goal", text("Users can export the report.")),
+                (
+                    "discussion_refs",
+                    ContractValue::Array(vec![object(vec![
+                        ("id", text("disc-1")),
+                        ("version", ContractValue::Integer(1)),
+                        ("requirements", ContractValue::Array(Vec::new())),
+                        ("constraints", ContractValue::Array(Vec::new())),
+                        ("decisions", ContractValue::Array(Vec::new())),
+                    ])]),
+                ),
                 (
                     "deliverables",
                     ContractValue::Array(vec![object(vec![
@@ -106,23 +116,6 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
     };
     let mut examples = BTreeMap::from([
         sample(
-            SOURCE_CREATE_SCHEMA,
-            object(vec![
-                ("schema", text(SOURCE_CREATE_SCHEMA)),
-                ("id", text("src-1")),
-                ("title", text("Issue 12")),
-                ("locator", text("https://example.test/1")),
-                (
-                    "content",
-                    object(vec![
-                        ("kind", text("text")),
-                        ("text", text("Original issue body.")),
-                    ]),
-                ),
-                ("origin", object(vec![("source", text("external"))])),
-            ]),
-        ),
-        sample(
             DISCUSSION_CREATE_SCHEMA,
             object(vec![
                 ("schema", text(DISCUSSION_CREATE_SCHEMA)),
@@ -134,7 +127,6 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
                         ("text", text("Add export to the report page.")),
                     ])]),
                 ),
-                ("source_ids", ContractValue::Array(vec![text("src-1")])),
             ]),
         ),
         sample(
@@ -352,32 +344,6 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
         );
     }
 
-    variant(
-        &mut examples,
-        SOURCE_CREATE_SCHEMA,
-        "binary",
-        vec![(
-            "content",
-            object(vec![
-                ("kind", text("binary")),
-                (
-                    "bytes",
-                    ContractValue::Array(vec![
-                        ContractValue::Integer(0),
-                        ContractValue::Integer(255),
-                    ]),
-                ),
-            ]),
-        )],
-        &[],
-    );
-    variant(
-        &mut examples,
-        SOURCE_CREATE_SCHEMA,
-        "from_file",
-        Vec::new(),
-        &["content"],
-    );
     variant(
         &mut examples,
         DISCUSSION_ROUND_SCHEMA,

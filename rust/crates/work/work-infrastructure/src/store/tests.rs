@@ -6,11 +6,8 @@ use work_model::{
     CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, CorrectionRecord,
     DISCUSSION_SCHEMA, DiscussionRecord, DiscussionStatus, Origin, OriginSource,
     PlanningDiscussionRef, PlanningScope, Reason, RecordId, RecordKind, RecordRef,
-    ReviewedDependencies, SOURCE_SCHEMA, SourceContent, SourceRecord, TASK_ACCEPTANCE_SCHEMA,
-    TaskAcceptanceRecord, TaskPreview, WorkError,
+    ReviewedDependencies, TASK_ACCEPTANCE_SCHEMA, TaskAcceptanceRecord, TaskPreview, WorkError,
 };
-
-use work_operations::digest;
 
 use super::{Fault, FsStore, WRITE_TMP};
 
@@ -39,22 +36,21 @@ fn id(value: &str) -> RecordId {
     RecordId::parse(value).unwrap()
 }
 
-fn source(name: &str, content: &str) -> StoredRecord {
-    StoredRecord::Source(SourceRecord {
-        schema: SOURCE_SCHEMA.to_owned(),
+fn original_request(name: &str, content: &str) -> StoredRecord {
+    StoredRecord::Discussion(DiscussionRecord {
+        schema: DISCUSSION_SCHEMA.to_owned(),
         id: id(name),
         version: 1,
-        title: "t".to_owned(),
-        locator: "l".to_owned(),
-        content: SourceContent::Text {
+        status: DiscussionStatus::Open,
+        requests: vec![work_model::RequirementInput {
+            id: "request-1".to_owned(),
             text: content.to_owned(),
-        },
-        content_length: content.len() as u64,
-        content_digest: digest(content.as_bytes()),
-        origin: Origin {
-            source: OriginSource::External,
-            reference: None,
-        },
+        }],
+        current_state: Default::default(),
+        open_request_ids: vec!["request-1".to_owned()],
+        questions: Vec::new(),
+        pending: Vec::new(),
+        round_evidence: Vec::new(),
     })
 }
 
@@ -70,7 +66,6 @@ fn discussion(name: &str, version: u32) -> StoredRecord {
         current_state: Default::default(),
         open_request_ids: vec!["request-1".to_owned()],
         status: DiscussionStatus::Open,
-        source_ids: Vec::new(),
         questions: Vec::new(),
         pending: Vec::new(),
         round_evidence: Vec::new(),
@@ -104,19 +99,23 @@ fn write_and_read_round_trip_keeps_original_bytes() {
     let dir = Dir::new("round");
     let store = FsStore::open(&dir.0);
     assert_eq!(
-        store.latest_version(RecordKind::Source, &id("a")).unwrap(),
+        store
+            .latest_version(RecordKind::Discussion, &id("a"))
+            .unwrap(),
         None
     );
-    create(&store, source("a", "  x\r\n\ty  ")).unwrap();
+    create(&store, original_request("a", "  x\r\n\ty  ")).unwrap();
     assert_eq!(
-        store.latest_version(RecordKind::Source, &id("a")).unwrap(),
+        store
+            .latest_version(RecordKind::Discussion, &id("a"))
+            .unwrap(),
         Some(1)
     );
     assert_eq!(
-        store.read(RecordKind::Source, &id("a"), 1).unwrap(),
-        source("a", "  x\r\n\ty  ")
+        store.read(RecordKind::Discussion, &id("a"), 1).unwrap(),
+        original_request("a", "  x\r\n\ty  ")
     );
-    assert_eq!(store.ids(RecordKind::Source).unwrap(), vec![id("a")]);
+    assert_eq!(store.ids(RecordKind::Discussion).unwrap(), vec![id("a")]);
     assert!(!dir.0.join(WRITE_TMP).exists());
 }
 
@@ -124,19 +123,19 @@ fn write_and_read_round_trip_keeps_original_bytes() {
 fn published_versions_are_never_overwritten() {
     let dir = Dir::new("immutable");
     let store = FsStore::open(&dir.0);
-    create(&store, source("a", "original")).unwrap();
-    let again = create(&store, source("a", "replacement")).unwrap_err();
+    create(&store, original_request("a", "original")).unwrap();
+    let again = create(&store, original_request("a", "replacement")).unwrap_err();
     assert_eq!(again.reason, Reason::AlreadyExists);
     assert_eq!(
         store
-            .write(&source("a", "replacement"), &[])
+            .write(&original_request("a", "replacement"), &[])
             .unwrap_err()
             .reason,
         Reason::AlreadyExists
     );
     assert_eq!(
-        store.read(RecordKind::Source, &id("a"), 1).unwrap(),
-        source("a", "original")
+        store.read(RecordKind::Discussion, &id("a"), 1).unwrap(),
+        original_request("a", "original")
     );
 }
 
@@ -155,7 +154,7 @@ fn stale_preconditions_reject_the_write() {
             latest: Some(2),
         },
         Precondition {
-            kind: RecordKind::Source,
+            kind: RecordKind::Discussion,
             id: id("never"),
             latest: Some(1),
         },
@@ -175,7 +174,7 @@ fn stale_preconditions_reject_the_write() {
     );
     assert_eq!(
         store
-            .latest_version(RecordKind::Source, &id("ghost-owner"))
+            .latest_version(RecordKind::Discussion, &id("ghost-owner"))
             .unwrap(),
         None
     );
@@ -185,24 +184,24 @@ fn stale_preconditions_reject_the_write() {
 fn interrupted_before_publish_leaves_no_version_and_next_write_cleans_temporary() {
     let dir = Dir::new("before-publish");
     let store = FsStore::open(&dir.0);
-    create(&store, source("keep", "kept")).unwrap();
+    create(&store, original_request("keep", "kept")).unwrap();
     store.fault.set(Some(Fault::InterruptBeforePublish));
-    assert!(create(&store, source("lost", "x")).is_err());
+    assert!(create(&store, original_request("lost", "x")).is_err());
     store.fault.set(None);
     assert!(dir.0.join(WRITE_TMP).exists());
-    assert_eq!(store.ids(RecordKind::Source).unwrap(), vec![id("keep")]);
+    assert_eq!(store.ids(RecordKind::Discussion).unwrap(), vec![id("keep")]);
     assert_eq!(
         store
-            .latest_version(RecordKind::Source, &id("lost"))
+            .latest_version(RecordKind::Discussion, &id("lost"))
             .unwrap(),
         None
     );
-    create(&store, source("lost", "new")).unwrap();
+    create(&store, original_request("lost", "new")).unwrap();
     assert!(!dir.0.join(WRITE_TMP).exists());
     assert!(!dir.0.join("txn").exists());
     assert_eq!(
-        store.read(RecordKind::Source, &id("lost"), 1).unwrap(),
-        source("lost", "new")
+        store.read(RecordKind::Discussion, &id("lost"), 1).unwrap(),
+        original_request("lost", "new")
     );
 }
 
@@ -211,21 +210,21 @@ fn interrupted_after_publish_preserves_version_and_next_write_only_unlinks_tempo
     let dir = Dir::new("after-publish");
     let store = FsStore::open(&dir.0);
     store.fault.set(Some(Fault::InterruptAfterPublish));
-    assert!(create(&store, source("a", "original")).is_err());
+    assert!(create(&store, original_request("a", "original")).is_err());
     store.fault.set(None);
     assert!(dir.0.join(WRITE_TMP).exists());
     assert_eq!(
-        store.read(RecordKind::Source, &id("a"), 1).unwrap(),
-        source("a", "original")
+        store.read(RecordKind::Discussion, &id("a"), 1).unwrap(),
+        original_request("a", "original")
     );
-    create(&store, source("b", "next")).unwrap();
+    create(&store, original_request("b", "next")).unwrap();
     assert!(!dir.0.join(WRITE_TMP).exists());
     assert_eq!(
-        store.read(RecordKind::Source, &id("a"), 1).unwrap(),
-        source("a", "original")
+        store.read(RecordKind::Discussion, &id("a"), 1).unwrap(),
+        original_request("a", "original")
     );
     assert_eq!(
-        create(&store, source("a", "replacement"))
+        create(&store, original_request("a", "replacement"))
             .unwrap_err()
             .reason,
         Reason::AlreadyExists
@@ -238,14 +237,16 @@ fn failed_readback_preserves_published_record() {
     let store = FsStore::open(&dir.0);
     store.fault.set(Some(Fault::CorruptReadback));
     assert_eq!(
-        create(&store, source("a", "x")).unwrap_err().reason,
+        create(&store, original_request("a", "x"))
+            .unwrap_err()
+            .reason,
         Reason::StorageFailure
     );
     store.fault.set(None);
     assert!(!dir.0.join(WRITE_TMP).exists());
     assert_eq!(
-        store.read(RecordKind::Source, &id("a"), 1).unwrap(),
-        source("a", "x")
+        store.read(RecordKind::Discussion, &id("a"), 1).unwrap(),
+        original_request("a", "x")
     );
 }
 
@@ -253,7 +254,7 @@ fn failed_readback_preserves_published_record() {
 fn a_second_writer_is_refused_while_the_root_is_locked() {
     let dir = Dir::new("lock");
     let store = FsStore::open(&dir.0);
-    create(&store, source("a", "x")).unwrap();
+    create(&store, original_request("a", "x")).unwrap();
     let holder = fs::OpenOptions::new()
         .write(true)
         .open(dir.0.join("lock"))
@@ -262,15 +263,17 @@ fn a_second_writer_is_refused_while_the_root_is_locked() {
     let mut contender = FsStore::open(&dir.0);
     contender.lock_attempts = 2;
     assert_eq!(
-        create(&contender, source("b", "y")).unwrap_err().reason,
+        create(&contender, original_request("b", "y"))
+            .unwrap_err()
+            .reason,
         Reason::Locked
     );
     assert_eq!(
-        contender.ids(RecordKind::Source).unwrap_err().reason,
+        contender.ids(RecordKind::Discussion).unwrap_err().reason,
         Reason::Locked
     );
     drop(holder);
-    create(&contender, source("b", "y")).unwrap();
+    create(&contender, original_request("b", "y")).unwrap();
 }
 
 #[test]
@@ -311,9 +314,9 @@ fn edited_content_of_valid_json_is_rejected_in_latest_and_history() {
 fn damaged_stores_are_reported_not_trusted() {
     let dir = Dir::new("damage");
     let store = FsStore::open(&dir.0);
-    create(&store, source("a", "x")).unwrap();
-    create(&store, source("b", "y")).unwrap();
-    let records = dir.0.join("records").join("source");
+    create(&store, original_request("a", "x")).unwrap();
+    create(&store, original_request("b", "y")).unwrap();
+    let records = dir.0.join("records").join("discussion");
 
     fs::copy(
         records.join("b").join("v0001.json"),
@@ -322,7 +325,7 @@ fn damaged_stores_are_reported_not_trusted() {
     .unwrap();
     assert_eq!(
         store
-            .read(RecordKind::Source, &id("a"), 1)
+            .read(RecordKind::Discussion, &id("a"), 1)
             .unwrap_err()
             .reason,
         Reason::InvalidRecord
@@ -331,14 +334,14 @@ fn damaged_stores_are_reported_not_trusted() {
     fs::write(records.join("a").join("v0003.json"), "{}").unwrap();
     assert_eq!(
         store
-            .latest_version(RecordKind::Source, &id("a"))
+            .latest_version(RecordKind::Discussion, &id("a"))
             .unwrap_err()
             .reason,
         Reason::InvalidRecord
     );
     assert_eq!(
         store
-            .read(RecordKind::Source, &id("a"), 2)
+            .read(RecordKind::Discussion, &id("a"), 2)
             .unwrap_err()
             .reason,
         Reason::NotFound
@@ -346,117 +349,11 @@ fn damaged_stores_are_reported_not_trusted() {
 }
 
 #[test]
-fn binary_source_preserves_invalid_utf8_and_rejects_bad_length_or_digest() {
-    let dir = Dir::new("binary");
-    let store = FsStore::open(&dir.0);
-    let bytes = vec![0, 255, 128, 13, 10, 0, 240];
-    let binary = StoredRecord::Source(SourceRecord {
-        schema: SOURCE_SCHEMA.to_owned(),
-        id: id("raw"),
-        version: 1,
-        title: "attachment".to_owned(),
-        locator: "uploaded".to_owned(),
-        content: SourceContent::Binary {
-            bytes: bytes.clone(),
-        },
-        content_length: bytes.len() as u64,
-        content_digest: digest(&bytes),
-        origin: Origin {
-            source: OriginSource::External,
-            reference: None,
-        },
-    });
-    create(&store, binary.clone()).unwrap();
-    assert_eq!(
-        store.read(RecordKind::Source, &id("raw"), 1).unwrap(),
-        binary
-    );
-    let file = dir.0.join("records/source/raw/v0001.json");
-    let StoredRecord::Source(original) = binary else {
-        unreachable!()
-    };
-    let mut invalid_length = original.clone();
-    invalid_length.content_length += 1;
-    fs::write(&file, super::seal(&invalid_length).unwrap()).unwrap();
-    assert_eq!(
-        store
-            .read(RecordKind::Source, &id("raw"), 1)
-            .unwrap_err()
-            .reason,
-        Reason::InvalidRecord
-    );
-    let mut invalid_digest = original.clone();
-    invalid_digest.content_digest = "not-the-digest".to_owned();
-    fs::write(&file, super::seal(&invalid_digest).unwrap()).unwrap();
-    assert_eq!(
-        store
-            .read(RecordKind::Source, &id("raw"), 1)
-            .unwrap_err()
-            .reason,
-        Reason::InvalidRecord
-    );
-    // Invalid source content must not enter a published version through a write.
-    let mut broken = invalid_digest;
-    broken.id = id("broken");
-    assert_eq!(
-        create(&store, StoredRecord::Source(broken))
-            .unwrap_err()
-            .reason,
-        Reason::InvalidRecord
-    );
-    assert_eq!(
-        store
-            .latest_version(RecordKind::Source, &id("broken"))
-            .unwrap(),
-        None
-    );
-}
-
-#[test]
-fn binary_source_failed_readback_preserves_published_record() {
-    let dir = Dir::new("binary-readback");
-    let store = FsStore::open(&dir.0);
-    let bytes = vec![0, 255, 128, 0];
-    let source = StoredRecord::Source(SourceRecord {
-        schema: SOURCE_SCHEMA.to_owned(),
-        id: id("raw"),
-        version: 1,
-        title: "attachment".to_owned(),
-        locator: "uploaded".to_owned(),
-        content: SourceContent::Binary {
-            bytes: bytes.clone(),
-        },
-        content_length: bytes.len() as u64,
-        content_digest: digest(&bytes),
-        origin: Origin {
-            source: OriginSource::External,
-            reference: None,
-        },
-    });
-    store.fault.set(Some(Fault::CorruptReadback));
-    assert_eq!(
-        create(&store, source.clone()).unwrap_err().reason,
-        Reason::StorageFailure
-    );
-    store.fault.set(None);
-    assert_eq!(
-        store
-            .latest_version(RecordKind::Source, &id("raw"))
-            .unwrap(),
-        Some(1)
-    );
-    assert_eq!(
-        store.read(RecordKind::Source, &id("raw"), 1).unwrap(),
-        source
-    );
-}
-
-#[test]
 fn reviewed_dependency_is_re_read_under_the_write_lock() {
     let dir = Dir::new("reviewed-dependency");
     let store = FsStore::open(&dir.0);
-    create(&store, source("s1", "original")).unwrap();
-    let path = dir.0.join("records/source/s1/v0001.json");
+    create(&store, original_request("s1", "original")).unwrap();
+    let path = dir.0.join("records/discussion/s1/v0001.json");
     fs::write(&path, "invalid published content").unwrap();
 
     let conditions = [
@@ -466,7 +363,7 @@ fn reviewed_dependency_is_re_read_under_the_write_lock() {
             latest: None,
         },
         Precondition {
-            kind: RecordKind::Source,
+            kind: RecordKind::Discussion,
             id: id("s1"),
             latest: Some(1),
         },
@@ -492,7 +389,7 @@ fn correction(name: &str, target: &str) -> StoredRecord {
         id: id(name),
         version: 1,
         target: RecordRef {
-            kind: RecordKind::Source,
+            kind: RecordKind::Discussion,
             id: id(target),
             version: 1,
         },
@@ -509,10 +406,10 @@ fn correction(name: &str, target: &str) -> StoredRecord {
 fn collection_preconditions_detect_related_additions_not_unrelated_ones() {
     let dir = Dir::new("related");
     let store = FsStore::open(&dir.0);
-    create(&store, source("a", "first")).unwrap();
-    create(&store, source("b", "second")).unwrap();
+    create(&store, original_request("a", "first")).unwrap();
+    create(&store, original_request("b", "second")).unwrap();
     let scope = CollectionScope::CorrectionsForRecord {
-        target_kind: RecordKind::Source,
+        target_kind: RecordKind::Discussion,
         target_id: id("a"),
     };
     let condition = CollectionPrecondition {
@@ -666,7 +563,7 @@ fn preview_cas_checks_id_content_and_cleanup_without_touching_other_plans() {
 fn preview_rejects_tampering_and_preserves_published_record() {
     let dir = Dir::new("preview-tamper");
     let store = FsStore::open(&dir.0);
-    create(&store, source("source", "evidence")).unwrap();
+    create(&store, original_request("source", "evidence")).unwrap();
     let plan = preview("plan");
     let mut envelope = store.save_preview(&plan, None).unwrap();
     envelope.preview.id = id("other");
@@ -685,8 +582,10 @@ fn preview_rejects_tampering_and_preserves_published_record() {
     );
     assert!(path.is_file());
     assert_eq!(
-        store.read(RecordKind::Source, &id("source"), 1).unwrap(),
-        source("source", "evidence")
+        store
+            .read(RecordKind::Discussion, &id("source"), 1)
+            .unwrap(),
+        original_request("source", "evidence")
     );
 }
 
@@ -738,7 +637,7 @@ fn approved_publication_and_cleanup_recheck_the_preview_identity() {
         scope: PlanningScope::All,
     });
     let second = store.save_preview(&changed, Some(&first.digest)).unwrap();
-    let item = source("source", "evidence");
+    let item = original_request("source", "evidence");
     assert_eq!(
         store
             .write_approved(&plan.id, &first.digest, &plan.reviewed_dependencies, &item)
@@ -748,7 +647,7 @@ fn approved_publication_and_cleanup_recheck_the_preview_identity() {
     );
     assert!(
         store
-            .latest_version(RecordKind::Source, &id("source"))
+            .latest_version(RecordKind::Discussion, &id("source"))
             .unwrap()
             .is_none()
     );
@@ -773,7 +672,9 @@ fn approved_publication_and_cleanup_recheck_the_preview_identity() {
         .unwrap();
     assert!(store.read_preview(&plan.id).unwrap().is_none());
     assert_eq!(
-        store.read(RecordKind::Source, &id("source"), 1).unwrap(),
+        store
+            .read(RecordKind::Discussion, &id("source"), 1)
+            .unwrap(),
         item
     );
 }
@@ -785,7 +686,7 @@ fn incompatible_old_discussion_is_rejected_without_rewriting_or_removing_it() {
     let directory = dir.0.join("records").join("discussion").join("legacy");
     fs::create_dir_all(&directory).unwrap();
     let path = directory.join("v0001.json");
-    let old = r#"{"digest":"legacy","record":{"schema":"work-discussion-record","id":"legacy","version":1,"original_request":"old","status":"open","source_ids":[],"questions":[],"answers":[],"decisions":[],"pending":[]}}"#;
+    let old = r#"{"digest":"legacy","record":{"schema":"work-discussion-record","id":"legacy","version":1,"original_request":"old","status":"open","questions":[],"answers":[],"decisions":[],"pending":[]}}"#;
     fs::write(&path, old).unwrap();
     assert!(
         store

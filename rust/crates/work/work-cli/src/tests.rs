@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn the_registry_is_structurally_valid_and_has_no_migration_surface() {
     let registry = registry().unwrap();
-    assert!(registry.command("work source create").is_some());
+    assert!(registry.command("work discussion create").is_some());
+    assert!(registry.command("work source create").is_none());
     assert!(
         registry
             .commands()

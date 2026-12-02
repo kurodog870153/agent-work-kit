@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Origin, RecordId};
 
-pub const SOURCE_SCHEMA: &str = "work-source";
 pub const DISCUSSION_SCHEMA: &str = "work-discussion";
 pub const CORRECTION_SCHEMA: &str = "work-correction";
 
@@ -12,7 +11,6 @@ pub const CORRECTION_SCHEMA: &str = "work-correction";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordKind {
-    Source,
     Discussion,
     Correction,
     Task,
@@ -22,8 +20,7 @@ pub enum RecordKind {
 }
 
 impl RecordKind {
-    pub const ALL: [Self; 7] = [
-        Self::Source,
+    pub const ALL: [Self; 6] = [
         Self::Discussion,
         Self::Correction,
         Self::Task,
@@ -38,7 +35,6 @@ impl RecordKind {
 
     pub const fn code(self) -> &'static str {
         match self {
-            Self::Source => "source",
             Self::Discussion => "discussion",
             Self::Correction => "correction",
             Self::Task => "task",
@@ -120,38 +116,6 @@ impl CollectionScope {
 pub struct CollectionPrecondition {
     pub scope: CollectionScope,
     pub expected: Vec<RecordRef>,
-}
-
-/// The exact original bytes of a Source, without normalization.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SourceContent {
-    Text { text: String },
-    Binary { bytes: Vec<u8> },
-}
-
-impl SourceContent {
-    pub fn bytes(&self) -> &[u8] {
-        match self {
-            Self::Text { text } => text.as_bytes(),
-            Self::Binary { bytes } => bytes,
-        }
-    }
-}
-
-/// Original evidence with the byte length and digest of its raw content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SourceRecord {
-    pub schema: String,
-    pub id: RecordId,
-    pub version: u32,
-    pub title: String,
-    pub locator: String,
-    pub content: SourceContent,
-    pub content_length: u64,
-    pub content_digest: String,
-    pub origin: Origin,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,7 +239,6 @@ pub struct DiscussionRecord {
     pub requests: Vec<RequirementInput>,
     pub current_state: CurrentState,
     pub open_request_ids: Vec<String>,
-    pub source_ids: Vec<RecordId>,
     pub questions: Vec<Question>,
     pub pending: Vec<Pending>,
     pub round_evidence: Vec<RoundEvidence>,

@@ -4,10 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Decision, Item, Origin, Question, RecordId, RecordRef, RequirementInput, RoundEvidence,
-    SourceContent,
 };
 
-pub const SOURCE_CREATE_SCHEMA: &str = "work-source-create-request";
 pub const DISCUSSION_CREATE_SCHEMA: &str = "work-discussion-create-request";
 pub const DISCUSSION_ROUND_SCHEMA: &str = "work-discussion-round-request";
 pub const DRAFT_REQUEST_SCHEMA: &str = "work-correction-draft-request";
@@ -15,25 +13,10 @@ pub const APPLY_REQUEST_SCHEMA: &str = "work-correction-apply-request";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SourceCreateRequest {
-    pub schema: String,
-    pub id: RecordId,
-    pub title: String,
-    pub locator: String,
-    /// Omit content only when the CLI receives --from-file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<SourceContent>,
-    pub origin: Origin,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DiscussionCreateRequest {
     pub schema: String,
     pub id: RecordId,
     pub requests: Vec<RequirementInput>,
-    #[serde(default)]
-    pub source_ids: Vec<RecordId>,
 }
 
 /// Typed incremental changes; an omitted collection does not replace it.
@@ -109,8 +92,6 @@ pub struct DiscussionRoundRequest {
     pub add_pending: Vec<NewPending>,
     #[serde(default)]
     pub resolve_pending: Vec<String>,
-    #[serde(default)]
-    pub link_sources: Vec<RecordId>,
     #[serde(default)]
     pub ask: Option<Question>,
     #[serde(default)]

@@ -14,11 +14,11 @@ use work_model::{
     EXECUTION_RECORD_SCHEMA, EXECUTION_RESPONSE, HISTORY_RESPONSE, PLANNING_CONTEXT_RESPONSE,
     PLANNING_CONTEXT_SCHEMA, PREVIEW_CONTEXT_RESPONSE, PROGRESS_RESPONSE,
     REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RESPONSE,
-    REQUIREMENT_CONTEXT_RESPONSE, SOURCE_CREATE_SCHEMA, SOURCE_RESPONSE, STATUS_RESPONSE,
-    TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RESPONSE, TASK_APPLY_RESPONSE,
-    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CONTEXT_RESPONSE, TASK_PLAN_RESPONSE,
-    TASK_PLAN_SCHEMA, TASK_PREVIEW_RESPONSE, TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TRACE_RESPONSE,
-    WRITE_RESPONSE, contract_examples, contract_records,
+    REQUIREMENT_CONTEXT_RESPONSE, STATUS_RESPONSE, TASK_ACCEPTANCE_RECORD_SCHEMA,
+    TASK_ACCEPTANCE_RESPONSE, TASK_APPLY_RESPONSE, TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA,
+    TASK_CONTEXT_RESPONSE, TASK_PLAN_RESPONSE, TASK_PLAN_SCHEMA, TASK_PREVIEW_RESPONSE,
+    TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TRACE_RESPONSE, WRITE_RESPONSE, contract_examples,
+    contract_records,
 };
 
 fn argument(name: &str, required: bool, help: &str) -> CommandArgument {
@@ -89,16 +89,12 @@ fn leaf(
     node.request_contract = request.map(str::to_owned);
     node.response_contract = Some(response.to_owned());
     let (preconditions, side_effects) = match request {
-        Some(SOURCE_CREATE_SCHEMA) => (
-            "Use a new Source ID and actual origin. Supply content or --from-file, never both.",
-            "Publish a Source version.",
-        ),
         Some(DISCUSSION_CREATE_SCHEMA) => (
-            "Use a new Discussion ID and at least one non-blank original request with unique IDs; linked Sources must exist and be distinct.",
+            "Use a new Discussion ID and at least one non-blank original request with unique IDs.",
             "Publish a Discussion version.",
         ),
         Some(DISCUSSION_ROUND_SCHEMA) => (
-            "Read current Discussion and exact version. Answer an actual unanswered question; text and request_id are mutually exclusive, and at least one of option_id, text or request_id is required. Use unique item changes, exact round evidence and actual linked Sources. Reopen a closed Discussion first; close only when all questions, pending items and requests are resolved.",
+            "Read current Discussion and exact version. Answer an actual unanswered question; text and request_id are mutually exclusive, and at least one of option_id, text or request_id is required. Use unique item changes and exact round evidence. Reopen a closed Discussion first; close only when all questions, pending items and requests are resolved.",
             "Append one Discussion version.",
         ),
         Some(DRAFT_REQUEST_SCHEMA) => (
@@ -164,7 +160,6 @@ fn group(name: &str, help: &str, children: Vec<CommandNode>) -> CommandNode {
 fn commands() -> CommandNode {
     let mut kind = argument("kind", true, "Kind of the corrected record.");
     kind.choices = [
-        "source",
         "discussion",
         "task",
         "execution",
@@ -175,7 +170,6 @@ fn commands() -> CommandNode {
     .into();
     let mut trace_kind = argument("kind", true, "Kind of the record to trace from.");
     trace_kind.choices = [
-        "source",
         "discussion",
         "task",
         "execution",
@@ -191,38 +185,6 @@ fn commands() -> CommandNode {
 
     let mut root = command("work", "Work formal record manager.", Vec::new());
     root.children = vec![
-        group(
-            "source",
-            "Original external evidence.",
-            vec![
-                leaf(
-                    "create",
-                    "Save a Source.",
-                    vec![
-                        root_argument(),
-                        request_argument(),
-                        argument(
-                            "from-file",
-                            false,
-                            "Read raw attachment bytes; omit content from the request.",
-                        ),
-                    ],
-                    Some(SOURCE_CREATE_SCHEMA),
-                    WRITE_RESPONSE,
-                ),
-                leaf(
-                    "show",
-                    "Read a Source with its links and corrections.",
-                    vec![
-                        root_argument(),
-                        id_argument("Source ID."),
-                        version_argument(),
-                    ],
-                    None,
-                    SOURCE_RESPONSE,
-                ),
-            ],
-        ),
         group(
             "discussion",
             "Requirement discussion records.",
@@ -446,7 +408,7 @@ fn commands() -> CommandNode {
         ),
         leaf(
             "trace",
-            "Trace Source, Discussion, TASK, Execution and Acceptance links around one record.",
+            "Trace Discussion, TASK, Execution and Acceptance links around one record.",
             vec![root_argument(), trace_kind, id_argument("Record ID.")],
             None,
             TRACE_RESPONSE,
@@ -474,7 +436,7 @@ fn commands() -> CommandNode {
                     argument(
                         "command",
                         false,
-                        "Command path, such as \"work source create\".",
+                        "Command path, such as \"work discussion create\".",
                     ),
                     argument("contract", false, "Contract identifier."),
                 ],

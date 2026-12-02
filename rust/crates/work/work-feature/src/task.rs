@@ -1,5 +1,5 @@
 //! Use cases over TASK, Execution/Attempt, the two Acceptance layers and the
-//! traceability query that links them to Discussion and Source.
+//! traceability query that links them to Discussion.
 
 use std::collections::BTreeSet;
 
@@ -29,7 +29,7 @@ use work_operations::{
 
 use crate::port::{Precondition, RecordStore, StoredRecord};
 use crate::usecase::{
-    check_schema, corrections_for, latest, not_found, read_discussion, reference, require_sources,
+    check_schema, corrections_for, latest, not_found, read_discussion, reference,
 };
 use validity::{
     append_review, effective_criteria, effective_requirement, empty_review, task_basis,
@@ -345,10 +345,8 @@ pub fn show_execution(
 
 fn evidence_preconditions(
     store: &impl RecordStore,
-    source_ids: &[RecordId],
     corrections: &[RecordRef],
 ) -> Result<Vec<Precondition>, WorkError> {
-    require_sources(store, source_ids)?;
     let mut conditions = Vec::new();
     let mut seen = BTreeSet::new();
     for item in corrections {
@@ -383,11 +381,7 @@ pub fn record_task_acceptance(
     }
     let mut preconditions = vec![only(RecordKind::Task, &request.task_id, Some(task_newest))];
     for conclusion in &request.conclusions {
-        preconditions.extend(evidence_preconditions(
-            store,
-            &conclusion.source_ids,
-            &conclusion.correction_refs,
-        )?);
+        preconditions.extend(evidence_preconditions(store, &conclusion.correction_refs)?);
     }
     let mut review = empty_review();
     let (changed, mut common) = task_basis(store, &task, &mut review)?;
@@ -411,7 +405,6 @@ pub fn record_task_acceptance(
     validity::observe_executions(store, &request.task_id, &mut review, &mut common)?;
     for conclusion in &request.conclusions {
         let mut corrections = common.clone();
-        validity::observe_sources(store, &mut review, &conclusion.source_ids, &mut corrections)?;
         let mut dependency_review = empty_review();
         let dependency_valid = validity::dependency_evidence(
             store,
@@ -573,11 +566,7 @@ pub fn record_requirement_acceptance(
         Some(discussion_newest),
     )];
     preconditions.extend(check_task_refs(store, &request)?);
-    preconditions.extend(evidence_preconditions(
-        store,
-        &request.source_ids,
-        &request.correction_refs,
-    )?);
+    preconditions.extend(evidence_preconditions(store, &request.correction_refs)?);
     let mut review = empty_review();
     let mut corrections = validity::observe(
         store,
@@ -586,8 +575,6 @@ pub fn record_requirement_acceptance(
         &request.discussion_id,
         discussion_newest,
     )?;
-    validity::observe_sources(store, &mut review, &reviewed.source_ids, &mut corrections)?;
-    validity::observe_sources(store, &mut review, &request.source_ids, &mut corrections)?;
     let owner = CollectionScope::RequirementAcceptanceForDiscussion {
         discussion_id: request.discussion_id.clone(),
     };
@@ -797,15 +784,15 @@ fn sorted(set: BTreeSet<RecordId>) -> Vec<RecordId> {
     set.into_iter().collect()
 }
 
-/// Links around one record: Source → Discussion → TASK → Execution →
+/// Links around one record: Discussion → TASK → Execution →
 /// Acceptance, derived only from stored records.
 /// Internal trace result; the public JSON envelope is assembled by Flow.
 pub struct TraceView {
     pub root: RecordRef,
-    pub sources: Vec<RecordId>,
     pub discussions: Vec<RecordId>,
     pub tasks: Vec<TaskTrace>,
     pub requirement_acceptances: Vec<RecordId>,
+    pub corrections: Vec<RecordRef>,
 }
 
 pub fn trace(
@@ -816,14 +803,8 @@ pub fn trace(
     let newest = latest(store, kind, id)?;
     let tasks = all_tasks(store)?;
     let mut discussions = BTreeSet::new();
-    let mut sources = BTreeSet::new();
     let mut linked: Vec<&TaskRecord> = Vec::new();
-    let discussion_sources = |discussion: &RecordId| -> Result<Vec<RecordId>, WorkError> {
-        let newest = latest(store, RecordKind::Discussion, discussion)?;
-        Ok(read_discussion(store, discussion, newest)?.source_ids)
-    };
-
-    // Resolve the record to a TASK, a Discussion or a Source anchor.
+    // Resolve the record to a TASK or Discussion anchor.
     let (anchor_kind, anchor_id) = match kind {
         RecordKind::Execution => (RecordKind::Task, read_execution(store, id, newest)?.task_id),
         RecordKind::TaskAcceptance => (
@@ -837,7 +818,7 @@ pub fn trace(
         RecordKind::Correction => {
             return Err(WorkError::new(
                 Reason::InvalidRequest,
-                "trace starts from a Source, Discussion, TASK, Execution or Acceptance",
+                "trace starts from a Discussion, TASK, Execution or Acceptance",
             ));
         }
         other => (other, id.clone()),
@@ -859,31 +840,10 @@ pub fn trace(
                     .filter(|item| item.references_discussion(&anchor_id)),
             );
         }
-        _ => {
-            sources.insert(anchor_id.clone());
-            for discussion in latest_all(store, RecordKind::Discussion)? {
-                if let StoredRecord::Discussion(item) = discussion
-                    && item.source_ids.contains(&anchor_id)
-                {
-                    discussions.insert(item.id);
-                }
-            }
-            linked.extend(tasks.iter().filter(|item| {
-                item.specification.source_ids.contains(&anchor_id)
-                    || item
-                        .specification
-                        .discussion_refs
-                        .iter()
-                        .any(|d| discussions.contains(&d.id))
-            }));
-        }
+        _ => unreachable!("all other record kinds have a TASK or Discussion anchor"),
     }
     for task in &linked {
         discussions.extend(task.discussion_ids());
-        sources.extend(task.specification.source_ids.iter().cloned());
-    }
-    for discussion in discussions.clone() {
-        sources.extend(discussion_sources(&discussion)?);
     }
 
     let mut task_traces = Vec::new();
@@ -895,7 +855,6 @@ pub fn trace(
             version: task.version,
             status: task.status,
             discussions: task.discussion_ids(),
-            sources: task.specification.source_ids.clone(),
             executions: executions_of(store, &task.id)?
                 .into_iter()
                 .map(|item| ExecutionTrace {
@@ -915,16 +874,62 @@ pub fn trace(
             requirement_acceptances.insert(item.id);
         }
     }
+    let mut targets = BTreeSet::new();
+    targets.extend(
+        discussions
+            .iter()
+            .cloned()
+            .map(|id| (RecordKind::Discussion, id)),
+    );
+    targets.extend(
+        task_traces
+            .iter()
+            .map(|item| (RecordKind::Task, item.id.clone())),
+    );
+    for task in &task_traces {
+        targets.extend(
+            task.executions
+                .iter()
+                .map(|item| (RecordKind::Execution, item.id.clone())),
+        );
+        if let Some(id) = &task.acceptance {
+            targets.insert((RecordKind::TaskAcceptance, id.clone()));
+        }
+    }
+    targets.extend(
+        requirement_acceptances
+            .iter()
+            .cloned()
+            .map(|id| (RecordKind::RequirementAcceptance, id)),
+    );
+    let mut correction_ids = BTreeSet::new();
+    for (kind, id) in targets {
+        correction_ids.extend(
+            corrections_for(store, kind, &id)?
+                .into_iter()
+                .map(|item| item.id),
+        );
+    }
+    let corrections = correction_ids
+        .into_iter()
+        .map(|id| {
+            Ok(RecordRef {
+                kind: RecordKind::Correction,
+                version: latest(store, RecordKind::Correction, &id)?,
+                id,
+            })
+        })
+        .collect::<Result<Vec<_>, WorkError>>()?;
     Ok(TraceView {
         root: RecordRef {
             kind,
             id: id.clone(),
             version: newest,
         },
-        sources: sorted(sources),
         discussions: sorted(discussions),
         tasks: task_traces,
         requirement_acceptances: sorted(requirement_acceptances),
+        corrections,
     })
 }
 

@@ -10,8 +10,7 @@ mod usecase;
 pub use port::{Precondition, RecordStore, StoredRecord};
 pub use usecase::{
     ProgressView, correction_apply, correction_preview, corrections_for, create_discussion,
-    create_source, discussion_history, discussion_item, discussion_round, show_discussion,
-    show_progress, show_source, status,
+    discussion_history, discussion_item, discussion_round, show_discussion, show_progress, status,
 };
 
 pub use task::{
