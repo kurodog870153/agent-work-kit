@@ -15,12 +15,13 @@ use work_model::{
 
 use crate::*;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MemoryStore {
     records: RefCell<BTreeMap<(RecordKind, RecordId), Vec<StoredRecord>>>,
     previews: RefCell<BTreeMap<RecordId, TaskPreviewEnvelope>>,
     pub(crate) fail_commit: RefCell<bool>,
     pub(crate) fail_after_commit: RefCell<bool>,
+    pub(crate) fail_read: RefCell<bool>,
 }
 
 impl RecordStore for MemoryStore {
@@ -38,6 +39,12 @@ impl RecordStore for MemoryStore {
         id: &RecordId,
         version: u32,
     ) -> Result<StoredRecord, WorkError> {
+        if *self.fail_read.borrow() {
+            return Err(WorkError::new(
+                Reason::StorageFailure,
+                "injected formal read failure",
+            ));
+        }
         self.records
             .borrow()
             .get(&(kind, id.clone()))
@@ -67,8 +74,27 @@ impl RecordStore for MemoryStore {
             .collect())
     }
 
+    fn preview_ids(&self) -> Result<Vec<RecordId>, WorkError> {
+        let ids = self.previews.borrow().keys().cloned().collect::<Vec<_>>();
+        for id in &ids {
+            self.read_preview(id)?;
+        }
+        Ok(ids)
+    }
+
     fn read_preview(&self, id: &RecordId) -> Result<Option<TaskPreviewEnvelope>, WorkError> {
-        Ok(self.previews.borrow().get(id).cloned())
+        let envelope = self.previews.borrow().get(id).cloned();
+        if let Some(value) = &envelope
+            && (value.schema != TASK_PREVIEW_FILE_SCHEMA
+                || &value.preview.id != id
+                || work_operations::approval_digest(&value.preview)? != value.digest)
+        {
+            return Err(WorkError::new(
+                Reason::InvalidRecord,
+                "invalid Preview identity or digest",
+            ));
+        }
+        Ok(envelope)
     }
 
     fn save_preview(
@@ -191,15 +217,17 @@ impl MemoryStore {
                 } else {
                     Reason::VersionConflict
                 };
-                return Err(WorkError::new(reason, "precondition"));
+                return Err(WorkError::new(reason, "precondition")
+                    .with_record(condition.kind, &condition.id));
             }
         }
         for condition in collections {
             if self.related_refs(&condition.scope)? != condition.expected {
-                return Err(WorkError::new(
-                    Reason::VersionConflict,
-                    "collection precondition",
-                ));
+                let subject = condition.scope.subject();
+                return Err(
+                    WorkError::new(Reason::VersionConflict, "collection precondition")
+                        .with_record(subject.kind, &subject.id),
+                );
             }
         }
         Ok(())
@@ -290,7 +318,29 @@ fn wrong_schema_is_rejected_before_any_write() {
         create_discussion(&store, request).unwrap_err().reason,
         Reason::InvalidRequest
     );
-    assert!(status(&store).unwrap().is_empty());
+    assert!(
+        status(&store)
+            .unwrap()
+            .values()
+            .all(|stats| stats.total == 0)
+    );
+}
+
+fn discussion_versions(
+    store: &MemoryStore,
+    name: &str,
+    version: &str,
+) -> Vec<work_model::DiscussionRecord> {
+    let request =
+        work_model::RecordGetRequest::parse(RecordKind::Discussion, name, version, "all").unwrap();
+    get_records(store, &request)
+        .unwrap()
+        .into_iter()
+        .map(|record| match record {
+            work_model::QueryRecord::Discussion(view) => view.record,
+            _ => panic!("Discussion query"),
+        })
+        .collect()
 }
 
 #[test]
@@ -303,10 +353,10 @@ fn discussions_resume_across_sessions() {
     discussion_round(&store, ask).unwrap();
 
     // A new "session" restores the question and answer state from the store.
-    let progress = show_progress(&store, &id("d1")).unwrap();
-    assert_eq!(progress.outstanding_question.unwrap().id, "q1");
-    assert_eq!(progress.answered, 0);
-    assert_eq!(progress.open_requests.len(), 1);
+    let progress = discussion_versions(&store, "d1", "latest").remove(0);
+    assert_eq!(progress.questions[0].id, "q1");
+    assert!(progress.questions[0].answer.is_none());
+    assert_eq!(progress.open_request_ids.len(), 1);
 
     let mut answer = round("d1", 2);
     answer.answer = Some(AnswerRequest {
@@ -317,10 +367,11 @@ fn discussions_resume_across_sessions() {
     });
     discussion_round(&store, answer).unwrap();
 
-    let (record, newest, _) = show_discussion(&store, &id("d1"), Some(2)).unwrap();
-    assert_eq!(newest, 3);
+    let record = discussion_versions(&store, "d1", "2").remove(0);
+    assert_eq!(record.version, 2);
     assert!(record.questions[0].answer.is_none());
-    let (latest, _, _) = show_discussion(&store, &id("d1"), None).unwrap();
+    let latest = discussion_versions(&store, "d1", "latest").remove(0);
+    assert_eq!(latest.version, 3);
     assert_eq!(
         latest.questions[0]
             .answer
@@ -330,9 +381,22 @@ fn discussions_resume_across_sessions() {
             .as_deref(),
         Some("2")
     );
-    let history = discussion_history(&store, &id("d1")).unwrap();
-    assert_eq!(history.len(), 3);
-    assert_eq!(history[2].answers, 1);
+    let history = discussion_versions(&store, "d1", "all");
+    assert_eq!(
+        history
+            .iter()
+            .map(|record| record.version)
+            .collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!(
+        history[2]
+            .questions
+            .iter()
+            .filter(|item| item.answer.is_some())
+            .count(),
+        1
+    );
 
     assert_eq!(latest.requests[0].text, "build it");
 }
@@ -348,7 +412,7 @@ fn stale_rounds_are_rejected() {
         discussion_round(&store, first).unwrap_err().reason,
         Reason::VersionConflict
     );
-    assert_eq!(discussion_history(&store, &id("d1")).unwrap().len(), 2);
+    assert_eq!(discussion_versions(&store, "d1", "all").len(), 2);
 }
 
 #[test]
@@ -361,7 +425,12 @@ fn a_failed_commit_leaves_no_record() {
             .reason,
         Reason::StorageFailure
     );
-    assert!(status(&store).unwrap().is_empty());
+    assert!(
+        status(&store)
+            .unwrap()
+            .values()
+            .all(|stats| stats.total == 0)
+    );
 }
 
 #[test]
@@ -374,7 +443,7 @@ fn correction_needs_the_exact_reviewed_candidate_and_leaves_history_intact() {
         status(&store)
             .unwrap()
             .iter()
-            .all(|r| r.kind == RecordKind::Discussion)
+            .all(|(kind, stats)| *kind == RecordKind::Discussion || stats.total == 0)
     );
 
     let apply = |text: &str, version: u32, statement: &str| {
@@ -404,10 +473,31 @@ fn correction_needs_the_exact_reviewed_candidate_and_leaves_history_intact() {
     );
     apply(&candidate, 1, "fixed").unwrap();
 
-    let (record, _, corrections) = show_discussion(&store, &id("d1"), None).unwrap();
+    let record = discussion_versions(&store, "d1", "latest").remove(0);
     assert_eq!(record.requests[0].text, "build it");
+    let filter = work_model::RecordListRequest::parse(RecordKind::Correction, None)
+        .unwrap()
+        .with_filters(work_model::RecordListFilters {
+            target_kind: Some(RecordKind::Discussion),
+            target_ids: Some("d1"),
+            ..Default::default()
+        })
+        .unwrap();
+    let corrections = list_record_ids(&store, &filter).unwrap();
     assert_eq!(corrections.len(), 1);
-    assert_eq!(corrections[0].statement, "fixed");
+    let request = work_model::RecordGetRequest::parse(
+        RecordKind::Correction,
+        corrections[0].as_str(),
+        "latest",
+        "all",
+    )
+    .unwrap();
+    let work_model::QueryRecord::Other(StoredRecord::Correction(correction)) =
+        get_records(&store, &request).unwrap().remove(0)
+    else {
+        panic!("Correction query")
+    };
+    assert_eq!(correction.statement, "fixed");
     assert_eq!(
         correction_preview(&store, draft("fixed"))
             .unwrap_err()

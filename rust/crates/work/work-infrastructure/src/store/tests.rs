@@ -505,6 +505,95 @@ fn preview(name: &str) -> TaskPreview {
 }
 
 #[test]
+fn preview_enumeration_validates_every_physical_entry_and_never_mixes_corrections() {
+    let dir = Dir::new("preview-enumeration");
+    let store = FsStore::open(&dir.0);
+    assert!(store.preview_ids().unwrap().is_empty());
+    assert!(!dir.0.exists());
+    let a = store.save_preview(&preview("a"), None).unwrap();
+    store.save_preview(&preview("z"), None).unwrap();
+    let tasks = dir.0.join("preview/task");
+    let correction = dir.0.join("preview/correction");
+    fs::create_dir_all(&correction).unwrap();
+    fs::write(
+        correction.join("not-a-task.json"),
+        "invalid correction content",
+    )
+    .unwrap();
+    assert_eq!(store.preview_ids().unwrap(), [id("a"), id("z")]);
+    let bytes = fs::read(tasks.join("a.json")).unwrap();
+    assert!(
+        String::from_utf8(bytes.clone())
+            .unwrap()
+            .starts_with("{\n  \"schema\":")
+    );
+    for invalid in ["bad name.json", "extra.txt"] {
+        fs::write(tasks.join(invalid), "{}").unwrap();
+        assert_eq!(
+            store.preview_ids().unwrap_err().reason,
+            Reason::InvalidRecord
+        );
+        fs::remove_file(tasks.join(invalid)).unwrap();
+    }
+    fs::create_dir(tasks.join("directory.json")).unwrap();
+    assert_eq!(
+        store.preview_ids().unwrap_err().reason,
+        Reason::InvalidRecord
+    );
+    fs::remove_dir(tasks.join("directory.json")).unwrap();
+    for damage in [
+        "{broken".to_owned(),
+        work_operations::encode(&a)
+            .unwrap()
+            .replace("work-task-preview-file-v1", "invalid-schema"),
+        work_operations::encode(&a)
+            .unwrap()
+            .replace(&a.digest, "wrong-digest"),
+    ] {
+        fs::write(tasks.join("a.json"), damage).unwrap();
+        assert_eq!(
+            store.preview_ids().unwrap_err().reason,
+            Reason::InvalidRecord
+        );
+        assert_eq!(
+            store.read_preview(&id("a")).unwrap_err().reason,
+            Reason::InvalidRecord
+        );
+    }
+    fs::write(tasks.join("a.json"), &bytes).unwrap();
+    fs::copy(tasks.join("a.json"), tasks.join("mismatch.json")).unwrap();
+    assert_eq!(
+        store.preview_ids().unwrap_err().reason,
+        Reason::InvalidRecord
+    );
+    fs::remove_file(tasks.join("mismatch.json")).unwrap();
+    assert_eq!(store.preview_ids().unwrap(), [id("a"), id("z")]);
+    assert_eq!(fs::read(tasks.join("a.json")).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn preview_enumeration_rejects_file_and_directory_symlinks() {
+    use std::os::unix::fs::symlink;
+    let dir = Dir::new("preview-enumeration-links");
+    let store = FsStore::open(&dir.0);
+    store.save_preview(&preview("a"), None).unwrap();
+    let tasks = dir.0.join("preview/task");
+    symlink(tasks.join("a.json"), tasks.join("link.json")).unwrap();
+    assert_eq!(
+        store.preview_ids().unwrap_err().reason,
+        Reason::InvalidRecord
+    );
+    fs::remove_file(tasks.join("link.json")).unwrap();
+    fs::rename(&tasks, dir.0.join("real-tasks")).unwrap();
+    symlink(dir.0.join("real-tasks"), &tasks).unwrap();
+    assert_eq!(
+        store.preview_ids().unwrap_err().reason,
+        Reason::InvalidRecord
+    );
+}
+
+#[test]
 fn preview_cas_checks_id_content_and_cleanup_without_touching_other_plans() {
     let dir = Dir::new("preview-cas");
     let store = FsStore::open(&dir.0);

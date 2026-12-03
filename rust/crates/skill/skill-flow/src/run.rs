@@ -53,8 +53,10 @@ const fn kind_code(kind: DocumentKind) -> &'static str {
 // converts them at the response boundary; CLI maps command-level failures.
 fn source_error(error: &SkillError) -> ErrorData {
     ErrorData {
-        reason: error.reason.code().to_owned(),
-        message: error.message.clone(),
+        common: skill_model::ErrorFields {
+            reason: error.reason.code().to_owned(),
+            message: error.message.clone(),
+        },
         source: error.source.clone(),
         scope: error.scope.map(|scope| scope.code().to_owned()),
         selection: error.selection.clone(),

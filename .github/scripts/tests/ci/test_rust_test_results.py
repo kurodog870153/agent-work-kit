@@ -59,6 +59,32 @@ class RustTestResultsTests(unittest.TestCase):
             self.assertEqual(report["test_counts"], {"passed": 1, "failed": 0, "skipped": 0})
             self.assertEqual(report["phases"]["compile"]["duration_seconds"], 2.5)
 
+    def test_skipped_workspace_and_ignored_doc_tests_cannot_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for phase in rust_test_results.PHASES:
+                (root / f"{phase}.json").write_text(json.dumps({
+                    "phase": phase, "duration_seconds": 1, "exit_code": 0,
+                }), encoding="utf-8")
+            junit = root / "junit.xml"
+            doc = root / "doc.log"
+            for skipped, ignored in ((True, 0), (False, 1)):
+                with self.subTest(skipped=skipped, ignored=ignored):
+                    testcase = '<testcase name="omitted"><skipped /></testcase>' if skipped else ""
+                    junit.write_text('<testsuites><testsuite name="binary">'
+                                     '<testcase name="passed" />' + testcase +
+                                     '</testsuite></testsuites>', encoding="utf-8")
+                    doc.write_text(f"test result: ok. 1 passed; 0 failed; {ignored} ignored; "
+                                   "0 measured; 0 filtered out; finished in 0.01s\n", encoding="utf-8")
+                    report = rust_test_results.build_report(root, junit, {}, min_doc_tests=1)
+                    self.assertEqual(report["status"], "incomplete")
+                    self.assertEqual(report["test_counts"]["skipped"], int(skipped))
+                    self.assertEqual(report["doc_tests"]["ignored"], ignored)
+                    self.assertIn("One or more required nextest tests were skipped" if skipped else
+                                  "One or more required doc tests were ignored", report["diagnostics"])
+                    self.assertEqual(rust_test_results.enforce_command(SimpleNamespace(
+                        directory=root, junit=junit, min_doc_tests=1)), 1)
+
     def test_missing_junit_is_not_zero_tests(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

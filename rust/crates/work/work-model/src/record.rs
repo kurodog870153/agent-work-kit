@@ -8,7 +8,19 @@ pub const DISCUSSION_SCHEMA: &str = "work-discussion";
 pub const CORRECTION_SCHEMA: &str = "work-correction";
 
 /// Kind of a stored formal record; the code is also the storage directory name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordKind {
     Discussion,
@@ -46,20 +58,25 @@ impl RecordKind {
 }
 
 /// Reference to one published version of a record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// An exact published record reference. Use the actual kind, identifier and positive version.
 pub struct RecordRef {
     pub kind: RecordKind,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Immutable published version of this formal record.
     pub version: u32,
 }
 
 /// An exact latest version, or an explicit assertion that a record is absent.
 /// The latest field is required even when its JSON value is null.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Precondition {
     pub kind: RecordKind,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
     #[serde(deserialize_with = "deserialize_latest")]
     pub latest: Option<u32>,
@@ -73,7 +90,9 @@ fn deserialize_latest<'de, D: serde::Deserializer<'de>>(
 
 /// A collection whose membership may affect a reviewed decision.
 /// These are structured associations, not global record-kind counters.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CollectionScope {
     TasksForDiscussion {
@@ -98,6 +117,27 @@ pub enum CollectionScope {
 }
 
 impl CollectionScope {
+    /// Formal subject whose related membership is protected by this scope.
+    pub fn subject(&self) -> crate::ConflictRecord {
+        let (kind, id) = match self {
+            Self::TasksForDiscussion { discussion_id }
+            | Self::RequirementAcceptanceForDiscussion { discussion_id } => {
+                (RecordKind::Discussion, discussion_id)
+            }
+            Self::TasksDependingOnTask { task_id }
+            | Self::TaskAcceptanceForTask { task_id }
+            | Self::ExecutionsForTask { task_id } => (RecordKind::Task, task_id),
+            Self::CorrectionsForRecord {
+                target_kind,
+                target_id,
+            } => (*target_kind, target_id),
+        };
+        crate::ConflictRecord {
+            kind,
+            id: id.clone(),
+        }
+    }
+
     pub fn record_kind(&self) -> RecordKind {
         match self {
             Self::TasksForDiscussion { .. } | Self::TasksDependingOnTask { .. } => RecordKind::Task,
@@ -111,51 +151,58 @@ impl CollectionScope {
 
 /// Exact latest members of a reviewed collection, in stable identifier order.
 /// An empty list explicitly asserts that no related record exists.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CollectionPrecondition {
     pub scope: CollectionScope,
     pub expected: Vec<RecordRef>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DiscussionStatus {
     Open,
     Closed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuestionOption {
+    /// Formal identifier within this collection.
     pub id: String,
     pub text: String,
 }
 
 /// Original user input, preserved once and in its original order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Use a unique request ID within the Discussion and preserve the original user request verbatim.
 pub struct RequirementInput {
+    /// Formal identifier within this collection.
     pub id: String,
     pub text: String,
 }
 
 /// A stable item in the effective state or a TASK-local specification.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
+    /// Formal identifier within this collection.
     pub id: String,
     pub text: String,
 }
 
 /// One question asked of the user, with its optional answer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Use an actual question ID and optional declared choices. Recommendation and reason describe advice, not a user answer.
 pub struct Question {
+    /// Formal identifier within this collection.
     pub id: String,
     pub text: String,
     #[serde(default)]
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub options: Vec<QuestionOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommendation: Option<String>,
@@ -167,7 +214,7 @@ pub struct Question {
 }
 
 /// The question owns its answer. Mixed input refers to the original Request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Answer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -179,29 +226,35 @@ pub struct Answer {
 }
 
 /// An effective decision can defer existing requirements without passing them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Decision {
+    /// Formal identifier within this collection.
     pub id: String,
     pub text: String,
     #[serde(default)]
     pub deferred_requirement_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CurrentState {
     pub goal: String,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub requirements: Vec<Item>,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub constraints: Vec<Item>,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub decisions: Vec<Decision>,
 }
 
 /// Evidence refers to a changed item even when it was removed this round.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StateTarget {
     Goal,
@@ -210,25 +263,30 @@ pub enum StateTarget {
     Decision { id: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EvidenceRef {
     Request { id: String },
     Answer { id: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Exact evidence confirming this target in this immutable Discussion round; never replace the original source.
 pub struct RoundEvidence {
     #[serde(deserialize_with = "crate::serde_object::one")]
     pub target: StateTarget,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub confirmed_by: Vec<EvidenceRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Pending {
+    /// Formal identifier within this collection.
     pub id: String,
     pub text: String,
     #[serde(default)]
@@ -236,37 +294,53 @@ pub struct Pending {
 }
 
 /// Full immutable snapshot after a round. Round evidence belongs to this version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DiscussionRecord {
+    #[schemars(schema_with = "crate::description::schema_discussion_record")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Immutable published version of this formal record.
     pub version: u32,
     pub status: DiscussionStatus,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Original user requests preserved verbatim, in their stored order.
+    /// Select by id; last uses stored order.
     pub requests: Vec<RequirementInput>,
     #[serde(deserialize_with = "crate::serde_object::one")]
     pub current_state: CurrentState,
     pub open_request_ids: Vec<String>,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last uses stored order.
     pub questions: Vec<Question>,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last uses stored order.
     pub pending: Vec<Pending>,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by target.id or target.kind; last is not supported.
     pub round_evidence: Vec<RoundEvidence>,
 }
 
 /// Additive fix for a published record; the corrected version is never touched.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CorrectionRecord {
+    #[schemars(schema_with = "crate::description::schema_correction_record")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Immutable published version of this formal record.
     pub version: u32,
     #[serde(deserialize_with = "crate::serde_object::one")]
     pub target: RecordRef,
     pub statement: String,
     pub reason: String,
     #[serde(deserialize_with = "crate::serde_object::one")]
+    /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
 }

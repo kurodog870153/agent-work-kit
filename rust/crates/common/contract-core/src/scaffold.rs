@@ -1,14 +1,9 @@
-//! Structural scaffold derivation from a contract's declared schema.
-//!
-//! Scaffolds describe shape only. They never stand in for business validation,
-//! evidence or approval.
-
+//! Scaffold derivation from generated standard JSON Schema.
+use crate::model::{ContractRecord, ContractValue};
+use crate::schema::{InstanceType, InstanceTypes, ScalarLiteral, SchemaDocument, StandardSchema};
+use crate::{ContractError, ContractResult};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::error::{ContractError, ContractResult};
-use crate::model::{ContractRecord, ContractValue, SchemaNode};
-
-/// Result of deriving a scaffold: value, unresolved pointers and used branches.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scaffold {
     pub value: ContractValue,
@@ -16,193 +11,215 @@ pub struct Scaffold {
     pub selected_branches: BTreeMap<String, String>,
 }
 
-#[derive(Default)]
-struct Builder {
-    unresolved: BTreeSet<String>,
-    used: BTreeSet<String>,
-}
-
-/// Derive the scaffold of a caller-constructible request contract.
 pub fn derive(
     record: &ContractRecord,
     branches: BTreeMap<String, String>,
 ) -> ContractResult<Scaffold> {
-    let mut builder = Builder::default();
-    let mut object = BTreeMap::new();
-    for field in &record.description.fields {
-        let pointer = format!("/{}", encode_segment(&field.name));
-        if !field.required
-            && !branches
-                .keys()
-                .any(|path| path == &pointer || path.starts_with(&format!("{pointer}/")))
-        {
-            continue;
-        }
-        let value = if let Some(constant) = &field.constant {
-            constant.clone()
-        } else if let Some(schema) = &field.schema {
-            builder.node(schema, record, &pointer, &branches, 0)?
-        } else if field.field_type == crate::model::FieldType::Array {
-            ContractValue::Array(Vec::new())
-        } else {
-            builder.unresolved.insert(pointer.clone());
-            ContractValue::Null
-        };
-        object.insert(field.name.clone(), value);
-    }
-    for pointer in branches.keys() {
-        if !builder.used.contains(pointer) {
-            return Err(ContractError::new(
-                "invalid_branch",
-                "Branch is unknown or its parent was not selected.",
-            ));
-        }
+    let mut builder = Builder {
+        document: &record.schema,
+        branches: &branches,
+        unresolved: BTreeSet::new(),
+        used: BTreeSet::new(),
+    };
+    let value = builder.node(record.schema.keywords(), "", 0)?;
+    if branches.keys().any(|path| !builder.used.contains(path)) {
+        return Err(ContractError::new(
+            "invalid_branch",
+            "Branch is unknown or its parent was not selected.",
+        ));
     }
     Ok(Scaffold {
-        value: ContractValue::Object(object),
+        value,
         unresolved_paths: builder.unresolved.into_iter().collect(),
         selected_branches: branches,
     })
 }
 
-impl Builder {
+struct Builder<'a> {
+    document: &'a SchemaDocument,
+    branches: &'a BTreeMap<String, String>,
+    unresolved: BTreeSet<String>,
+    used: BTreeSet<String>,
+}
+
+fn literal(value: &ScalarLiteral) -> ContractValue {
+    match value {
+        ScalarLiteral::Null => ContractValue::Null,
+        ScalarLiteral::Boolean(value) => ContractValue::Boolean(*value),
+        ScalarLiteral::Integer(value) => ContractValue::Integer(*value),
+        ScalarLiteral::Number(value) => ContractValue::Number(*value),
+        ScalarLiteral::String(value) => ContractValue::String(value.clone()),
+    }
+}
+
+impl Builder<'_> {
+    fn unresolved(&mut self, pointer: &str) -> ContractValue {
+        self.unresolved.insert(pointer.to_owned());
+        ContractValue::Null
+    }
+
+    fn variant_matches(&self, schema: &StandardSchema, variant: &str, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let StandardSchema::Object(node) = schema else {
+            return false;
+        };
+        if let Some(reference) = &node.reference {
+            return self
+                .document
+                .resolve_reference(reference)
+                .is_ok_and(|schema| self.variant_matches(schema, variant, depth + 1));
+        }
+        if let Some(ScalarLiteral::String(value)) = &node.constant {
+            return value == variant;
+        }
+        if let Some(values) = &node.enum_values {
+            return values
+                .iter()
+                .any(|value| matches!(value, ScalarLiteral::String(value) if value == variant));
+        }
+        node.properties
+            .values()
+            .any(|schema| self.variant_matches(schema, variant, depth + 1))
+    }
+
     fn node(
         &mut self,
-        schema: &SchemaNode,
-        record: &ContractRecord,
+        schema: &StandardSchema,
         pointer: &str,
-        branches: &BTreeMap<String, String>,
         depth: usize,
     ) -> ContractResult<ContractValue> {
-        if depth > 32 {
+        if depth > 64 {
             return Err(ContractError::new(
                 "schema_too_deep",
                 "Schema nesting is too deep.",
             ));
         }
-        match schema {
-            SchemaNode::Reference { reference } => {
-                let target = record.definitions.get(reference).ok_or_else(|| {
-                    ContractError::new(
-                        "missing_schema_definition",
-                        format!("Unknown definition: {reference}"),
-                    )
-                })?;
-                self.node(target, record, pointer, branches, depth + 1)
-            }
-            SchemaNode::Constant { value } => Ok(value.clone()),
-            SchemaNode::Nullable { schema } | SchemaNode::Described { schema, .. } => {
-                self.node(schema, record, pointer, branches, depth + 1)
-            }
-            SchemaNode::Scalar { .. } | SchemaNode::Map { .. } | SchemaNode::Open => {
-                self.unresolved.insert(pointer.to_owned());
-                Ok(ContractValue::Null)
-            }
-            SchemaNode::Array { items, min_items } => {
-                let prefix = format!("{pointer}/");
-                let mut indices = BTreeSet::new();
-                for path in branches
-                    .keys()
-                    .filter_map(|path| path.strip_prefix(&prefix))
-                {
-                    let index = path.split('/').next().unwrap_or_default();
-                    let index = index.parse::<usize>().map_err(|_| {
-                        ContractError::new(
-                            "invalid_branch",
-                            format!("Expected array index at {pointer}"),
-                        )
+        let StandardSchema::Object(node) = schema else {
+            return Ok(self.unresolved(pointer));
+        };
+        if let Some(reference) = &node.reference {
+            return self.node(
+                self.document.resolve_reference(reference)?,
+                pointer,
+                depth + 1,
+            );
+        }
+        if let Some(constant) = &node.constant {
+            return Ok(literal(constant));
+        }
+        if let Some(values) = &node.enum_values {
+            if let Some(variant) = self.branches.get(pointer) {
+                let value = values
+                    .iter()
+                    .find(|value| matches!(value, ScalarLiteral::String(value) if value == variant))
+                    .ok_or_else(|| {
+                        ContractError::new("unknown_variant", "Unknown enum variant.")
                     })?;
-                    indices.insert(index);
-                }
-                if indices.iter().copied().ne(0..indices.len()) {
-                    return Err(ContractError::new(
-                        "invalid_branch",
-                        format!("Array branch indices must start at zero without gaps: {pointer}"),
-                    ));
-                }
-                if indices.is_empty() && *min_items > 0 {
-                    self.unresolved.insert(pointer.to_owned());
-                    return Ok(ContractValue::Null);
-                }
-                let mut values = Vec::new();
-                for index in indices {
-                    values.push(self.node(
-                        items,
-                        record,
-                        &format!("{pointer}/{index}"),
-                        branches,
-                        depth + 1,
-                    )?);
-                }
-                if (values.len() as u64) < *min_items {
-                    self.unresolved.insert(pointer.to_owned());
-                }
-                Ok(ContractValue::Array(values))
+                self.used.insert(pointer.to_owned());
+                return Ok(literal(value));
             }
-            SchemaNode::Branch { alternatives } => {
-                if let Some(variant) = branches.get(pointer) {
-                    let selected = alternatives.iter().find(|node| match node {
-                        SchemaNode::Constant { value } => value.as_str() == Some(variant.as_str()),
-                        SchemaNode::Object { properties, .. } => properties.values().any(|node| {
-                            matches!(node, SchemaNode::Constant { value } if value.as_str() == Some(variant.as_str()))
-                        }),
-                        _ => false,
-                    }).ok_or_else(|| ContractError::new(
-                        "unknown_variant",
-                        format!("Unknown variant at {pointer}"),
-                    ))?;
-                    self.used.insert(pointer.to_owned());
-                    self.node(selected, record, pointer, branches, depth + 1)
-                } else {
-                    self.unresolved.insert(pointer.to_owned());
-                    Ok(ContractValue::Null)
+            return Ok(if values.len() == 1 {
+                literal(&values[0])
+            } else {
+                self.unresolved(pointer)
+            });
+        }
+        let alternatives = if !node.one_of.is_empty() {
+            &node.one_of
+        } else {
+            &node.any_of
+        };
+        if !alternatives.is_empty() {
+            if let Some(variant) = self.branches.get(pointer) {
+                let branch = alternatives
+                    .iter()
+                    .find(|schema| self.variant_matches(schema, variant, 0))
+                    .ok_or_else(|| {
+                        ContractError::new("unknown_variant", "Unknown schema variant.")
+                    })?;
+                self.used.insert(pointer.to_owned());
+                return self.node(branch, pointer, depth + 1);
+            }
+            let branches: Vec<_> = alternatives.iter().filter(|schema| {
+                !matches!(schema, StandardSchema::Object(node) if matches!(node.instance_types, Some(InstanceTypes::One(InstanceType::Null))))
+            }).collect();
+            return if branches.len() == 1 {
+                self.node(branches[0], pointer, depth + 1)
+            } else {
+                Ok(self.unresolved(pointer))
+            };
+        }
+        if !node.all_of.is_empty() {
+            let mut merged = BTreeMap::new();
+            for branch in &node.all_of {
+                match self.node(branch, pointer, depth + 1)? {
+                    ContractValue::Object(values) => merged.extend(values),
+                    other => return Ok(other),
                 }
             }
-            SchemaNode::Object {
-                required,
-                properties,
-                discriminator,
-            } => {
-                if let Some(discriminator) = discriminator {
-                    let variant = branches.get(pointer).ok_or_else(|| {
-                        ContractError::new(
-                            "missing_branch",
-                            format!("Branch must be selected: {pointer}"),
-                        )
-                    })?;
-                    let reference = discriminator.mapping.get(variant).ok_or_else(|| {
-                        ContractError::new(
-                            "unknown_variant",
-                            format!("Unknown variant at {pointer}"),
-                        )
-                    })?;
-                    self.used.insert(pointer.to_owned());
-                    let target = record.definitions.get(reference).ok_or_else(|| {
-                        ContractError::new(
-                            "missing_schema_definition",
-                            format!("Unknown definition: {reference}"),
-                        )
-                    })?;
-                    return self.node(target, record, pointer, branches, depth + 1);
-                }
-                let mut object = BTreeMap::new();
-                for (name, child) in properties {
-                    let path = format!("{pointer}/{}", encode_segment(name));
-                    if !required.contains(name)
-                        && !branches.keys().any(|branch| {
-                            branch == &path || branch.starts_with(&format!("{path}/"))
-                        })
-                    {
-                        continue;
-                    }
-                    object.insert(
-                        name.clone(),
-                        self.node(child, record, &path, branches, depth + 1)?,
-                    );
-                }
-                Ok(ContractValue::Object(object))
+            if node.properties.is_empty() {
+                return Ok(ContractValue::Object(merged));
             }
         }
+        if !node.properties.is_empty()
+            || matches!(
+                node.instance_types,
+                Some(InstanceTypes::One(InstanceType::Object))
+            )
+        {
+            let mut object = BTreeMap::new();
+            for (name, child) in &node.properties {
+                let path = format!("{pointer}/{}", encode_segment(name));
+                if node.required.contains(name)
+                    || self
+                        .branches
+                        .keys()
+                        .any(|branch| branch == &path || branch.starts_with(&format!("{path}/")))
+                {
+                    object.insert(name.clone(), self.node(child, &path, depth + 1)?);
+                }
+            }
+            return Ok(ContractValue::Object(object));
+        }
+        if let Some(items) = &node.items {
+            let prefix = format!("{pointer}/");
+            let mut indices = BTreeSet::new();
+            for suffix in self
+                .branches
+                .keys()
+                .filter_map(|path| path.strip_prefix(&prefix))
+            {
+                let index = suffix
+                    .split('/')
+                    .next()
+                    .unwrap_or_default()
+                    .parse::<usize>()
+                    .map_err(|_| {
+                        ContractError::new("invalid_branch", "Expected array branch index.")
+                    })?;
+                indices.insert(index);
+            }
+            if indices.iter().copied().ne(0..indices.len()) {
+                return Err(ContractError::new(
+                    "invalid_branch",
+                    "Array branch indices must start at zero without gaps.",
+                ));
+            }
+            if indices.is_empty() && node.min_items.unwrap_or_default() > 0 {
+                return Ok(self.unresolved(pointer));
+            }
+            let mut values = Vec::new();
+            for index in indices {
+                values.push(self.node(items, &format!("{pointer}/{index}"), depth + 1)?);
+            }
+            if values.len() < node.min_items.unwrap_or_default() as usize {
+                self.unresolved.insert(pointer.to_owned());
+            }
+            return Ok(ContractValue::Array(values));
+        }
+        Ok(self.unresolved(pointer))
     }
 }
 

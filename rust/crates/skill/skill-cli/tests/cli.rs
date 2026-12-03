@@ -341,7 +341,10 @@ fn the_skill_registry_is_structurally_valid_and_lists_its_surface() {
 fn the_declared_request_contract_matches_the_serde_type() {
     let registry = registry().unwrap();
     let described = query::describe_contract(&registry, RESOLVE_REQUEST).unwrap();
-    let declared: Vec<_> = described.fields.keys().cloned().collect();
+    let contract_core::schema::StandardSchema::Object(root) = described.schema.keywords() else {
+        panic!("request must have an object schema");
+    };
+    let declared: Vec<_> = root.properties.keys().cloned().collect();
     let serialized = serialized_keys(&dto(&["task"]));
     for name in &declared {
         assert!(
@@ -448,8 +451,10 @@ fn model_envelope_preserves_the_public_skill_wire_shape() {
     );
 
     let error = ErrorData {
-        reason: Reason::InvalidUtf8.code().to_owned(),
-        message: "cannot read source".to_owned(),
+        common: contract_core::schema::ErrorFields {
+            reason: Reason::InvalidUtf8.code().to_owned(),
+            message: "cannot read source".to_owned(),
+        },
         source: Some("work/root".to_owned()),
         scope: None,
         selection: None,

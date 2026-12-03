@@ -10,9 +10,12 @@ pub mod clap_tree;
 pub mod error;
 pub mod model;
 pub mod payload;
+pub mod projection;
 pub mod query;
 pub mod registry;
 pub mod scaffold;
+pub mod schema;
+pub mod selection;
 pub mod validation;
 
 pub use error::{ContractError, ContractResult};

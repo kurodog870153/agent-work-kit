@@ -26,6 +26,9 @@ pub trait RecordStore {
     /// Latest related records, including their actual versions, in stable ID order.
     fn related_refs(&self, scope: &CollectionScope) -> Result<Vec<RecordRef>, WorkError>;
 
+    /// Stable IDs from the physical task-preview source; validate every entry.
+    fn preview_ids(&self) -> Result<Vec<RecordId>, WorkError>;
+
     /// Read the current non-formal plan, verifying its identity and digest.
     fn read_preview(&self, id: &RecordId) -> Result<Option<TaskPreviewEnvelope>, WorkError>;
 

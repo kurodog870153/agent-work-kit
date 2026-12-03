@@ -10,7 +10,7 @@ mod candidate;
 pub use candidate::validate_candidate;
 
 use work_model::{
-    Attempt, ConclusionInput, CriterionState, CriterionStatus, EXECUTION_SCHEMA, ExecutionRecord,
+    AcceptanceStatus, Attempt, ConclusionInput, CriterionState, EXECUTION_SCHEMA, ExecutionRecord,
     ExecutionRecordRequest, Item, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordId,
     ReferenceChanges, RequiredText, RequirementAcceptanceRecord,
     RequirementAcceptanceRecordRequest, RequirementConclusion, RequirementScope, RequirementState,
@@ -430,10 +430,10 @@ pub fn criterion_states(
                 .unwrap_or_default();
             let floor = since.get(criterion.id.as_str()).copied().unwrap_or(1);
             let status = match own.iter().rev().find(|item| item.task_version >= floor) {
-                Some(item) if item.verdict == Verdict::Passed => CriterionStatus::Passed,
-                Some(_) => CriterionStatus::Failed,
-                None if own.is_empty() => CriterionStatus::Missing,
-                None => CriterionStatus::NeedsReconfirm,
+                Some(item) if item.verdict == Verdict::Passed => AcceptanceStatus::Passed,
+                Some(_) => AcceptanceStatus::Failed,
+                None if own.is_empty() => AcceptanceStatus::Missing,
+                None => AcceptanceStatus::NeedsReconfirm,
             };
             CriterionState {
                 criterion_id: criterion.id.clone(),
@@ -448,7 +448,7 @@ pub fn criterion_states(
 pub fn completion_blockers(states: &[CriterionState]) -> Vec<String> {
     states
         .iter()
-        .filter(|state| state.status != CriterionStatus::Passed)
+        .filter(|state| state.status != AcceptanceStatus::Passed)
         .map(|state| format!("{} is {:?}", state.criterion_id, state.status))
         .collect()
 }

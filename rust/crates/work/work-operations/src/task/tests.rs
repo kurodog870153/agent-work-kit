@@ -91,7 +91,7 @@ fn accepted(task: &TaskRecord, items: Vec<ConclusionInput>) -> TaskAcceptanceRec
     .unwrap()
 }
 
-fn states(history: &[TaskRecord], acceptance: &TaskAcceptanceRecord) -> Vec<CriterionStatus> {
+fn states(history: &[TaskRecord], acceptance: &TaskAcceptanceRecord) -> Vec<AcceptanceStatus> {
     criterion_states(history, Some(acceptance))
         .into_iter()
         .map(|state| state.status)
@@ -187,7 +187,7 @@ fn a_later_conclusion_replaces_an_earlier_one() {
     .unwrap();
     assert_eq!(
         states(std::slice::from_ref(&task), &record),
-        [CriterionStatus::Passed, CriterionStatus::Missing]
+        [AcceptanceStatus::Passed, AcceptanceStatus::Missing]
     );
 }
 
@@ -228,9 +228,9 @@ fn revision_reopens_and_only_affected_criteria_need_reconfirmation() {
     assert_eq!(
         states(&history, &record),
         [
-            CriterionStatus::Passed,
-            CriterionStatus::NeedsReconfirm,
-            CriterionStatus::Missing
+            AcceptanceStatus::Passed,
+            AcceptanceStatus::NeedsReconfirm,
+            AcceptanceStatus::Missing
         ]
     );
 }
@@ -244,7 +244,7 @@ fn unchanged_criteria_can_be_forced_back_into_review() {
     let next = revise_task(&task, change, &[]).unwrap();
     assert_eq!(
         states(&[task.clone(), next.clone()], &record)[0],
-        CriterionStatus::NeedsReconfirm
+        AcceptanceStatus::NeedsReconfirm
     );
     let mut unknown = revise(1);
     unknown.reconfirm_criteria = vec!["zz".to_owned()];

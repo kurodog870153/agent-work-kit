@@ -164,9 +164,9 @@ pub fn registry() -> ContractResult<Registry> {
     Registry::build(DomainResources {
         domain: DOMAIN.to_owned(),
         root_commands: vec![commands()],
-        contracts: contract_records()
+        contracts: contract_records()?
             .into_iter()
-            .chain(query_contract_records())
+            .chain(query_contract_records()?)
             .collect(),
         examples: contract_examples(),
     })

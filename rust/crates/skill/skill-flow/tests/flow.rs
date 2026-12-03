@@ -155,8 +155,10 @@ fn an_invalid_next_set_rejects_the_switch() {
     assert_eq!(error.reason, Reason::MissingFrontmatter);
     let envelope: Envelope<()> = Envelope::Error {
         error: ErrorData {
-            reason: error.reason.code().to_owned(),
-            message: error.message.clone(),
+            common: skill_model::ErrorFields {
+                reason: error.reason.code().to_owned(),
+                message: error.message.clone(),
+            },
             source: error.source.clone(),
             scope: error.scope.map(|scope| scope.code().to_owned()),
             selection: error.selection.clone(),
@@ -246,6 +248,6 @@ fn full_validation_rejects_references_outside_the_instruction_tree() {
         report
             .failures
             .iter()
-            .any(|error| error.reason == Reason::BoundaryViolation.code())
+            .any(|error| error.common.reason == Reason::BoundaryViolation.code())
     );
 }

@@ -22,18 +22,24 @@ def load_workspace_result(directory, commit, platform, run_id, attempt):
             not result.get("test_ids_sha256") or result.get("status") != "passed" or
             not isinstance(tests, list) or not tests or result.get("test_count") != len(tests) or
             not isinstance(docs, dict) or docs.get("passed", 0) < 1 or docs.get("failed") != 0 or
+            docs.get("ignored") != 0 or
             any(phases.get(phase, {}).get("status") != "passed" or
                 "--workspace" not in phases[phase].get("command", [])
                 for phase in ("compile", "test", "doc")) or
-            any(not test.get("id") or test.get("outcome") == "failed" for test in tests)):
+            any(not isinstance(test, dict) or not test.get("id") or
+                test.get("outcome") != "passed" for test in tests)):
         raise ValueError(f"Rust workspace evidence is incomplete or failed: {paths[0]}")
     return result
 
 
 REQUIRED_EVIDENCE = ("work_contracts", "skill_contracts", "on_demand_sources", "discussion_versions",
-                     "trace_anchors", "independent_skills", "host_association_and_scoped_planning",
+                     "record_query_anchors", "record_query_contracts", "standard_json_schema",
+                     "independent_skills", "host_association_and_scoped_planning",
                      "host_scoped_acceptance_isolation", "host_impact_and_authorization",
-                     "host_retire_external_stop", "host_criteria_and_resolved_review")
+                     "host_retire_external_stop", "host_criteria_and_resolved_review",
+                     "host_preview_exact_candidate_resume", "host_task_preview_and_log",
+                     "host_correction_preview", "public_contract_examples_executed",
+                     "actual_success_and_error_wire_contracts_checked", "host_record_repair")
 
 
 def complete_capability_scenarios(evidence):
@@ -46,6 +52,20 @@ def complete_capability_scenarios(evidence):
                isinstance(case.get("observed_cli"), list) and
                isinstance(case.get("assertions"), list) and case["assertions"]
                for case in cases.values())
+
+
+def complete_host_simulation(evidence):
+    """Apply the same actual scenario evidence requirements in gate and summary."""
+    if not isinstance(evidence, dict) or any(not evidence.get(key) for key in REQUIRED_EVIDENCE):
+        return False
+    repair = evidence["host_record_repair"]
+    return (evidence["record_query_anchors"] == 5 and evidence["record_query_contracts"] == 7
+            and evidence["standard_json_schema"] is True
+            and evidence["host_preview_exact_candidate_resume"] is True
+            and isinstance(repair, dict) and repair.get("status") == "passed"
+            and isinstance(repair.get("observed_cli"), list) and bool(repair["observed_cli"])
+            and isinstance(repair.get("assertions"), list) and bool(repair["assertions"])
+            and complete_capability_scenarios(evidence))
 
 
 def load_installed_host_evidence(directory, platform, commit, run_id, attempt):
@@ -63,8 +83,7 @@ def load_installed_host_evidence(directory, platform, commit, run_id, attempt):
                 record.get("run_attempt") != attempt or record.get("status") != "passed" or
                 not record.get("version") or
                 not record.get("zip") or not record.get("zip_sha256") or
-                any(not evidence.get(key) for key in REQUIRED_EVIDENCE) or
-                not complete_capability_scenarios(evidence)):
+                not complete_host_simulation(evidence)):
             raise ValueError(f"Host simulation evidence is invalid for {host} {platform}")
         outcomes[host] = record
     return outcomes

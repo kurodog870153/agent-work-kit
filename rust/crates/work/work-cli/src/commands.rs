@@ -8,16 +8,11 @@ use contract_core::payload::{
 };
 use contract_core::{ContractResult, DomainResources, Registry};
 use work_model::{
-    APPLY_REQUEST_SCHEMA, CORRECTION_LIST_RESPONSE, CORRECTION_PREVIEW_RESPONSE,
-    DISCUSSION_CREATE_SCHEMA, DISCUSSION_ITEM_RESPONSE, DISCUSSION_ITEM_SCHEMA,
-    DISCUSSION_RESPONSE, DISCUSSION_ROUND_SCHEMA, DOMAIN, DRAFT_REQUEST_SCHEMA,
-    EXECUTION_RECORD_SCHEMA, EXECUTION_RESPONSE, HISTORY_RESPONSE, PLANNING_CONTEXT_RESPONSE,
-    PLANNING_CONTEXT_SCHEMA, PREVIEW_CONTEXT_RESPONSE, PROGRESS_RESPONSE,
-    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RESPONSE,
-    REQUIREMENT_CONTEXT_RESPONSE, STATUS_RESPONSE, TASK_ACCEPTANCE_RECORD_SCHEMA,
-    TASK_ACCEPTANCE_RESPONSE, TASK_APPLY_RESPONSE, TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA,
-    TASK_CONTEXT_RESPONSE, TASK_PLAN_RESPONSE, TASK_PLAN_SCHEMA, TASK_PREVIEW_RESPONSE,
-    TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TRACE_RESPONSE, WRITE_RESPONSE, contract_examples,
+    APPLY_REQUEST_SCHEMA, CORRECTION_PREVIEW_RESPONSE, DISCUSSION_CREATE_SCHEMA,
+    DISCUSSION_ROUND_SCHEMA, DOMAIN, DRAFT_REQUEST_SCHEMA, EXECUTION_RECORD_SCHEMA,
+    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, STATUS_RESPONSE, TASK_ACCEPTANCE_RECORD_SCHEMA,
+    TASK_COMPLETE_SCHEMA, TASK_PREVIEW_APPLY_RESPONSE, TASK_PREVIEW_APPLY_SCHEMA,
+    TASK_PREVIEW_SAVE_RESPONSE, TASK_PREVIEW_SAVE_SCHEMA, WRITE_RESPONSE, contract_examples,
     contract_records,
 };
 
@@ -60,24 +55,6 @@ fn request_argument() -> CommandArgument {
     )
 }
 
-fn id_argument(help: &str) -> CommandArgument {
-    argument(
-        "id",
-        true,
-        &format!(
-            "{help} Non-empty ASCII letters, digits, hyphen or underscore; use the actual record ID."
-        ),
-    )
-}
-
-fn version_argument() -> CommandArgument {
-    argument(
-        "version",
-        false,
-        "Positive u32 published version (1 through 4294967295); the latest when omitted.",
-    )
-}
-
 fn leaf(
     name: &str,
     help: &str,
@@ -109,15 +86,11 @@ fn leaf(
             "Review correction preview and use its exact candidate and reviewed version with independent approval.",
             "Publish a Correction.",
         ),
-        Some(TASK_PLAN_SCHEMA) => (
-            "Use current pinned Discussion versions and actual selected requirement scopes. Address each TASK once; every selected requirement needs a TASK or an effective formal resolution. New/revised TASKs need nonempty deliverables and criteria, full criterion coverage and an acyclic dependency graph.",
-            "Read canonical plan and observed dependencies; no formal record write.",
-        ),
-        Some(TASK_PREVIEW_SCHEMA) => (
-            "Use task plan's actual reviewed dependencies and expected previous digest or absence.",
+        Some(TASK_PREVIEW_SAVE_SCHEMA) => (
+            "Provide Drafts and the exact previous digest or absence; review the saved canonical Preview before independent approval.",
             "Save or replace a working Preview, not formal TASK history.",
         ),
-        Some(TASK_APPLY_SCHEMA) => (
+        Some(TASK_PREVIEW_APPLY_SCHEMA) => (
             "Review the saved Preview and obtain approval for its exact digest; dependencies must still be compatible.",
             "Publish TASK versions; clean up Preview only after full success.",
         ),
@@ -137,14 +110,6 @@ fn leaf(
             "Use the actual Discussion version, effective scope, non-blank evidence and distinct actual TASK references where applicable.",
             "Publish Requirement Acceptance conclusion.",
         ),
-        Some(PLANNING_CONTEXT_SCHEMA) => (
-            "Use actual Discussion references and optional working Preview ID.",
-            "Read planning context.",
-        ),
-        Some(DISCUSSION_ITEM_SCHEMA) => (
-            "Use actual Discussion ID, version and typed selector.",
-            "Read Discussion item.",
-        ),
         _ => (
             "Use the actual Work data root and existing IDs or versions where required.",
             "Read only; no formal record write.",
@@ -161,27 +126,7 @@ fn group(name: &str, help: &str, children: Vec<CommandNode>) -> CommandNode {
     node
 }
 
-fn commands() -> CommandNode {
-    let mut kind = argument("kind", true, "Kind of the corrected record.");
-    kind.choices = [
-        "discussion",
-        "task",
-        "execution",
-        "task_acceptance",
-        "requirement_acceptance",
-    ]
-    .map(str::to_owned)
-    .into();
-    let mut trace_kind = argument("kind", true, "Kind of the record to trace from.");
-    trace_kind.choices = [
-        "discussion",
-        "task",
-        "execution",
-        "task_acceptance",
-        "requirement_acceptance",
-    ]
-    .map(str::to_owned)
-    .into();
+fn commands() -> ContractResult<CommandNode> {
     let mut scope = argument("scope", false, "Entries to list; all when omitted.");
     scope.choices = ["all", "commands", "contracts"].map(str::to_owned).into();
     let mut branch = argument("branch", false, "Branch selection as <pointer>=<variant>.");
@@ -227,38 +172,6 @@ fn commands() -> CommandNode {
                     Some(DISCUSSION_ROUND_SCHEMA),
                     WRITE_RESPONSE,
                 ),
-                leaf(
-                    "show",
-                    "Read one Discussion version.",
-                    vec![
-                        root_argument(),
-                        id_argument("Discussion ID."),
-                        version_argument(),
-                    ],
-                    None,
-                    DISCUSSION_RESPONSE,
-                ),
-                leaf(
-                    "item",
-                    "Read one typed item and its evidence in a Discussion version.",
-                    vec![root_argument(), request_argument()],
-                    Some(DISCUSSION_ITEM_SCHEMA),
-                    DISCUSSION_ITEM_RESPONSE,
-                ),
-                leaf(
-                    "history",
-                    "Summarise every Discussion version.",
-                    vec![root_argument(), id_argument("Discussion ID.")],
-                    None,
-                    HISTORY_RESPONSE,
-                ),
-                leaf(
-                    "progress",
-                    "Report open question, pending items and decisions.",
-                    vec![root_argument(), id_argument("Discussion ID.")],
-                    None,
-                    PROGRESS_RESPONSE,
-                ),
             ],
         ),
         group(
@@ -279,163 +192,80 @@ fn commands() -> CommandNode {
                     Some(APPLY_REQUEST_SCHEMA),
                     WRITE_RESPONSE,
                 ),
-                leaf(
-                    "list",
-                    "List Corrections of one record.",
-                    vec![root_argument(), kind, id_argument("Corrected record ID.")],
-                    None,
-                    CORRECTION_LIST_RESPONSE,
-                ),
             ],
         ),
         group(
             "task",
             "TASK records: goal, requirements, constraints, decisions and acceptance criteria.",
+            vec![leaf(
+                "complete",
+                "Complete a TASK once every required criterion has a passing conclusion.",
+                vec![root_argument(), request_argument()],
+                Some(TASK_COMPLETE_SCHEMA),
+                WRITE_RESPONSE,
+            )],
+        ),
+        group(
+            "task-preview",
+            "Non-formal TASK candidates for independent review and approval.",
             vec![
                 leaf(
-                    "plan",
-                    "Read a canonical plan and its observed dependencies; writes nothing.",
-                    vec![root_argument(), request_argument()],
-                    Some(TASK_PLAN_SCHEMA),
-                    TASK_PLAN_RESPONSE,
-                ),
-                leaf(
-                    "preview",
-                    "Save a working Preview using the exact reviewed dependencies and expected digest.",
-                    vec![root_argument(), request_argument()],
-                    Some(TASK_PREVIEW_SCHEMA),
-                    TASK_PREVIEW_RESPONSE,
-                ),
-                leaf(
-                    "planning-context",
-                    "Read selected requirements, related TASKs, effective acceptance and a working Preview.",
-                    vec![root_argument(), request_argument()],
-                    Some(PLANNING_CONTEXT_SCHEMA),
-                    PLANNING_CONTEXT_RESPONSE,
-                ),
-                leaf(
-                    "preview-context",
-                    "Resolve a working Preview, candidate changes and consistency.",
-                    vec![root_argument(), id_argument("Preview ID.")],
+                    "list",
+                    "List working Preview IDs and available fields.",
+                    vec![root_argument()],
                     None,
-                    PREVIEW_CONTEXT_RESPONSE,
+                    work_model::RECORD_LIST_RESPONSE,
                 ),
                 leaf(
-                    "context",
-                    "Read approved TASK specification, effective evidence and prerequisites.",
-                    vec![root_argument(), id_argument("TASK ID.")],
+                    "get",
+                    "Read selected Preview fields; all means stored fields only.",
+                    vec![
+                        root_argument(),
+                        argument("ids", true, "Comma-separated Preview IDs, or all alone."),
+                        argument(
+                            "fields",
+                            true,
+                            "Comma-separated Field Paths, all (stored only), or derived.",
+                        ),
+                        {
+                            let mut select = argument(
+                                "select",
+                                false,
+                                "Declared collection identity selection.",
+                            );
+                            select.action = ArgumentAction::Append;
+                            select
+                        },
+                    ],
                     None,
-                    TASK_CONTEXT_RESPONSE,
+                    work_model::TASK_PREVIEW_GET_RESPONSE,
                 ),
                 leaf(
-                    "preview-show",
-                    "Read a working Preview by its independent ID.",
-                    vec![root_argument(), id_argument("Preview ID.")],
-                    None,
-                    TASK_PREVIEW_RESPONSE,
+                    "save",
+                    "Generate, validate and atomically save candidates from Drafts; no formal TASK write.",
+                    vec![root_argument(), request_argument()],
+                    Some(TASK_PREVIEW_SAVE_SCHEMA),
+                    TASK_PREVIEW_SAVE_RESPONSE,
                 ),
                 leaf(
                     "apply",
-                    "Publish the exact approved Preview; clean up only after full success.",
+                    "Publish the independently approved exact Preview; retain it on incomplete publication.",
                     vec![root_argument(), request_argument()],
-                    Some(TASK_APPLY_SCHEMA),
-                    TASK_APPLY_RESPONSE,
-                ),
-                leaf(
-                    "complete",
-                    "Complete a TASK once every required criterion has a passing conclusion.",
-                    vec![root_argument(), request_argument()],
-                    Some(TASK_COMPLETE_SCHEMA),
-                    WRITE_RESPONSE,
-                ),
-                leaf(
-                    "show",
-                    "Read one TASK version with criterion states and links.",
-                    vec![root_argument(), id_argument("TASK ID."), version_argument()],
-                    None,
-                    TASK_RESPONSE,
+                    Some(TASK_PREVIEW_APPLY_SCHEMA),
+                    TASK_PREVIEW_APPLY_RESPONSE,
                 ),
             ],
         ),
         group(
             "execution",
             "Execution records and their attempts.",
-            vec![
-                leaf(
-                    "record",
-                    "Create an Execution or add an attempt to it.",
-                    vec![root_argument(), request_argument()],
-                    Some(EXECUTION_RECORD_SCHEMA),
-                    WRITE_RESPONSE,
-                ),
-                leaf(
-                    "show",
-                    "Read one Execution version.",
-                    vec![
-                        root_argument(),
-                        id_argument("Execution ID."),
-                        version_argument(),
-                    ],
-                    None,
-                    EXECUTION_RESPONSE,
-                ),
-            ],
-        ),
-        group(
-            "acceptance",
-            "Acceptance conclusions for TASKs and for the requirement.",
-            vec![
-                leaf(
-                    "task-record",
-                    "Save TASK Acceptance conclusions reported by the Host or a named user.",
-                    vec![root_argument(), request_argument()],
-                    Some(TASK_ACCEPTANCE_RECORD_SCHEMA),
-                    WRITE_RESPONSE,
-                ),
-                leaf(
-                    "task-show",
-                    "Read TASK Acceptance with current criterion states.",
-                    vec![
-                        root_argument(),
-                        id_argument("TASK Acceptance ID."),
-                        version_argument(),
-                    ],
-                    None,
-                    TASK_ACCEPTANCE_RESPONSE,
-                ),
-                leaf(
-                    "requirement-record",
-                    "Save a Requirement Acceptance conclusion for a Discussion.",
-                    vec![root_argument(), request_argument()],
-                    Some(REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA),
-                    WRITE_RESPONSE,
-                ),
-                leaf(
-                    "requirement-context",
-                    "Read current scoped acceptance and effective evidence for a Discussion.",
-                    vec![root_argument(), id_argument("Discussion ID.")],
-                    None,
-                    REQUIREMENT_CONTEXT_RESPONSE,
-                ),
-                leaf(
-                    "requirement-show",
-                    "Read Requirement Acceptance with its current state.",
-                    vec![
-                        root_argument(),
-                        id_argument("Requirement Acceptance ID."),
-                        version_argument(),
-                    ],
-                    None,
-                    REQUIREMENT_ACCEPTANCE_RESPONSE,
-                ),
-            ],
-        ),
-        leaf(
-            "trace",
-            "Trace Discussion, TASK, Execution and Acceptance links around one record.",
-            vec![root_argument(), trace_kind, id_argument("Record ID.")],
-            None,
-            TRACE_RESPONSE,
+            vec![leaf(
+                "record",
+                "Create an Execution or add an attempt to it.",
+                vec![root_argument(), request_argument()],
+                Some(EXECUTION_RECORD_SCHEMA),
+                WRITE_RESPONSE,
+            )],
         ),
         leaf(
             "status",
@@ -477,6 +307,175 @@ fn commands() -> CommandNode {
             vec![argument("contract", true, "Contract identifier."), branch],
         ),
     ];
+    // Formal groups share only the query parameter shape; domain contracts
+    // and write operations remain owned by their respective groups.
+    for (name, request) in [
+        ("task-acceptance", TASK_ACCEPTANCE_RECORD_SCHEMA),
+        (
+            "requirement-acceptance",
+            REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA,
+        ),
+    ] {
+        root.children.push(group(
+            name,
+            "Formal acceptance records.",
+            vec![leaf(
+                "record",
+                "Record a formal acceptance conclusion.",
+                vec![root_argument(), request_argument()],
+                Some(request),
+                WRITE_RESPONSE,
+            )],
+        ));
+    }
+    for (name, response, kind) in [
+        (
+            "discussion",
+            "work-discussion-get-response",
+            work_model::RecordKind::Discussion,
+        ),
+        (
+            "correction",
+            "work-correction-get-response",
+            work_model::RecordKind::Correction,
+        ),
+        (
+            "task",
+            "work-task-get-response",
+            work_model::RecordKind::Task,
+        ),
+        (
+            "execution",
+            "work-execution-get-response",
+            work_model::RecordKind::Execution,
+        ),
+        (
+            "task-acceptance",
+            "work-task-acceptance-get-response",
+            work_model::RecordKind::TaskAcceptance,
+        ),
+        (
+            "requirement-acceptance",
+            "work-requirement-acceptance-get-response",
+            work_model::RecordKind::RequirementAcceptance,
+        ),
+    ] {
+        let node = root
+            .children
+            .iter_mut()
+            .find(|node| node.name == name)
+            .expect("formal group");
+        let mut list_args = vec![root_argument()];
+        if name == "correction" {
+            let mut target_kind = argument(
+                "target-kind",
+                false,
+                "Kind of corrected formal record; pair with target-ids.",
+            );
+            target_kind.choices = [
+                "discussion",
+                "task",
+                "execution",
+                "task_acceptance",
+                "requirement_acceptance",
+            ]
+            .map(str::to_owned)
+            .into();
+            list_args.extend([
+                target_kind,
+                argument(
+                    "target-ids",
+                    false,
+                    "Comma-separated corrected record IDs; pair with target-kind.",
+                ),
+            ]);
+        }
+        match kind {
+            work_model::RecordKind::Task => {
+                list_args.extend([
+                    argument(
+                        "discussion-ids",
+                        false,
+                        "Comma-separated Discussion IDs; OR within this parameter.",
+                    ),
+                    argument(
+                        "dependency-ids",
+                        false,
+                        "Return downstream TASKs depending on these IDs.",
+                    ),
+                    argument(
+                        "dependent-ids",
+                        false,
+                        "Return upstream TASKs these IDs depend on.",
+                    ),
+                    {
+                        let mut flag = argument(
+                            "transitive",
+                            false,
+                            "Include indirect dependencies; requires a dependency direction.",
+                        );
+                        flag.action = ArgumentAction::SetTrue;
+                        flag
+                    },
+                ]);
+            }
+            work_model::RecordKind::Execution | work_model::RecordKind::TaskAcceptance => list_args
+                .push(argument(
+                    "task-ids",
+                    false,
+                    "Comma-separated owning TASK IDs.",
+                )),
+            work_model::RecordKind::RequirementAcceptance => list_args.push(argument(
+                "discussion-ids",
+                false,
+                "Comma-separated owning Discussion IDs.",
+            )),
+            _ => {}
+        }
+        if let Some(values) = work_model::legal_statuses(kind).map_err(|error| {
+            contract_core::ContractError::new("invalid_schema", error.to_string())
+        })? {
+            let mut filter = argument(
+                "status",
+                false,
+                "Keep records with this latest serialized status.",
+            );
+            filter.choices = values;
+            list_args.push(filter);
+        }
+        node.children.push(leaf(
+            "list",
+            "List latest record IDs and discover available fields.",
+            list_args,
+            None,
+            work_model::RECORD_LIST_RESPONSE,
+        ));
+        node.children.push(leaf(
+            "get",
+            "Read requested fields from explicit records and versions.",
+            vec![
+                root_argument(),
+                argument("ids", true, "Comma-separated record IDs, or all alone."),
+                argument(
+                    "fields",
+                    true,
+                    "Comma-separated dot paths, or all for stored fields only.",
+                ),
+                argument(
+                    "version",
+                    false,
+                    "latest (default), a positive integer, or all.",
+                ),
+                { let mut select=argument("select",false,"Select a declared collection by identity or last; repeat for distinct selections."); select.action=ArgumentAction::Append; select },
+            ],
+            None,
+            response,
+        ));
+    }
+    if let Some(node) = root.children.iter_mut().find(|node| node.name == "status") {
+        node.help =
+            "Summarize the latest records with bounded counts, including zero statuses.".to_owned();
+    }
     for child in &mut root.children {
         match child.name.as_str() {
             "list" => child.response_contract = Some(LIST_RESPONSE.to_owned()),
@@ -494,17 +493,19 @@ fn commands() -> CommandNode {
             _ => {}
         }
     }
-    root
+    Ok(root)
 }
 
 /// Assemble and structurally validate the Work CLI registry.
 pub fn registry() -> ContractResult<Registry> {
     Registry::build(DomainResources {
         domain: DOMAIN.to_owned(),
-        root_commands: vec![commands()],
-        contracts: contract_records()
+        root_commands: vec![commands()?],
+        contracts: contract_records()?
             .into_iter()
-            .chain(query_contract_records())
+            .chain(query_contract_records()?)
+            .chain(work_model::record_query_contracts()?)
+            .chain(work_model::preview_query_contracts()?)
             .collect(),
         examples: contract_examples(),
     })
