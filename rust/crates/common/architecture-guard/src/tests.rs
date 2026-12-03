@@ -392,9 +392,9 @@ fn business_layers_do_not_assemble_public_responses() {
 
 #[test]
 fn response_schema_guard_detects_regressions() {
-    assert!(assigns_public_response_schema("schema: TRACE_RESPONSE,"));
+    assert!(assigns_public_response_schema("schema: STATUS_RESPONSE,"));
     assert!(assigns_public_response_schema(
-        "    schema: PROGRESS_RESPONSE,"
+        "    schema: TASK_PREVIEW_SAVE_RESPONSE,"
     ));
     assert!(!assigns_public_response_schema(
         "schema: DISCUSSION_SCHEMA.to_owned(),"

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CorrectionRecord, Item, ItemChanges, Origin, RecordId, RecordRef};
+use crate::{Item, ItemChanges, Origin, RecordId, RecordRef};
 
 pub const TASK_SCHEMA: &str = "work-task";
 pub const EXECUTION_SCHEMA: &str = "work-execution";
@@ -13,30 +13,25 @@ pub const REQUIREMENT_ACCEPTANCE_SCHEMA: &str = "work-requirement-acceptance";
 pub const TASK_CREATE_SCHEMA: &str = "work-task-create-request";
 pub const TASK_REVISE_SCHEMA: &str = "work-task-revise-request";
 pub const TASK_RETIRE_SCHEMA: &str = "work-task-retire-request";
-pub const TASK_PREVIEW_SCHEMA: &str = "work-task-preview-request";
-pub const TASK_APPLY_SCHEMA: &str = "work-task-apply-request";
-pub const TASK_PREVIEW_RESPONSE: &str = "work-task-preview-response";
+pub const TASK_PREVIEW_SAVE_SCHEMA: &str = "work-task-preview-save-request";
+pub const TASK_PREVIEW_APPLY_SCHEMA: &str = "work-task-preview-apply-request";
+pub const TASK_PREVIEW_SAVE_RESPONSE: &str = "work-task-preview-save-response";
 pub const TASK_COMPLETE_SCHEMA: &str = "work-task-complete-request";
 pub const EXECUTION_RECORD_SCHEMA: &str = "work-execution-record-request";
 pub const TASK_ACCEPTANCE_RECORD_SCHEMA: &str = "work-task-acceptance-record-request";
 pub const REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA: &str = "work-requirement-acceptance-record-request";
 
-pub const TASK_RESPONSE: &str = "work-task-response";
-pub const EXECUTION_RESPONSE: &str = "work-execution-response";
-pub const TASK_ACCEPTANCE_RESPONSE: &str = "work-task-acceptance-response";
-pub const REQUIREMENT_ACCEPTANCE_RESPONSE: &str = "work-requirement-acceptance-response";
-pub const TRACE_RESPONSE: &str = "work-trace-response";
-
 /// Every formal criterion gates completion. Empty deliverable_ids means TASK-wide.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Criterion {
+    /// Formal identifier within this collection.
     pub id: String,
     pub text: String,
     pub deliverable_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     Open,
@@ -44,7 +39,7 @@ pub enum TaskStatus {
     Retired,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Revision {
     pub reason: String,
@@ -53,17 +48,21 @@ pub struct Revision {
     pub reconfirm_requirements: Vec<RequirementImpact>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Retirement {
     pub reason: String,
 }
 
 /// A scoped reference to an exact Discussion snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Pin the actual Discussion version and explicitly identify the referenced requirement, constraint and decision IDs.
 pub struct DiscussionRef {
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Immutable published version of this formal record.
     pub version: u32,
     pub requirements: Vec<String>,
     pub constraints: Vec<String>,
@@ -71,32 +70,43 @@ pub struct DiscussionRef {
 }
 
 /// Shared delivery specification with at least one Discussion reference.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskSpecification {
+    /// Task title.
     pub title: String,
     pub goal: String,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub discussion_refs: Vec<DiscussionRef>,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub deliverables: Vec<Item>,
     #[serde(default)]
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub constraints: Vec<Item>,
     #[serde(default)]
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub decisions: Vec<Item>,
     #[serde(default)]
     pub dependencies: Vec<RecordId>,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub criteria: Vec<Criterion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRecord {
+    #[schemars(schema_with = "crate::description::schema_task_record")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Immutable published version of this formal record.
     pub version: u32,
     #[serde(deserialize_with = "crate::serde_object::one")]
     pub specification: TaskSpecification,
@@ -116,17 +126,9 @@ impl TaskRecord {
             .iter()
             .any(|reference| &reference.id == id)
     }
-
-    pub fn discussion_ids(&self) -> Vec<RecordId> {
-        self.specification
-            .discussion_refs
-            .iter()
-            .map(|reference| reference.id.clone())
-            .collect()
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttemptResult {
     Succeeded,
@@ -135,9 +137,10 @@ pub enum AttemptResult {
 }
 
 /// What the caller reports for one attempt; the store adds the TASK version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttemptInput {
+    /// Formal identifier within this collection.
     pub id: String,
     pub result: AttemptResult,
     #[serde(default)]
@@ -147,14 +150,18 @@ pub struct AttemptInput {
     #[serde(default)]
     pub verification: Vec<String>,
     #[serde(default)]
+    /// Use actual evidence; never invent a passing result.
     pub evidence: Vec<String>,
 }
 
 /// One execution attempt; retries are further attempts of the same Execution.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Attempt {
+    /// Formal identifier within this collection.
     pub id: String,
+    #[schemars(range(min = 1))]
+    /// Exact formal TASK version being executed or accepted.
     pub task_version: u32,
     pub result: AttemptResult,
     #[serde(default)]
@@ -164,21 +171,29 @@ pub struct Attempt {
     #[serde(default)]
     pub verification: Vec<String>,
     #[serde(default)]
+    /// Use actual evidence; never invent a passing result.
     pub evidence: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionRecord {
+    #[schemars(schema_with = "crate::description::schema_execution_record")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Immutable published version of this formal record.
     pub version: u32,
+    /// Use the actual target TASK identifier.
     pub task_id: RecordId,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last uses stored order.
     pub attempts: Vec<Attempt>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Passed,
@@ -186,12 +201,14 @@ pub enum Verdict {
 }
 
 /// Conclusion about one criterion as the caller reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConclusionInput {
     pub criterion_id: String,
     pub verdict: Verdict,
+    /// Use actual evidence; never invent a passing result.
     pub evidence: String,
+    /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
     #[serde(default)]
     pub correction_refs: Vec<RecordRef>,
@@ -201,38 +218,53 @@ pub struct ConclusionInput {
 }
 
 /// Stored conclusion; `task_version` is the TASK version it was judged on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskConclusion {
     pub criterion_id: String,
+    #[schemars(range(min = 1))]
+    /// Exact formal TASK version being executed or accepted.
     pub task_version: u32,
     pub verdict: Verdict,
+    /// Use actual evidence; never invent a passing result.
     pub evidence: String,
     #[serde(deserialize_with = "crate::serde_object::one")]
+    /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
     #[serde(default)]
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub correction_refs: Vec<RecordRef>,
     /// Exact prerequisite results this individual conclusion relies on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub dependency_refs: Vec<RecordRef>,
 }
 
 /// All conclusions of one TASK, oldest first; later versions only append.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskAcceptanceRecord {
+    #[schemars(schema_with = "crate::description::schema_task_acceptance_record")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Immutable published version of this formal record.
     pub version: u32,
+    /// Use the actual target TASK identifier.
     pub task_id: RecordId,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by criterion_id; last uses stored order.
     pub conclusions: Vec<TaskConclusion>,
 }
 
 /// Independent acceptance scope, relative to the owner Discussion.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RequirementScope {
     Discussion,
@@ -240,61 +272,80 @@ pub enum RequirementScope {
 }
 
 /// Explicit semantic impact selected by the Host when revising a TASK.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct RequirementImpact {
+    /// Use the actual target Discussion identifier.
     pub discussion_id: RecordId,
     #[serde(deserialize_with = "crate::serde_object::one")]
     pub scope: RequirementScope,
 }
 
 /// A conclusion on one exact Discussion version and acceptance scope.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RequirementConclusion {
+    #[schemars(range(min = 1))]
+    /// Exact reviewed Discussion version.
     pub discussion_version: u32,
     #[serde(deserialize_with = "crate::serde_object::one")]
     pub scope: RequirementScope,
     pub verdict: Verdict,
+    /// Use actual evidence; never invent a passing result.
     pub evidence: String,
     #[serde(deserialize_with = "crate::serde_object::one")]
+    /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
     /// TASK versions the conclusion was judged against.
     #[serde(default)]
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub task_refs: Vec<RecordRef>,
     #[serde(default)]
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by id; last is not supported.
     pub correction_refs: Vec<RecordRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RequirementAcceptanceRecord {
+    #[schemars(schema_with = "crate::description::schema_requirement_acceptance_record")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Immutable published version of this formal record.
     pub version: u32,
+    /// Use the actual target Discussion identifier.
     pub discussion_id: RecordId,
     #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Select by scope.kind or scope.requirement_id; last uses stored order.
     pub conclusions: Vec<RequirementConclusion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskCreateRequest {
+    #[schemars(schema_with = "crate::description::schema_task_create_request")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
     pub specification: TaskSpecification,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReferenceChanges {
     pub add: Vec<RecordId>,
     pub remove: Vec<RecordId>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct TaskChanges {
     pub title: Option<String>,
@@ -307,11 +358,16 @@ pub struct TaskChanges {
     pub criteria: ItemChanges<Criterion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskReviseRequest {
+    #[schemars(schema_with = "crate::description::schema_task_revise_request")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: u32,
     pub reason: String,
     #[serde(default)]
@@ -322,17 +378,22 @@ pub struct TaskReviseRequest {
     pub reconfirm_requirements: Vec<RequirementImpact>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRetireRequest {
+    #[schemars(schema_with = "crate::description::schema_task_retire_request")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: u32,
     pub reason: String,
 }
 
 /// A proposed creation, revision or retirement, never directly published.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "operation", content = "request", rename_all = "snake_case")]
 pub enum TaskDraft {
     Create(TaskCreateRequest),
@@ -341,53 +402,81 @@ pub enum TaskDraft {
     Keep(RecordRef),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskCompleteRequest {
+    #[schemars(schema_with = "crate::description::schema_task_complete_request")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: u32,
 }
 
 /// Create an Execution (`expected_version` absent) or add an attempt to it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionRecordRequest {
+    #[schemars(schema_with = "crate::description::schema_execution_record_request")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    /// Use the actual target TASK identifier.
     pub task_id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Exact formal TASK version being executed or accepted.
     pub task_version: u32,
     #[serde(default)]
+    /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: Option<u32>,
     pub attempt: AttemptInput,
 }
 
 /// Create the TASK's acceptance (`expected_version` absent) or append to it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskAcceptanceRecordRequest {
+    #[schemars(schema_with = "crate::description::schema_task_acceptance_record_request")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    /// Use the actual target TASK identifier.
     pub task_id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Exact formal TASK version being executed or accepted.
     pub task_version: u32,
     #[serde(default)]
+    /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: Option<u32>,
     pub conclusions: Vec<ConclusionInput>,
 }
 
 /// Create the requirement's acceptance (`expected_version` absent) or append.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RequirementAcceptanceRecordRequest {
+    #[schemars(schema_with = "crate::description::schema_requirement_acceptance_record_request")]
+    /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    /// Use the actual target Discussion identifier.
     pub discussion_id: RecordId,
+    #[schemars(range(min = 1))]
+    /// Exact reviewed Discussion version.
     pub discussion_version: u32,
     pub scope: RequirementScope,
     #[serde(default)]
+    /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: Option<u32>,
     pub verdict: Verdict,
+    /// Use actual evidence; never invent a passing result.
     pub evidence: String,
+    /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
     #[serde(default)]
     pub task_refs: Vec<RecordRef>,
@@ -395,9 +484,9 @@ pub struct RequirementAcceptanceRecordRequest {
     pub correction_refs: Vec<RecordRef>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum CriterionStatus {
+pub enum AcceptanceStatus {
     Passed,
     Failed,
     /// No conclusion was ever recorded.
@@ -406,89 +495,16 @@ pub enum CriterionStatus {
     NeedsReconfirm,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CriterionState {
     pub criterion_id: String,
-    pub status: CriterionStatus,
+    pub status: AcceptanceStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TaskData {
-    pub schema: &'static str,
-    pub record: TaskRecord,
-    pub latest_version: u32,
-    pub criteria: Vec<CriterionState>,
-    pub completable: bool,
-    pub executions: Vec<RecordId>,
-    pub acceptance: Option<RecordId>,
-    pub corrections: Vec<CorrectionRecord>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ExecutionData {
-    pub schema: &'static str,
-    pub record: ExecutionRecord,
-    pub latest_version: u32,
-    pub corrections: Vec<CorrectionRecord>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TaskAcceptanceData {
-    pub schema: &'static str,
-    pub record: TaskAcceptanceRecord,
-    pub latest_version: u32,
-    pub criteria: Vec<CriterionState>,
-    pub corrections: Vec<CorrectionRecord>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RequirementState {
     /// Verdict of the newest conclusion, `None` when none was recorded.
     pub verdict: Option<Verdict>,
     /// A TASK revision asked for reconfirmation after that conclusion.
     pub needs_reconfirm: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RequirementItemState {
-    pub requirement_id: String,
-    pub state: RequirementState,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RequirementAcceptanceData {
-    pub schema: &'static str,
-    pub record: RequirementAcceptanceRecord,
-    pub latest_version: u32,
-    pub state: RequirementState,
-    pub requirements: Vec<RequirementItemState>,
-    pub corrections: Vec<CorrectionRecord>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ExecutionTrace {
-    pub id: RecordId,
-    pub attempts: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TaskTrace {
-    pub id: RecordId,
-    pub version: u32,
-    pub status: TaskStatus,
-    pub discussions: Vec<RecordId>,
-    pub executions: Vec<ExecutionTrace>,
-    pub acceptance: Option<RecordId>,
-    pub criteria: Vec<CriterionState>,
-}
-
-/// Discussion → TASK → Execution → Acceptance links around one record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TraceData {
-    pub schema: &'static str,
-    pub root: RecordRef,
-    pub discussions: Vec<RecordId>,
-    pub tasks: Vec<TaskTrace>,
-    pub requirement_acceptances: Vec<RecordId>,
-    pub corrections: Vec<RecordRef>,
 }

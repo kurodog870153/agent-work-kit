@@ -10,6 +10,8 @@ import re
 import subprocess
 import tempfile
 
+from rust_validation_evidence import complete_host_simulation
+
 PLATFORMS = ("macos-arm64", "windows-x64-msvc")
 HOSTS = ("codex", "claude")
 STATUS = {"success": "Passed", "passed": "Passed", "failure": "Failed", "failed": "Failed",
@@ -265,7 +267,7 @@ def collect_platform(jobs, platform, commit, run_id):
     for host in HOSTS:
         record = read_artifact(run_id, f"installed-host-simulation-{platform}-attempt-{package_attempt}", f"{host}-{platform}.json") if package_attempt else None
         valid = identity(record, commit, run_id, package_attempt, platform) and record.get("host") == host
-        if valid and record.get("status") == "passed" and isinstance(record.get("simulation"), dict) and all(record["simulation"].get(key) for key in ("work_contracts", "skill_contracts", "on_demand_sources", "discussion_versions", "trace_anchors", "independent_skills")):
+        if valid and record.get("status") == "passed" and complete_host_simulation(record.get("simulation")):
             rows[installed_host_label(host)] = result("Passed", record.get("duration_seconds"))
         elif valid and record.get("status") in ("failed", "timed_out"):
             rows[installed_host_label(host)] = result(status(record["status"]), record.get("duration_seconds"))

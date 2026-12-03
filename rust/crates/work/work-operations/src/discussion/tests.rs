@@ -234,7 +234,10 @@ fn pending_deferral_close_and_reopen_follow_their_rules() {
         }),
     ];
     let record = apply_round(&base(), request, &[]).unwrap();
-    assert_eq!(summarise(&record).open_pending, 1);
+    assert_eq!(
+        record.pending.iter().filter(|item| !item.resolved).count(),
+        1
+    );
     assert_eq!(record.current_state.requirements.len(), 1);
     let mut close = round(2);
     close.close = true;

@@ -174,8 +174,12 @@ def build_report(directory, junit, metadata, min_doc_tests=0):
             diagnostics.append(f"{name} exited with {phase['exit_code']}")
     if tests and any(test["outcome"] == "failed" for test in tests):
         diagnostics.append("One or more nextest tests failed")
+    if tests and any(test["outcome"] == "skipped" for test in tests):
+        diagnostics.append("One or more required nextest tests were skipped")
     if doc_results is not None and doc_results["failed"]:
         diagnostics.append("One or more doc tests failed")
+    if doc_results is not None and doc_results["ignored"]:
+        diagnostics.append("One or more required doc tests were ignored")
     passed = not diagnostics and all(phase["status"] == "passed" for phase in phases.values())
     scope_hash = hashlib.sha256("\n".join(sorted(test["id"] for test in tests)).encode("utf-8")).hexdigest() if tests else None
     return {

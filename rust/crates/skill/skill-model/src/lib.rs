@@ -7,6 +7,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub use contract_core::schema::ErrorFields;
+
 mod description;
 mod example;
 mod request;
@@ -44,14 +46,14 @@ impl InstructionStrength {
 }
 
 /// Nested `metadata` block of the closed frontmatter contract.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MetadataBlock {
     pub tags: Vec<String>,
 }
 
 /// Closed frontmatter contract of a Root, Node or Reference document.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Frontmatter {
     pub name: String,

@@ -25,7 +25,7 @@ metadata:
 | Tooling Skill | 工具政策及領域規範，不執行工具。 |
 | Work CLI | 正式資料、關聯、狀態、完整性及歷史管理。 |
 | Skill CLI | 指令探索、祖先解析、載入、格式與來源驗證、組合、去重及增量載入。 |
-| contract-core | 共用契約處理能力。 |
+| contract-core | 共用標準 JSON Schema、欄位探索、型別化投影及集合選取等契約處理能力。 |
 
 ### 1.2 責任邊界
 
@@ -220,9 +220,14 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 ### 3.5 CLI 契約
 
-1. 按需查詢各 CLI 的 Help、List（名稱及用途）、Describe（指定 Command／Contract 的完整自包含資訊）及 Scaffold（按需結構生成）；不猜測操作、不預載全部契約、不強制固定查詢順序或重複查詢仍有效的資訊。
+1. 按需查詢各 CLI 的 Help、List（名稱及用途）、Describe（指定 Command／Contract 的完整自包含資訊及 Schemars 標準 JSON Schema）及 Scaffold（按需結構生成）；不猜測操作、不預載全部契約、不強制固定查詢順序或重複查詢仍有效的資訊。
 2. Scaffold 與 Describe 內的 Example 僅說明結構，不代替業務驗證、實際證據或批准。
 3. Generated Request 必須由正式產生流程取得。
+4. Host 的探索入口是 Installer 生成的 `SKILL.md`：取得同組安裝的 CLI 絕對路徑，驗證來源並讀取 Shared Bootstrap，再依需要查詢 Help、`list`、`describe --command`、`describe --contract` 與 `scaffold --contract`。不得依賴 README、維護規範、PATH 或目前工作目錄才能得知操作方式；這兩份架構文件不安裝至 Runtime，必要探索規則須存在 Shared Bootstrap 與 Skill 本身。
+5. 區分 CLI 的命令 `list` 與 Work 領域的 Record `list`。前者探索命令與用途，後者探索 ID 與可查欄位；再按需取得指定版本、Stored／Derived Fields、關聯及集合資料。Host 自主決定所需查詢，不強制 Status→List→Get 的固定順序；未知參數、欄位或前置條件先查現行契約，不以失敗業務操作試探。
+6. TASK 候選透過 `task-preview save` 保存，再以 `task-preview get` 審查確切候選及所需 conflict／changes，沿正式引用查閱固定版本與證據；獨立取得該 Digest 的批准後才使用 `task-preview apply`。不得以 Scaffold、Example、Digest 的存在或功能選取代替批准與執行授權；結果不明或部分發布時先核對保存狀態，保留已發布歷史，依實際狀態安全恢復。
+7. README 保留使用者目標、安裝與自然語言 Skill 啟用範例，不列 CLI 指令或修復命令。Rust 文件說明契約與資料保護，本節說明 Host 探索及使用責任；完整命令、參數、欄位及範例以 CLI 自身契約為準，避免維護多份介面。
+
 
 ## 4. Work Skill
 
@@ -232,11 +237,11 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 | --- | --- |
 | Root | 正式紀錄前的功能適用性評估、Discussion／TASK／Execution／Acceptance／Correction 功能摘要；正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
 | Task | 單一需求討論、成果導向規劃、Preview 審查及修訂入口；其技術節點保存具有實質價值的偏好、限制、風險及驗收要求。 |
-| Execute | 僅保留 Execute Root；依正式 TASK 及適用 Context 自主執行、驗證、紀錄及驗收。 |
+| Execute | 僅保留 Execute Root；依正式 TASK 及必要按需查詢自主執行、驗證、紀錄及驗收。 |
 
 1. Task、Execute 為同一 Root 的子節點，不另建特殊 `general/`。
 2. Task 技術規範按程式語言、應用、框架及跨技術領域等獨立維度分類，由 Host 選取及組合；只建立有實際規範的節點。跨技術規範使用獨立 Node，特定節點的條件式補充使用其直接 Reference，不新增跨節點路由或技術 Registry。
-3. Execute 無技術子節點；正式 TASK 保存適用的必要技術限制、決策及驗收條件，執行只載入 Shared、Work Root、Execute Root 與適用 Context，不重新載入 Task 技術指令；仍可按需讀取目標專案規範及技術證據。
+3. Execute 無技術子節點；正式 TASK 保存適用的必要技術限制、決策及驗收條件，執行只載入 Shared、Work Root、Execute Root 與必要正式資料查詢，不重新載入 Task 技術指令；仍可按需讀取目標專案規範及技術證據。
 4. Revise、Correction 是正式資料功能；Correction 共用規範集中 Work Root，Task 處理需求與規格修訂，Execute 判斷實質影響及重新驗收，不另建獨立 Node、預建 Reference 或固定流程；不提供資料 Migration。
 5. Host 依需求及 CLI 契約選擇操作，不使用固定操作角色事件映射；CLI 狀態查詢不決定下一步。
 
@@ -296,11 +301,11 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
    1. 修改既有需求時增量修訂受影響的 TASK，保留未影響的規格、ID 與結果；獨立需求可直接建立 TASK。Correction 不覆寫歷史，受影響證據待重新確認。
    2. Host 判斷受影響範圍並重新驗收受影響項目，保留未受影響的成果及不可變歷史；變更需求、決策或驗收標準須經必要確認。
 
-### 4.5 規劃批准與階段 Context
+### 4.5 規劃批准與按需正式資料查詢
 
-1. Host 規劃並產生完整 Candidate 的 Criteria；以 plan、preview 保存、preview-context 審查、明確批准整體 Digest、apply 發布。批准不是執行授權，不能跳過相依/版本保護。
+1. Host 規劃並產生完整 Candidate 的 Criteria；以 task-preview save 產生、驗證並保存候選與實際 Reviewed Dependencies，透過 task-preview get 審查保存內容及固定版本證據，明確批准確切 Digest，再以 task-preview apply 發布。批准不是執行授權，不能跳過相依/版本保護。
 2. Host 決定語意影響與驗收；Work 檢查合法正式操作，整體 Preflight 後逐筆原子發布，部分失敗保留原 Preview，依正式狀態恢復。正式 TASK 不依賴 Preview。
-3. Discussion、Planning、Preview、TASK、Acceptance Context 為按需唯讀投影；保留完整必要資訊、固定引用與實際證據，詳細歷史按需查詢，不新增持久化衍生權威。Preview Context 提供完整 Canonical After、異動欄位的實際 Before、Keep 規格與正式處理依據；Planning Context 提供正式 TASK 規格與聲明範圍內有效結構覆蓋，非驗收結果。TASK Context 提供直接及間接前置成果、執行／完成阻礙；Criterion 引用的前置成果實質修訂或失效時只重新確認受影響結論，不自動判定所有結果失效。新限制、Goal 與間接語意影響由 Host 先審查，禁止未確認影響時逕行執行或完成。
+3. Work 提供有界 Status、各正式 Record List/Get（ID、Version、欄位投影、正式關聯篩選及已宣告集合選取）；Task Preview List/Get 依 ID、Digest，不提供歷史版本。Stored Fields 為正式權威，Derived Fields 按需計算，不持久化；all 僅 Stored，正式 Derived 只適用最新版本。Coverage 表示有效結構覆蓋，非驗收結果；有效驗收與最近正式結論分開。Preview 提供衝突及異動 Field Paths，實際 Before／Keep／resolution evidence 透過確切固定版本查詢。TASK 執行阻礙不等同正式完成判定；引用的前置成果實質修訂或失效時只重新確認受影響結論。新限制、Goal 與其他語意影響由 Host 審查，禁止未確認影響時逕行執行或完成。讀取及完整性失敗不得當作空結果；查詢不授予權限，也不決定下一步。
 
 ## 5. Tooling Skill
 

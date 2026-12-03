@@ -1,25 +1,22 @@
-//! Use cases over TASK, Execution/Attempt, the two Acceptance layers and the
-//! traceability query that links them to Discussion.
+//! Formal TASK, Execution/Attempt, and two-layer Acceptance use cases.
 
 use std::collections::BTreeSet;
 
-mod context;
+mod derived;
 mod plan;
-pub use context::{
-    PlanningContextView, PreviewContextView, RequirementContextView, TaskContextView,
-    planning_context, preview_context, requirement_context, task_context,
-};
+mod preview_query;
 mod validity;
-pub use plan::{task_apply, task_plan, task_preview, task_preview_show};
+pub(crate) use derived::{discussion_derived, task_derived};
+pub use plan::{task_preview_apply, task_preview_save};
+pub use preview_query::{task_preview_get, task_preview_list};
 
 use work_model::{
-    CollectionPrecondition, CollectionScope, CorrectionRecord, CriterionState,
-    EXECUTION_RECORD_SCHEMA, ExecutionRecord, ExecutionRecordRequest, ExecutionTrace,
-    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, Reason, RecordId, RecordKind, RecordRef,
-    RequirementAcceptanceRecord, RequirementAcceptanceRecordRequest, RequirementItemState,
-    RequirementScope, RequirementState, ReviewedDependencies, TASK_ACCEPTANCE_RECORD_SCHEMA,
-    TASK_COMPLETE_SCHEMA, TaskAcceptanceRecord, TaskAcceptanceRecordRequest, TaskCompleteRequest,
-    TaskRecord, TaskStatus, TaskTrace, WorkError,
+    CollectionPrecondition, CollectionScope, CriterionState, EXECUTION_RECORD_SCHEMA,
+    ExecutionRecord, ExecutionRecordRequest, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, Reason,
+    RecordId, RecordKind, RecordRef, RequirementAcceptanceRecord,
+    RequirementAcceptanceRecordRequest, RequirementScope, ReviewedDependencies,
+    TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_COMPLETE_SCHEMA, TaskAcceptanceRecord,
+    TaskAcceptanceRecordRequest, TaskCompleteRequest, TaskRecord, TaskStatus, WorkError,
 };
 use work_operations::{
     add_attempt, append_requirement_acceptance, append_task_acceptance, check_record_refs,
@@ -28,12 +25,8 @@ use work_operations::{
 };
 
 use crate::port::{Precondition, RecordStore, StoredRecord};
-use crate::usecase::{
-    check_schema, corrections_for, latest, not_found, read_discussion, reference,
-};
-use validity::{
-    append_review, effective_criteria, effective_requirement, empty_review, task_basis,
-};
+use crate::usecase::{check_schema, latest, not_found, read_discussion, reference};
+use validity::{append_review, effective_criteria, empty_review, task_basis};
 
 fn mismatch() -> WorkError {
     WorkError::new(Reason::InvalidRecord, "record kind mismatch")
@@ -113,39 +106,38 @@ fn acceptance_of_task(
     store: &impl RecordStore,
     task_id: &RecordId,
 ) -> Result<Option<TaskAcceptanceRecord>, WorkError> {
-    Ok(latest_all(store, RecordKind::TaskAcceptance)?
-        .into_iter()
-        .find_map(|record| match record {
-            StoredRecord::TaskAcceptance(item) if &item.task_id == task_id => Some(item),
-            _ => None,
-        }))
+    let records = store.related_refs(&CollectionScope::TaskAcceptanceForTask {
+        task_id: task_id.clone(),
+    })?;
+    if records.len() > 1 {
+        return Err(WorkError::new(
+            Reason::InvalidRecord,
+            "Multiple acceptances own the same TASK.",
+        ));
+    }
+    records
+        .first()
+        .map(|record| read_task_acceptance(store, &record.id, record.version))
+        .transpose()
 }
 
 fn acceptance_of_discussion(
     store: &impl RecordStore,
     discussion_id: &RecordId,
 ) -> Result<Option<RequirementAcceptanceRecord>, WorkError> {
-    Ok(latest_all(store, RecordKind::RequirementAcceptance)?
-        .into_iter()
-        .find_map(|record| match record {
-            StoredRecord::RequirementAcceptance(item) if &item.discussion_id == discussion_id => {
-                Some(item)
-            }
-            _ => None,
-        }))
-}
-
-fn executions_of(
-    store: &impl RecordStore,
-    task_id: &RecordId,
-) -> Result<Vec<ExecutionRecord>, WorkError> {
-    Ok(latest_all(store, RecordKind::Execution)?
-        .into_iter()
-        .filter_map(|record| match record {
-            StoredRecord::Execution(item) if &item.task_id == task_id => Some(item),
-            _ => None,
-        })
-        .collect())
+    let records = store.related_refs(&CollectionScope::RequirementAcceptanceForDiscussion {
+        discussion_id: discussion_id.clone(),
+    })?;
+    if records.len() > 1 {
+        return Err(WorkError::new(
+            Reason::InvalidRecord,
+            "Multiple acceptances own the same Discussion.",
+        ));
+    }
+    records
+        .first()
+        .map(|record| read_requirement_acceptance(store, &record.id, record.version))
+        .transpose()
 }
 
 fn only(kind: RecordKind, id: &RecordId, latest: Option<u32>) -> Precondition {
@@ -240,52 +232,6 @@ pub fn complete_task(
     Ok(reference(&next))
 }
 
-pub struct TaskView {
-    pub record: TaskRecord,
-    pub latest_version: u32,
-    pub criteria: Vec<CriterionState>,
-    pub completable: bool,
-    pub executions: Vec<RecordId>,
-    pub acceptance: Option<RecordId>,
-    pub corrections: Vec<CorrectionRecord>,
-}
-
-pub fn show_task(
-    store: &impl RecordStore,
-    id: &RecordId,
-    version: Option<u32>,
-) -> Result<TaskView, WorkError> {
-    let newest = latest(store, RecordKind::Task, id)?;
-    let shown = version.unwrap_or(newest);
-    let history = task_history(store, id)?;
-    let record = history
-        .get((shown as usize).wrapping_sub(1))
-        .cloned()
-        .ok_or_else(|| not_found(RecordKind::Task, id))?;
-    let acceptance = acceptance_of_task(store, id)?;
-    let criteria = if shown == newest {
-        effective_criteria(store, &history, acceptance.as_ref())?.0
-    } else {
-        states_at(&history, shown, acceptance.as_ref())
-    };
-    let completable = shown == newest
-        && record.status == TaskStatus::Open
-        && completion_blockers(&criteria).is_empty()
-        && prerequisite_conditions(store, &record).is_ok();
-    Ok(TaskView {
-        record,
-        latest_version: newest,
-        criteria,
-        completable,
-        executions: executions_of(store, id)?
-            .into_iter()
-            .map(|item| item.id)
-            .collect(),
-        acceptance: acceptance.map(|item| item.id),
-        corrections: corrections_for(store, RecordKind::Task, id)?,
-    })
-}
-
 pub fn record_execution(
     store: &impl RecordStore,
     request: ExecutionRecordRequest,
@@ -327,20 +273,6 @@ pub fn record_execution(
     preconditions.extend(review.records);
     store.write_with_collections(&stored, &preconditions, &review.collections)?;
     Ok(reference(&stored))
-}
-
-pub fn show_execution(
-    store: &impl RecordStore,
-    id: &RecordId,
-    version: Option<u32>,
-) -> Result<(ExecutionRecord, u32, Vec<CorrectionRecord>), WorkError> {
-    let newest = latest(store, RecordKind::Execution, id)?;
-    let record = read_execution(store, id, version.unwrap_or(newest))?;
-    Ok((
-        record,
-        newest,
-        corrections_for(store, RecordKind::Execution, id)?,
-    ))
 }
 
 fn evidence_preconditions(
@@ -464,30 +396,6 @@ pub fn record_task_acceptance(
     let stored = StoredRecord::TaskAcceptance(record);
     store.write_with_collections(&stored, &preconditions, &collections)?;
     Ok(reference(&stored))
-}
-
-pub struct TaskAcceptanceView {
-    pub record: TaskAcceptanceRecord,
-    pub latest_version: u32,
-    pub criteria: Vec<CriterionState>,
-    pub corrections: Vec<CorrectionRecord>,
-}
-
-pub fn show_task_acceptance(
-    store: &impl RecordStore,
-    id: &RecordId,
-    version: Option<u32>,
-) -> Result<TaskAcceptanceView, WorkError> {
-    let newest = latest(store, RecordKind::TaskAcceptance, id)?;
-    let record = read_task_acceptance(store, id, version.unwrap_or(newest))?;
-    let newest_record = read_task_acceptance(store, id, newest)?;
-    let history = task_history(store, &record.task_id)?;
-    Ok(TaskAcceptanceView {
-        criteria: effective_criteria(store, &history, Some(&newest_record))?.0,
-        latest_version: newest,
-        corrections: corrections_for(store, RecordKind::TaskAcceptance, id)?,
-        record,
-    })
 }
 
 fn check_task_refs(
@@ -708,228 +616,6 @@ pub fn record_requirement_acceptance(
     let stored = StoredRecord::RequirementAcceptance(record);
     store.write_with_collections(&stored, &preconditions, &collections)?;
     Ok(reference(&stored))
-}
-
-pub struct RequirementAcceptanceView {
-    pub record: RequirementAcceptanceRecord,
-    pub latest_version: u32,
-    pub state: RequirementState,
-    pub requirements: Vec<RequirementItemState>,
-    pub corrections: Vec<CorrectionRecord>,
-}
-
-pub fn show_requirement_acceptance(
-    store: &impl RecordStore,
-    id: &RecordId,
-    version: Option<u32>,
-) -> Result<RequirementAcceptanceView, WorkError> {
-    let newest = latest(store, RecordKind::RequirementAcceptance, id)?;
-    let record = read_requirement_acceptance(store, id, version.unwrap_or(newest))?;
-    let newest_record = read_requirement_acceptance(store, id, newest)?;
-    let mut histories = Vec::new();
-    let mut task_ids = BTreeSet::new();
-    for task in all_tasks(store)? {
-        if task.references_discussion(&newest_record.discussion_id) {
-            task_ids.insert(task.id);
-        }
-    }
-    for conclusion in &newest_record.conclusions {
-        task_ids.extend(conclusion.task_refs.iter().map(|item| item.id.clone()));
-    }
-    for id in task_ids {
-        histories.push(task_history(store, &id)?);
-    }
-    let discussion_latest = latest(store, RecordKind::Discussion, &newest_record.discussion_id)?;
-    let discussion_history = (1..=discussion_latest)
-        .map(|version| read_discussion(store, &newest_record.discussion_id, version))
-        .collect::<Result<Vec<_>, _>>()?;
-    let requirements = discussion_history
-        .last()
-        .into_iter()
-        .flat_map(|discussion| discussion.current_state.requirements.iter())
-        .map(|item| -> Result<RequirementItemState, WorkError> {
-            Ok(RequirementItemState {
-                requirement_id: item.id.clone(),
-                state: effective_requirement(
-                    store,
-                    &newest_record,
-                    &histories,
-                    &RequirementScope::Requirement {
-                        requirement_id: item.id.clone(),
-                    },
-                    &discussion_history,
-                )?
-                .0,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(RequirementAcceptanceView {
-        state: effective_requirement(
-            store,
-            &newest_record,
-            &histories,
-            &RequirementScope::Discussion,
-            &discussion_history,
-        )?
-        .0,
-        requirements,
-        latest_version: newest,
-        corrections: corrections_for(store, RecordKind::RequirementAcceptance, id)?,
-        record,
-    })
-}
-
-fn sorted(set: BTreeSet<RecordId>) -> Vec<RecordId> {
-    set.into_iter().collect()
-}
-
-/// Links around one record: Discussion → TASK → Execution →
-/// Acceptance, derived only from stored records.
-/// Internal trace result; the public JSON envelope is assembled by Flow.
-pub struct TraceView {
-    pub root: RecordRef,
-    pub discussions: Vec<RecordId>,
-    pub tasks: Vec<TaskTrace>,
-    pub requirement_acceptances: Vec<RecordId>,
-    pub corrections: Vec<RecordRef>,
-}
-
-pub fn trace(
-    store: &impl RecordStore,
-    kind: RecordKind,
-    id: &RecordId,
-) -> Result<TraceView, WorkError> {
-    let newest = latest(store, kind, id)?;
-    let tasks = all_tasks(store)?;
-    let mut discussions = BTreeSet::new();
-    let mut linked: Vec<&TaskRecord> = Vec::new();
-    // Resolve the record to a TASK or Discussion anchor.
-    let (anchor_kind, anchor_id) = match kind {
-        RecordKind::Execution => (RecordKind::Task, read_execution(store, id, newest)?.task_id),
-        RecordKind::TaskAcceptance => (
-            RecordKind::Task,
-            read_task_acceptance(store, id, newest)?.task_id,
-        ),
-        RecordKind::RequirementAcceptance => (
-            RecordKind::Discussion,
-            read_requirement_acceptance(store, id, newest)?.discussion_id,
-        ),
-        RecordKind::Correction => {
-            return Err(WorkError::new(
-                Reason::InvalidRequest,
-                "trace starts from a Discussion, TASK, Execution or Acceptance",
-            ));
-        }
-        other => (other, id.clone()),
-    };
-
-    match anchor_kind {
-        RecordKind::Task => {
-            let task = tasks
-                .iter()
-                .find(|item| item.id == anchor_id)
-                .ok_or_else(|| not_found(RecordKind::Task, &anchor_id))?;
-            linked.push(task);
-        }
-        RecordKind::Discussion => {
-            discussions.insert(anchor_id.clone());
-            linked.extend(
-                tasks
-                    .iter()
-                    .filter(|item| item.references_discussion(&anchor_id)),
-            );
-        }
-        _ => unreachable!("all other record kinds have a TASK or Discussion anchor"),
-    }
-    for task in &linked {
-        discussions.extend(task.discussion_ids());
-    }
-
-    let mut task_traces = Vec::new();
-    for task in &linked {
-        let history = task_history(store, &task.id)?;
-        let acceptance = acceptance_of_task(store, &task.id)?;
-        task_traces.push(TaskTrace {
-            id: task.id.clone(),
-            version: task.version,
-            status: task.status,
-            discussions: task.discussion_ids(),
-            executions: executions_of(store, &task.id)?
-                .into_iter()
-                .map(|item| ExecutionTrace {
-                    id: item.id,
-                    attempts: item.attempts.len(),
-                })
-                .collect(),
-            criteria: states_at(&history, task.version, acceptance.as_ref()),
-            acceptance: acceptance.map(|item| item.id),
-        });
-    }
-    let mut requirement_acceptances = BTreeSet::new();
-    for record in latest_all(store, RecordKind::RequirementAcceptance)? {
-        if let StoredRecord::RequirementAcceptance(item) = record
-            && discussions.contains(&item.discussion_id)
-        {
-            requirement_acceptances.insert(item.id);
-        }
-    }
-    let mut targets = BTreeSet::new();
-    targets.extend(
-        discussions
-            .iter()
-            .cloned()
-            .map(|id| (RecordKind::Discussion, id)),
-    );
-    targets.extend(
-        task_traces
-            .iter()
-            .map(|item| (RecordKind::Task, item.id.clone())),
-    );
-    for task in &task_traces {
-        targets.extend(
-            task.executions
-                .iter()
-                .map(|item| (RecordKind::Execution, item.id.clone())),
-        );
-        if let Some(id) = &task.acceptance {
-            targets.insert((RecordKind::TaskAcceptance, id.clone()));
-        }
-    }
-    targets.extend(
-        requirement_acceptances
-            .iter()
-            .cloned()
-            .map(|id| (RecordKind::RequirementAcceptance, id)),
-    );
-    let mut correction_ids = BTreeSet::new();
-    for (kind, id) in targets {
-        correction_ids.extend(
-            corrections_for(store, kind, &id)?
-                .into_iter()
-                .map(|item| item.id),
-        );
-    }
-    let corrections = correction_ids
-        .into_iter()
-        .map(|id| {
-            Ok(RecordRef {
-                kind: RecordKind::Correction,
-                version: latest(store, RecordKind::Correction, &id)?,
-                id,
-            })
-        })
-        .collect::<Result<Vec<_>, WorkError>>()?;
-    Ok(TraceView {
-        root: RecordRef {
-            kind,
-            id: id.clone(),
-            version: newest,
-        },
-        discussions: sorted(discussions),
-        tasks: task_traces,
-        requirement_acceptances: sorted(requirement_acceptances),
-        corrections,
-    })
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// One published version of a record, typed by kind.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum StoredRecord {
     Discussion(DiscussionRecord),

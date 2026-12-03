@@ -133,12 +133,6 @@ pub fn describe_contract(registry: &Registry, id: &str) -> ContractResult<Contra
     let record = registry
         .contract(id)
         .ok_or_else(|| ContractError::new("unknown_contract_id", "Unknown contract ID."))?;
-    let fields = record
-        .description
-        .fields
-        .iter()
-        .map(|field| (field.name.clone(), field.clone()))
-        .collect();
     let examples = registry
         .scenarios(id)
         .into_iter()
@@ -149,33 +143,11 @@ pub fn describe_contract(registry: &Registry, id: &str) -> ContractResult<Contra
         })
         .collect();
 
-    fn collect(
-        registry: &Registry,
-        record: &ContractRecord,
-        root: &str,
-        selected: &mut BTreeMap<String, ContractRecord>,
-    ) {
-        for field in &record.description.fields {
-            if let Some(id) = &field.reference
-                && id != root
-                && !selected.contains_key(id)
-                && let Some(target) = registry.contract(id)
-            {
-                selected.insert(id.clone(), target.clone());
-                collect(registry, target, root, selected);
-            }
-        }
-    }
-    let mut referenced_contracts = BTreeMap::new();
-    collect(registry, record, id, &mut referenced_contracts);
     Ok(ContractDescriptionData {
         contract_id: id.to_owned(),
         kind: record.description.kind,
         caller_constructible: record.description.caller_constructible,
-        canonical_order: record.description.canonical_order.clone(),
-        fields,
-        definitions: record.definitions.clone(),
-        referenced_contracts,
+        schema: record.schema.clone(),
         examples,
     })
 }

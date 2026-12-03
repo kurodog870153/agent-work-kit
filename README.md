@@ -10,7 +10,7 @@ Agent Work Kit（`agent-work-kit`）提供 Work 與 Tooling 兩個 Skill，協�
 4. **Work：需求修訂**：調整既有需求影響的 TASK 或建立獨立新 TASK，受影響的驗收須重新確認，既有歷史與未受影響的結果保留。
 5. **Tooling：工具規範**：依實際操作選擇並驗證適用的工具政策；由 Host 提供、授權與執行工具。
 
-正常業務的正式資料只透過 Work CLI 讀寫，以 Discussion、TASK、Execution、Acceptance 與 Correction 記錄保存；已發布的歷史不可覆寫，錯誤以 Correction 或合法修訂處理。授權的離線資料修復另見第 4 節。外部檔案由 Host 管理，必要資訊透過 Discussion 保存。Skill CLI 負責依需要載入 Skill 的指令。
+正常業務的正式資料只透過 Work CLI 讀寫，以 Discussion、TASK、Execution、Task Acceptance、Requirement Acceptance 與 Correction 記錄保存；已發布的歷史不可覆寫，錯誤以 Correction 或合法修訂處理。授權的離線資料修復另見第 4 節。外部檔案由 Host 管理，必要資訊透過 Discussion 保存。Skill CLI 負責依需要載入 Skill 的指令。
 
 ## 2. 安裝
 
@@ -30,10 +30,12 @@ $work 為網站新增聯絡表單，送出後顯示成功或失敗訊息，並�
 接著依對話完成規劃：
 
 1. 說明目標與限制。Work 在需要釐清時一次問一個問題，提供編號選項、建議與理由，並保存每一輪的討論進度；明確需求可直接確認。
-2. Work 透過 `work task plan`、`work task preview` 產生具獨立 ID 與 Digest 的整體工作 Preview；使用 `work task preview-context` 檢查完整候選、固定需求、限制、差異及驗收條件。
-3. 明確同意該 Preview Digest 後，Work 才能透過 `work task apply` 核對批准內容與相依版本及集合，逐筆原子發布正式 TASK；部分失敗保留 Preview 以便核對恢復。這一步不會開始執行；不提供直接寫入的 `task create`／`task revise` 命令。
+2. Work 保存整體任務候選，協助審查需求、限制、驗收條件、異動與正式證據。
+3. 明確批准該份候選的 Digest 後，Work 才能發布正式 TASK；候選批准與執行授權分開處理，發布不會開始執行工作。
 
-若中途離開，稍後在新的對話請 Work 繼續同一份 Discussion，它會從已保存的記錄接續尚未回答的問題。要開始工作時，指定正式 TASK、使用 `work task context` 檢查固定規格、目前影響、前置與證據並明確授權執行；執行、驗收與修訂都會保存在 Work 記錄，可從 Discussion、TASK、Execution 追溯到 Acceptance。
+若中途離開，稍後在新的對話請 Work 繼續同一份 Discussion，它會從已保存的記錄接續尚未回答的問題。要開始工作時，指定正式 TASK 並明確授權執行；Work 依已保存的規格、驗收條件與執行阻礙進行工作。執行、驗收與修訂都會保存在 Work 記錄，可從 Discussion、TASK、Execution 追溯到 Acceptance。
+
+Host AI 會透過安裝入口與內建契約探索所需操作；使用者只需描述目標與授權範圍。CLI 的契約與探索設計見 [Rust 架構](ai-maintainer-instructions/rust/architecture.md#4-公開契約與資料流)，Host 的使用責任見 [Skill 架構](ai-maintainer-instructions/skills/architecture.md#35-cli-契約)。
 
 Tooling 是獨立的 Skill，不依賴 Work 或 Global Instructions，可以單獨使用；Work 的操作需要工具規範時，Host 也會動態載入 Tooling。載入 Tooling 不代表授權執行工具。
 
@@ -41,25 +43,9 @@ Work 的 Task 按需組合適用技術規範，將必要限制、決策及驗收
 
 ## 4. 正式紀錄離線修復
 
-Host 僅在取得修復授權、完整備份原始資料並隔離所有寫入後，對副本使用現行契約。以下為單筆 Discussion 的使用例；實際 ID、版本與路徑須取自副本，其他 Record 查詢依 Describe 的現行介面選擇。
+離線修復須另外授權、完整備份原始資料並隔離所有寫入，只在副本上驗證及處理。修復必須保留原始需求、確認、歷史及證據；無法確認資料語意或一致性時，保留備份並停止受影響的修復。
 
-```bash
-work record validate --request record.json
-work describe --contract work-discussion
-# Host 依契約與原始證據修改副本 record.json，再反覆驗證
-work record validate --request record.json
-work record seal --request record.json
-# Host 另行保存成功回應的 data（完整 Record Envelope）到隔離副本的正確位置
-work discussion show --root repaired-copy --id disc-1 --version 1
-work discussion history --root repaired-copy --id disc-1
-work status --root repaired-copy
-```
-
-1. Validate 回報單筆結果及 Digest 狀態；不符現行 canonical Digest 不等同舊資料遭竄改。錯誤行列以 envelope 或 record JSON 為基準；無可靠 JSON Pointer 時省略。
-2. Seal 回傳完整正式 Envelope，CLI 外層成功回應的 `data` 才是儲存內容。兩個命令不存取 Store、不修改檔案、不產生批准。
-3. Host 應檢查修復後各必要的 pinned version、實際引用、歷史及原始語意、證據，並經確認及另行授權才替換；無法確認時保留原始備份、不替換或宣稱修復完成。現有查詢不保證全資料集一致性或外部證據真實。
-4. Issue #153 移除 Source：不能僅刪除 `source_ids`、`link_sources` 就宣稱有效的 Discussion/TASK 歷史，也不得捏造 Discussion、使用者確認、證據或版本。缺乏可靠對應時停止該紀錄修復。
-5. 不提供舊版 Parser、自動 Migration 或直接修改正式檔案的命令；正常業務的 Revise/Correction、Preview/Apply、正式歷史與批准保護維持不變。
+修復能力與資料完整性限制見 [Rust 架構](ai-maintainer-instructions/rust/architecture.md#4-公開契約與資料流)，Host 審查與替換責任見 [Skill 架構](ai-maintainer-instructions/skills/architecture.md#4-work-skill)。
 
 ## 5. 進一步閱讀
 

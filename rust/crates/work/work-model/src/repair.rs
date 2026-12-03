@@ -6,7 +6,7 @@ pub const RECORD_REPAIR_REQUEST: &str = "work-record-repair-request";
 pub const RECORD_VALIDATE_RESPONSE: &str = "work-record-validate-response";
 pub const RECORD_SEAL_RESPONSE: &str = "work-record-seal-response";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DigestStatus {
     Valid,
@@ -15,7 +15,7 @@ pub enum DigestStatus {
     NotChecked,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordErrorCode {
     InvalidJson,
@@ -43,7 +43,7 @@ impl RecordErrorCode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RecordDiagnostic {
     pub code: RecordErrorCode,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,7 +61,7 @@ impl RecordDiagnostic {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RecordValidation {
     pub valid: bool,
     pub digest_status: DigestStatus,

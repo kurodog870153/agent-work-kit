@@ -324,7 +324,8 @@ impl FsStore {
                         condition.id.as_str(),
                         condition.latest
                     ),
-                ));
+                )
+                .with_record(condition.kind, &condition.id));
             }
         }
         // Under the same exclusive lock that publishes and reads back the record,
@@ -337,10 +338,12 @@ impl FsStore {
         }
         for condition in collections {
             if self.related_refs_unlocked(&condition.scope)? != condition.expected {
+                let subject = condition.scope.subject();
                 return Err(WorkError::new(
                     Reason::VersionConflict,
                     "reviewed related record collection changed",
-                ));
+                )
+                .with_record(subject.kind, &subject.id));
             }
         }
         Ok(())
@@ -510,6 +513,42 @@ impl RecordStore for FsStore {
             return Ok(Vec::new());
         };
         self.related_refs_unlocked(scope)
+    }
+
+    fn preview_ids(&self) -> Result<Vec<RecordId>, WorkError> {
+        let Some(_guard) = self.lock(false)? else {
+            return Ok(Vec::new());
+        };
+        let preview = self.root.join(PREVIEW);
+        let tasks = preview.join(RecordKind::Task.code());
+        physical_entry(&self.root, true)?;
+        physical_entry(&preview, true)?;
+        physical_entry(&tasks, true)?;
+        let entries = match fs::read_dir(&tasks) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(storage(&error, "list task previews")),
+        };
+        let mut ids = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| storage(&error, "list task preview entry"))?;
+            let path = entry.path();
+            physical_entry(&path, false)?;
+            let id = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".json"))
+                .ok_or_else(|| {
+                    WorkError::new(Reason::InvalidRecord, "invalid task preview filename")
+                })?;
+            let id = RecordId::parse(id)
+                .map_err(|_| WorkError::new(Reason::InvalidRecord, "invalid task preview ID"))?;
+            self.read_preview_unlocked(&id)?
+                .ok_or_else(|| WorkError::new(Reason::NotFound, "task preview disappeared"))?;
+            ids.push(id);
+        }
+        ids.sort();
+        Ok(ids)
     }
 
     fn read_preview(&self, id: &RecordId) -> Result<Option<TaskPreviewEnvelope>, WorkError> {

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Public CLI envelope shared by all Skill success and failure responses.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Envelope<T> {
     Ok { data: T },
@@ -11,11 +11,11 @@ pub enum Envelope<T> {
 }
 
 /// Failure of one source in a response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ErrorData {
-    pub reason: String,
-    pub message: String,
+    #[serde(flatten)]
+    pub common: contract_core::schema::ErrorFields,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -26,7 +26,9 @@ pub struct ErrorData {
     pub diagnostic: Option<Box<contract_core::error::Diagnostic>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+impl contract_core::schema::ContractSchema for ErrorData {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ChildData {
     pub node: String,
     pub name: String,
@@ -34,8 +36,9 @@ pub struct ChildData {
     pub tags: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct DiscoverData {
+    #[schemars(schema_with = "crate::description::schema_discover_data")]
     pub schema: &'static str,
     pub skill: String,
     pub node: String,
@@ -43,29 +46,32 @@ pub struct DiscoverData {
     pub failures: Vec<ErrorData>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SourceData {
     pub source: String,
     pub id: String,
     pub kind: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ResolveData {
+    #[schemars(schema_with = "crate::description::schema_resolve_data")]
     pub schema: &'static str,
     pub sources: Vec<SourceData>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SwitchData {
+    #[schemars(schema_with = "crate::description::schema_switch_data")]
     pub schema: &'static str,
     pub reused: Vec<String>,
     pub added: Vec<String>,
     pub dropped: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ValidateData {
+    #[schemars(schema_with = "crate::description::schema_validate_data")]
     pub schema: &'static str,
     pub valid: bool,
     pub checked: Vec<String>,

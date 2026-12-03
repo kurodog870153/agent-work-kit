@@ -2,14 +2,11 @@
 
 use work_model::{
     APPLY_REQUEST_SCHEMA, CorrectionApplyRequest, CorrectionDraftRequest, CorrectionRecord,
-    CurrentState, DISCUSSION_CREATE_SCHEMA, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
-    DiscussionCreateRequest, DiscussionRecord, DiscussionRoundRequest, DiscussionStatus, Pending,
-    Question, Reason, RecordId, RecordKind, RecordRef, RecordSummary, RequirementInput,
-    VersionSummary, WorkError,
+    DISCUSSION_CREATE_SCHEMA, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
+    DiscussionCreateRequest, DiscussionRecord, DiscussionRoundRequest, Reason, RecordId,
+    RecordKind, RecordRef, WorkError,
 };
-use work_operations::{
-    apply_round, encode, new_correction, new_discussion, outstanding_question, summarise,
-};
+use work_operations::{apply_round, encode, new_correction, new_discussion};
 
 use crate::port::{Precondition, RecordStore, StoredRecord};
 
@@ -63,26 +60,6 @@ pub(crate) fn read_discussion(
     }
 }
 
-/// Corrections that target any version of one record, in identifier order.
-pub fn corrections_for(
-    store: &impl RecordStore,
-    kind: RecordKind,
-    id: &RecordId,
-) -> Result<Vec<CorrectionRecord>, WorkError> {
-    let mut found = Vec::new();
-    for correction_id in store.ids(RecordKind::Correction)? {
-        let version = latest(store, RecordKind::Correction, &correction_id)?;
-        if let StoredRecord::Correction(record) =
-            store.read(RecordKind::Correction, &correction_id, version)?
-            && record.target.kind == kind
-            && &record.target.id == id
-        {
-            found.push(record);
-        }
-    }
-    Ok(found)
-}
-
 pub fn create_discussion(
     store: &impl RecordStore,
     request: DiscussionCreateRequest,
@@ -124,189 +101,6 @@ pub fn discussion_round(
     }];
     store.write(&next, &preconditions)?;
     Ok(reference(&next))
-}
-
-pub fn show_discussion(
-    store: &impl RecordStore,
-    id: &RecordId,
-    version: Option<u32>,
-) -> Result<(DiscussionRecord, u32, Vec<CorrectionRecord>), WorkError> {
-    let newest = latest(store, RecordKind::Discussion, id)?;
-    let record = read_discussion(store, id, version.unwrap_or(newest))?;
-    let corrections = corrections_for(store, RecordKind::Discussion, id)?;
-    Ok((record, newest, corrections))
-}
-
-/// Fetch one typed item without exposing an entire Discussion snapshot.
-pub fn discussion_item(
-    store: &impl RecordStore,
-    request: work_model::DiscussionItemRequest,
-) -> Result<
-    (
-        RecordRef,
-        Option<work_model::DiscussionItemValue>,
-        Vec<work_model::RoundEvidence>,
-    ),
-    WorkError,
-> {
-    use work_model::{
-        DiscussionItemSelector as Selector, DiscussionItemValue as Value, EvidenceRef, StateTarget,
-    };
-    check_schema(&request.schema, work_model::DISCUSSION_ITEM_SCHEMA)?;
-    let version = request
-        .version
-        .unwrap_or(latest(store, RecordKind::Discussion, &request.id)?);
-    let record = read_discussion(store, &request.id, version)?;
-    let item = match &request.selector {
-        Selector::Goal => Some(Value::Goal(record.current_state.goal.clone())),
-        Selector::Request { id } => record
-            .requests
-            .iter()
-            .find(|item| &item.id == id)
-            .cloned()
-            .map(Value::Request),
-        Selector::Question { id } => record
-            .questions
-            .iter()
-            .find(|item| &item.id == id)
-            .cloned()
-            .map(Value::Question),
-        Selector::Requirement { id } => record
-            .current_state
-            .requirements
-            .iter()
-            .find(|item| &item.id == id)
-            .cloned()
-            .map(Value::Requirement),
-        Selector::Constraint { id } => record
-            .current_state
-            .constraints
-            .iter()
-            .find(|item| &item.id == id)
-            .cloned()
-            .map(Value::Constraint),
-        Selector::Decision { id } => record
-            .current_state
-            .decisions
-            .iter()
-            .find(|item| &item.id == id)
-            .cloned()
-            .map(Value::Decision),
-        Selector::Pending { id } => record
-            .pending
-            .iter()
-            .find(|item| &item.id == id)
-            .cloned()
-            .map(Value::Pending),
-    };
-    let evidence: Vec<_> = record
-        .round_evidence
-        .into_iter()
-        .filter(|entry| match &request.selector {
-            Selector::Goal => entry.target == StateTarget::Goal,
-            Selector::Requirement { id } => {
-                entry.target == (StateTarget::Requirement { id: id.clone() })
-            }
-            Selector::Constraint { id } => {
-                entry.target == (StateTarget::Constraint { id: id.clone() })
-            }
-            Selector::Decision { id } => entry.target == (StateTarget::Decision { id: id.clone() }),
-            Selector::Request { id } => entry
-                .confirmed_by
-                .contains(&EvidenceRef::Request { id: id.clone() }),
-            Selector::Question { id } => entry
-                .confirmed_by
-                .contains(&EvidenceRef::Answer { id: id.clone() }),
-            Selector::Pending { .. } => false,
-        })
-        .collect();
-    if item.is_none() && evidence.is_empty() {
-        return Err(WorkError::new(
-            Reason::NotFound,
-            "Discussion item does not exist in this version",
-        ));
-    }
-    Ok((
-        RecordRef {
-            kind: RecordKind::Discussion,
-            id: request.id,
-            version,
-        },
-        item,
-        evidence,
-    ))
-}
-
-pub fn discussion_history(
-    store: &impl RecordStore,
-    id: &RecordId,
-) -> Result<Vec<VersionSummary>, WorkError> {
-    let newest = latest(store, RecordKind::Discussion, id)?;
-    (1..=newest)
-        .map(|version| read_discussion(store, id, version).map(|record| summarise(&record)))
-        .collect()
-}
-
-/// Current Discussion projection without a public response schema.
-pub struct ProgressView {
-    pub id: RecordId,
-    pub version: u32,
-    pub status: DiscussionStatus,
-    pub questions: usize,
-    pub answered: usize,
-    pub outstanding_question: Option<Question>,
-    pub open_pending: Vec<Pending>,
-    pub current_state: CurrentState,
-    pub open_requests: Vec<RequirementInput>,
-    pub corrections: Vec<CorrectionRecord>,
-}
-
-pub fn show_progress(store: &impl RecordStore, id: &RecordId) -> Result<ProgressView, WorkError> {
-    let newest = latest(store, RecordKind::Discussion, id)?;
-    let record = read_discussion(store, id, newest)?;
-    let outstanding = outstanding_question(&record).cloned();
-    let open_requests = record
-        .requests
-        .iter()
-        .filter(|input| record.open_request_ids.contains(&input.id))
-        .cloned()
-        .collect();
-    Ok(ProgressView {
-        id: record.id,
-        version: record.version,
-        status: record.status,
-        questions: record.questions.len(),
-        answered: record
-            .questions
-            .iter()
-            .filter(|item| item.answer.is_some())
-            .count(),
-        outstanding_question: outstanding,
-        open_pending: record
-            .pending
-            .into_iter()
-            .filter(|item| !item.resolved)
-            .collect(),
-        current_state: record.current_state,
-        open_requests,
-        corrections: corrections_for(store, RecordKind::Discussion, id)?,
-    })
-}
-
-pub fn status(store: &impl RecordStore) -> Result<Vec<RecordSummary>, WorkError> {
-    let mut records = Vec::new();
-    for kind in RecordKind::ALL {
-        for id in store.ids(kind)? {
-            if let Some(latest_version) = store.latest_version(kind, &id)? {
-                records.push(RecordSummary {
-                    kind,
-                    id,
-                    latest_version,
-                });
-            }
-        }
-    }
-    Ok(records)
 }
 
 fn correction_candidate(

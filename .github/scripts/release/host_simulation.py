@@ -11,6 +11,8 @@ import hashlib
 import os
 import stat
 import json
+import re
+from fractions import Fraction
 import shutil
 import subprocess
 import sys
@@ -103,106 +105,171 @@ def declared_example(cli, command, scenario="default"):
     return copy.deepcopy(example["example"])
 
 
-def check_wire_value(description, value):
-    """Compare actual CLI data with its public typed wire contract, not business validity."""
-    def type_matches(kind, item):
-        return {
-            "string": lambda: isinstance(item, str),
-            "integer": lambda: type(item) is int,
-            "number": lambda: type(item) in (int, float),
-            "boolean": lambda: type(item) is bool,
-            "array": lambda: isinstance(item, list),
-            "object": lambda: isinstance(item, dict),
-        }[kind]()
+# This is the closed structural subset emitted by the current Schemars models.
+# It is a test assertion, not a new Runtime schema format or business validator.
+SCHEMA_MAPS = ("$defs", "properties")
+SCHEMA_LISTS = ("allOf", "anyOf", "oneOf", "prefixItems")
+SCHEMA_CHILDREN = ("items", "additionalProperties", "propertyNames", "contains",
+                   "not", "if", "then", "else")
+SCHEMA_KEYWORDS = set(SCHEMA_MAPS + SCHEMA_LISTS + SCHEMA_CHILDREN) | {
+    "$schema", "$id", "$ref", "title", "description", "default", "examples",
+    "type", "required", "const", "enum", "minProperties", "maxProperties",
+    "minItems", "maxItems", "uniqueItems", "minContains", "maxContains",
+    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+    "minLength", "maxLength", "pattern", "format", "readOnly", "writeOnly", "deprecated",
+}
 
-    def matches(node, item, definitions):
-        kind = node["node"]
-        if kind == "reference":
-            return matches(definitions[node["reference"]], item, definitions)
-        if kind == "constant":
-            return type(item) is type(node["value"]) and item == node["value"]
-        if kind == "scalar":
-            return type_matches(node["field_type"], item)
-        if kind == "nullable":
-            return item is None or matches(node["schema"], item, definitions)
-        if kind == "described":
-            return matches(node["schema"], item, definitions)
-        if kind == "array":
-            return isinstance(item, list) and len(item) >= node["min_items"] and all(
-                matches(node["items"], child, definitions) for child in item)
-        if kind == "map":
-            return isinstance(item, dict) and all(
-                matches(node["values"], child, definitions) for child in item.values())
-        if kind == "branch":
-            return any(matches(alternative, item, definitions) for alternative in node["alternatives"])
-        if kind == "object":
-            if not isinstance(item, dict):
-                return False
-            if "discriminator" in node:
-                discriminator = node["discriminator"]
-                target = discriminator["mapping"].get(item.get(discriminator["property"]))
-                return target is not None and matches(definitions[target], item, definitions)
-            return set(node["required"]) <= item.keys() and all(
-                key in node["properties"] and matches(node["properties"][key], child, definitions)
-                for key, child in item.items())
-        if kind == "open":
-            return True
-        raise AssertionError(f"unknown schema kind: {kind}")
 
-    fields = description["fields"]
-    check(isinstance(value, dict), f"{description['contract_id']}: expected object")
-    check(set(value) <= fields.keys(), f"{description['contract_id']}: unknown fields {set(value) - fields.keys()}")
-    for name, field in fields.items():
-        if name not in value:
-            check(not field["required"], f"{description['contract_id']}: missing {name}")
-            continue
-        item = value[name]
-        if item is None:
-            check(field["nullable"], f"{description['contract_id']}: unexpected null at {name}")
-            continue
-        check(type_matches(field["field_type"], item), f"{description['contract_id']}: type mismatch at {name}")
-        if "constant" in field:
-            check(item == field["constant"], f"{description['contract_id']}: constant mismatch at {name}")
-        if "schema" in field:
-            check(matches(field["schema"], item, description["definitions"]),
-                  f"{description['contract_id']}: schema mismatch at {name}")
+def schema_reference(root, reference):
+    check(reference == "#" or reference.startswith("#/"), f"non-local schema reference: {reference}")
+    node = root
+    if reference != "#":
+        for token in reference[2:].split("/"):
+            name = token.replace("~1", "/").replace("~0", "~")
+            check(isinstance(node, dict) and name in node, f"unresolved schema reference: {reference}")
+            node = node[name]
+    check(type(node) is bool or isinstance(node, dict), f"reference does not name a schema: {reference}")
+    return node
 
 
 def check_contract(description):
-    """Verify necessary references in one description resolve locally."""
-    definitions = description["definitions"]
+    """Check the complete generated standard schema and its local references."""
+    root = description["schema"]
 
     def inspect(node):
-        kind = node["node"]
-        if kind == "reference":
-            check(node["reference"] in definitions, f"missing definition: {node}")
-        elif kind == "object":
-            for child in node["properties"].values():
+        if type(node) is bool:
+            return
+        check(isinstance(node, dict), f"invalid schema: {node!r}")
+        check(not set(node) - SCHEMA_KEYWORDS, f"unsupported schema keywords: {set(node) - SCHEMA_KEYWORDS}")
+        if "$schema" in node:
+            check(node["$schema"] == "https://json-schema.org/draft/2020-12/schema",
+                  f"unexpected JSON Schema dialect: {node['$schema']}")
+        if "$ref" in node:
+            schema_reference(root, node["$ref"])
+        for key in SCHEMA_MAPS:
+            for child in node.get(key, {}).values():
                 inspect(child)
-            for target in node.get("discriminator", {}).get("mapping", {}).values():
-                check(target in definitions, f"missing branch definition: {target}")
-        elif kind == "array":
-            inspect(node["items"])
-        elif kind == "map":
-            inspect(node["values"])
-        elif kind == "branch":
-            check(node["alternatives"], "empty branch")
-            for child in node["alternatives"]:
+        for key in SCHEMA_LISTS:
+            for child in node.get(key, []):
                 inspect(child)
-        elif kind in ("nullable", "described"):
-            inspect(node["schema"])
-        else:
-            check(kind in ("scalar", "constant", "open"), f"unknown schema kind: {kind}")
+        for key in SCHEMA_CHILDREN:
+            if key in node:
+                inspect(node[key])
+    inspect(root)
 
-    for field in description["fields"].values():
-        check("schema" in field or "constant" in field, f"incomplete field: {field['name']}")
-        if "schema" in field:
-            inspect(field["schema"])
-        if "reference" in field:
-            check(field["reference"] in description.get("referenced_contracts", {}),
-                  f"missing referenced contract: {field['reference']}")
-    for node in definitions.values():
-        inspect(node)
+
+def same_json(left, right):
+    # JSON booleans are not numbers, even though Python bool is an int subclass.
+    if type(left) is bool or type(right) is bool:
+        return type(left) is type(right) and left == right
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(same_json(a, b) for a, b in zip(left, right))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(same_json(left[k], right[k]) for k in left)
+    if type(left) in (int, float) and type(right) in (int, float):
+        return left == right
+    return type(left) is type(right) and left == right
+
+
+def schema_matches(root, value):
+    """Check standard wire constraints; unsupported schema keywords fail explicitly."""
+    def matches(node, item, active=()):
+        if type(node) is bool:
+            return node
+        marker = (id(node), id(item))
+        check(marker not in active, "non-progressing schema reference")
+        active = (*active, marker)
+        descend = lambda child, data: matches(child, data, active)
+        if "$ref" in node and not descend(schema_reference(root, node["$ref"]), item):
+            return False
+        kinds = node.get("type")
+        numeric = type(item) in (int, float)
+        types = {"null": item is None, "boolean": type(item) is bool, "string": isinstance(item, str),
+                 "object": isinstance(item, dict), "array": isinstance(item, list),
+                 "integer": numeric and (type(item) is int or item.is_integer()), "number": numeric}
+        if kinds is not None and not any(types[k] for k in ([kinds] if isinstance(kinds, str) else kinds)):
+            return False
+        if "const" in node and not same_json(item, node["const"]):
+            return False
+        if "enum" in node and not any(same_json(item, candidate) for candidate in node["enum"]):
+            return False
+        for key, count in (("allOf", lambda n, total: n == total),
+                           ("anyOf", lambda n, total: n >= 1),
+                           ("oneOf", lambda n, total: n == 1)):
+            if key in node and not count(sum(descend(child, item) for child in node[key]), len(node[key])):
+                return False
+        if "not" in node and descend(node["not"], item):
+            return False
+        if "if" in node:
+            branch = "then" if descend(node["if"], item) else "else"
+            if branch in node and not descend(node[branch], item):
+                return False
+        if isinstance(item, dict):
+            if not set(node.get("required", [])) <= item.keys():
+                return False
+            if not node.get("minProperties", 0) <= len(item) <= node.get("maxProperties", float("inf")):
+                return False
+            properties = node.get("properties", {})
+            for key, child in item.items():
+                if not descend(node.get("propertyNames", True), key):
+                    return False
+                if not descend(properties.get(key, node.get("additionalProperties", True)), child):
+                    return False
+        if isinstance(item, list):
+            if not node.get("minItems", 0) <= len(item) <= node.get("maxItems", float("inf")):
+                return False
+            if node.get("uniqueItems") and any(same_json(a, b) for i, a in enumerate(item) for b in item[:i]):
+                return False
+            prefix = node.get("prefixItems", [])
+            if not all(descend(prefix[i] if i < len(prefix) else node.get("items", True), child)
+                       for i, child in enumerate(item)):
+                return False
+            if "contains" in node:
+                count = sum(descend(node["contains"], child) for child in item)
+                if not node.get("minContains", 1) <= count <= node.get("maxContains", float("inf")):
+                    return False
+        if isinstance(item, str):
+            if not node.get("minLength", 0) <= len(item) <= node.get("maxLength", float("inf")):
+                return False
+            if "pattern" in node and re.search(node["pattern"], item) is None:
+                return False
+        if numeric:
+            if not node.get("minimum", -float("inf")) <= item <= node.get("maximum", float("inf")):
+                return False
+            if not node.get("exclusiveMinimum", -float("inf")) < item < node.get("exclusiveMaximum", float("inf")):
+                return False
+            if "multipleOf" in node and Fraction(str(item)) % Fraction(str(node["multipleOf"])):
+                return False
+        return True
+
+    return matches(root, value)
+
+
+def check_wire_value(description, value):
+    """Validate actual CLI payloads against their generated standard JSON Schema."""
+    check_contract(description)
+    check(schema_matches(description["schema"], value),
+          f"{description['contract_id']}: wire schema mismatch: {value!r}")
+
+
+def get_record(work, root, group, id, fields="all", version=None, selectors=()):
+    args = ["--root", root, "--ids", id, "--fields", fields]
+    if version is not None:
+        args += ["--version", str(version)]
+    for selector in selectors:
+        args += ["--select", selector]
+    records = work.ok(group, "get", *args)
+    check(isinstance(records, list) and len(records) == 1 and records[0]["id"] == id,
+          f"{group}: expected exact record {id}: {records!r}")
+    return records[0]
+
+
+def list_ids(work, root, group, *filters):
+    data = work.ok(group, "list", "--root", root, *filters)
+    check(data["ids"] == sorted(set(data["ids"])), f"{group}: unstable record IDs")
+    check(data["fields"] and all(set(field) == {"name", "description"} for field in data["fields"]),
+          f"{group}: missing field catalog")
+    return data["ids"]
 
 
 def cli_contract_smoke(work, skill, evidence):
@@ -221,7 +288,7 @@ def cli_contract_smoke(work, skill, evidence):
             check(description["contract_id"] == contract, contract)
             check_contract(description)
             if entry["caller_constructible"]:
-                check(description["caller_constructible"] and description["fields"], contract)
+                check(description["caller_constructible"] and description["schema"], contract)
                 check(description["examples"], f"{contract}: no examples")
                 check(cli.ok("scaffold", "--contract", contract), contract)
         for command in commands:
@@ -242,6 +309,21 @@ def cli_contract_smoke(work, skill, evidence):
         for retired in ("tooling", "contract", "migration", "recover", "example"):
             check(retired not in [command.split()[-1] for command in commands], f"{prefix} exposes {retired}")
     check(work.raw("migration").returncode != 0, "Work CLI accepted a migration command")
+    commands = {entry["command"] for entry in work.ok("list")["commands"]}
+    groups = ("discussion", "correction", "task", "execution", "task-acceptance",
+              "requirement-acceptance", "task-preview")
+    for group in groups:
+        for operation in ("list", "get"):
+            check(f"work {group} {operation}" in commands, f"missing {group} {operation}")
+    check({"work task-preview save", "work task-preview apply"} <= commands, "missing Preview operations")
+    retired = {"work trace", "work discussion show", "work discussion item", "work discussion history",
+               "work discussion progress", "work task show", "work task context", "work task planning-context",
+               "work task plan", "work task preview", "work task preview-show", "work task preview-context",
+               "work task apply", "work execution show", "work acceptance"}
+    check(not (commands & retired) and not any(c.startswith("work acceptance ") for c in commands),
+          f"retired query commands: {commands & retired}")
+    evidence["standard_json_schema"] = True
+    evidence["record_query_contracts"] = len(groups)
 
 
 def on_demand_loading(skill, skills_dir, scratch, evidence):
@@ -438,16 +520,17 @@ def requirement_clarification(work, root, evidence):
     discussion = declared_example(work, "work discussion create")
     discussion["requests"][0]["text"] = "  raw\r\nbody "
     work.ok("discussion", "create", "--root", root, "--request", "-", stdin=request(**discussion))
-    original = work.ok("discussion", "show", "--root", root, "--id", discussion["id"])
-    check(original["record"]["requests"][0]["text"] == "  raw\r\nbody ", "original request changed")
+    original = get_record(work, root, "discussion", discussion["id"], "requests")
+    check(original["requests"][0]["text"] == "  raw\r\nbody ", "original request changed")
     question = declared_example(work, "work discussion round")
     question["id"] = discussion["id"]
     ask = request(**question)
     work.ok("discussion", "round", "--root", root, "--request", "-", stdin=ask)
 
     # A later Host session recovers the open question and its numbered options from the record alone.
-    progress = work.ok("discussion", "progress", "--root", root, "--id", "disc-1")
-    question = progress["outstanding_question"]
+    progress = get_record(work, root, "discussion", "disc-1", "questions", selectors=("questions=last",))
+    question = progress["questions"][0]
+    check(not question.get("answer"), "recovered question was already answered")
     check(question["id"] == "q1" and [o["text"] for o in question["options"]] == ["CSV", "PDF"], progress)
     # A second question cannot be asked over the open one, and an answer must name a real option.
     work.reject("version_conflict", "discussion", "round", "--root", root, "--request", "-", stdin=ask)
@@ -459,12 +542,15 @@ def requirement_clarification(work, root, evidence):
     answer["expected_version"] = progress["version"]
     answer["answer"]["question_id"] = question["id"]
     work.ok("discussion", "round", "--root", root, "--request", "-", stdin=request(**answer))
-    done = work.ok("discussion", "progress", "--root", root, "--id", "disc-1")
-    check(not done.get("outstanding_question"), done)
-    history = work.ok("discussion", "history", "--root", root, "--id", "disc-1")
-    check(len(history["versions"]) == 3 if "versions" in history else json.dumps(history).count('"version"') == 3, history)
-    check("Use PDF" in json.dumps(work.ok("discussion", "show", "--root", root, "--id", "disc-1")), "decision lost")
-    check("Use PDF" not in json.dumps(work.ok("discussion", "show", "--root", root, "--id", "disc-1", "--version", "2")),
+    done = get_record(work, root, "discussion", "disc-1", "questions,current_state.decisions,round_evidence",
+                      selectors=("questions.id=q1", "current_state.decisions.id=dec1", "round_evidence.target.id=dec1"))
+    check(done["questions"][0]["answer"]["option_id"] == "2", done)
+    check(done["current_state"]["decisions"][0]["text"] == "Use PDF", "decision lost")
+    check(done["round_evidence"][0]["confirmed_by"] == [{"kind": "answer", "id": "q1"}], "decision evidence lost")
+    history = work.ok("discussion", "get", "--root", root, "--ids", "disc-1", "--version", "all",
+                      "--fields", "current_state.decisions")
+    check([entry["version"] for entry in history] == [1, 2, 3], history)
+    check(not history[1]["current_state"]["decisions"] and history[2]["current_state"]["decisions"],
           "history was rewritten")
     evidence["discussion_versions"] = 3
 
@@ -480,24 +566,30 @@ def task_and_acceptance(work, root, evidence):
                      {"id": "c2", "text": "Docs updated", "deliverable_ids": []}]})
     def reviewed_task(operation, draft):
         proposal = {"operation": operation, "request": json.loads(draft)}
-        plan = declared_example(work, "work task plan")
-        plan.update(id="plan-1", drafts=[proposal])
-        observed = send("task", "plan", body=request(**plan))["preview"]
-        fields = declared_example(work, "work task preview")
-        fields.update(plan=plan, reviewed_dependencies=observed["reviewed_dependencies"])
-        first = send("task", "preview", body=request(**fields))["envelope"]
+        fields = declared_example(work, "work task-preview save")
+        fields.update(id="plan-1", drafts=[proposal], expected_digest=None)
+        formal_before = work.ok("task", "get", "--root", root, "--ids", "all", "--fields", "all")
+        first = send("task-preview", "save", body=request(**fields))["envelope"]
         path = Path(root) / "preview" / "task" / "plan-1.json"
         check(path.exists(), "Preview not stored")
-        second = send("task", "preview", body=request(**{**fields, "expected_digest": first["digest"]}))["envelope"]
+        second = send("task-preview", "save", body=request(**{**fields, "expected_digest": first["digest"]}))["envelope"]
         reviewed = json.loads(path.read_text(encoding="utf-8"))
         check(reviewed == second, "stored Preview differs from returned envelope")
         check(list(path.parent.iterdir()) == [path], "duplicate Preview file")
-        apply = declared_example(work, "work task apply")
+        check(work.ok("task", "get", "--root", root, "--ids", "all", "--fields", "all") == formal_before,
+              "Save or replacement published a formal TASK before approval")
+        query = get_record(work, root, "task-preview", "plan-1")
+        check({key: query[key] for key in ("schema", "digest", "preview")} == reviewed, "CLI review differs from saved Preview")
+        check("derived" not in query and "version" not in query, "Preview Get all expanded Derived or Version")
+        check(list_ids(work, root, "task-preview") == ["plan-1"], "Preview list missing saved candidate")
+        check(get_record(work, root, "task-preview", "plan-1", "derived.conflict")["derived"]["conflict"] is None,
+              "saved Preview conflicts before approval")
+        apply = declared_example(work, "work task-preview apply")
         apply.update(id=reviewed["preview"]["id"], approved_digest=reviewed["digest"])
-        work.reject("approval_mismatch", "task", "apply", "--root", root, "--request", "-",
+        work.reject("approval_mismatch", "task-preview", "apply", "--root", root, "--request", "-",
                     stdin=request(**{**apply, "approved_digest": "not approved"}))
         check(path.exists(), "failed Apply lost Preview")
-        send("task", "apply", body=request(**apply))
+        send("task-preview", "apply", body=request(**apply))
         check(not path.exists(), "successful Apply retained Preview")
 
     reviewed_task("create", task)
@@ -527,18 +619,18 @@ def task_and_acceptance(work, root, evidence):
 
     # Execution never completes anything; required Acceptance gates completion.
     work.reject("rule_violation", "task", "complete", "--root", root, "--request", "-", stdin=complete(1))
-    send("acceptance", "task-record", body=accept(1, None, "failed"))
+    send("task-acceptance", "record", body=accept(1, None, "failed"))
     work.reject("rule_violation", "task", "complete", "--root", root, "--request", "-", stdin=complete(1))
-    send("acceptance", "task-record", body=accept(1, 1, "passed"))
+    send("task-acceptance", "record", body=accept(1, 1, "passed"))
     send("task", "complete", body=complete(1))
 
     # Requirement Acceptance is a separate record that completion did not create.
-    work.reject("not_found", "acceptance", "requirement-show", "--root", root, "--id", "req-1")
+    work.reject("not_found", "requirement-acceptance", "get", "--root", root, "--ids", "req-1", "--fields", "all")
     requirement = lambda expected, version: request(  # noqa: E731
         **{"schema": "work-requirement-acceptance-record-request", "id": "req-1", "discussion_id": "disc-1", "discussion_version": 3, "scope": {"kind": "discussion"},
            **({"expected_version": expected} if expected else {}), "verdict": "passed", "evidence": "user confirmed",
            "origin": {"source": "user"}, "task_refs": [{"kind": "task", "id": "task-1", "version": version}]})
-    send("acceptance", "requirement-record", body=requirement(None, 2))
+    send("requirement-acceptance", "record", body=requirement(None, 2))
 
     # Revise: affected Acceptance must be confirmed again and history is kept.
     reviewed_task("revise", request(
@@ -547,30 +639,53 @@ def task_and_acceptance(work, root, evidence):
                  "criteria": {"update": [{"id": "c1", "text": "PDF and CSV open", "deliverable_ids": ["dl1"]}]}},
         reconfirm_requirements=[{"discussion_id": "disc-1", "scope": {"kind": "discussion"}}]))
     work.reject("rule_violation", "task", "complete", "--root", root, "--request", "-", stdin=complete(3))
-    check(work.ok("acceptance", "requirement-show", "--root", root, "--id", "req-1")["needs_reconfirm"] is True
-          if "needs_reconfirm" in work.ok("acceptance", "requirement-show", "--root", root, "--id", "req-1")
-          else "needs_reconfirm\": true" in json.dumps(work.ok("acceptance", "requirement-show", "--root", root, "--id", "req-1")),
+    check(get_record(work, root, "discussion", "disc-1", "derived.overall")["derived"]["overall"] == "needs_reconfirm",
           "Requirement Acceptance was not reopened")
-    check("completed" in json.dumps(work.ok("task", "show", "--root", root, "--id", "task-1", "--version", "2")),
+    check(get_record(work, root, "task", "task-1", "status", version=2)["status"] == "completed",
           "revision lost completed history")
-    send("acceptance", "task-record", body=accept(3, 2, "passed"))
+    send("task-acceptance", "record", body=accept(3, 2, "passed"))
     send("task", "complete", body=complete(3))
-    send("acceptance", "requirement-record", body=requirement(1, 4))
+    send("requirement-acceptance", "record", body=requirement(1, 4))
 
-    for kind, record in (("discussion", "disc-1"), ("task", "task-1"), ("execution", "exec-1"),
-                         ("task_acceptance", "acc-1"), ("requirement_acceptance", "req-1")):
-        traced = json.dumps(work.ok("trace", "--root", root, "--kind", kind, "--id", record))
-        for expected in ("disc-1", "task-1", "exec-1", "acc-1", "req-1"):
-            check(expected in traced, f"trace from {kind} lacks {expected}")
-    status = {item["id"] for item in work.ok("status", "--root", root)["records"]}
-    check({"disc-1", "task-1", "exec-1", "acc-1", "req-1"} <= status, status)
+    # Resolve each former trace anchor through formal Get and relationship List.
+    # These are actual read results, not a replacement automatic trace endpoint.
+    anchors = (("discussion", "disc-1"), ("task", "task-1"), ("execution", "exec-1"),
+               ("task-acceptance", "acc-1"), ("requirement-acceptance", "req-1"))
+    for kind, record in anchors:
+        if kind == "discussion":
+            discussion_id = get_record(work, root, kind, record, "id")["id"]
+        elif kind == "requirement-acceptance":
+            discussion_id = get_record(work, root, kind, record, "discussion_id")["discussion_id"]
+        else:
+            task_id = record if kind == "task" else get_record(work, root, kind, record, "task_id")["task_id"]
+            refs = get_record(work, root, "task", task_id, "specification.discussion_refs")["specification"]["discussion_refs"]
+            check([ref["id"] for ref in refs] == ["disc-1"], f"{kind}: pinned Discussion missing")
+            discussion_id = refs[0]["id"]
+        check(discussion_id == "disc-1", f"{kind}: wrong Discussion anchor")
+        check(list_ids(work, root, "task", "--discussion-ids", discussion_id) == ["task-1"], kind)
+        check(list_ids(work, root, "execution", "--task-ids", "task-1") == ["exec-1"], kind)
+        check(list_ids(work, root, "task-acceptance", "--task-ids", "task-1") == ["acc-1"], kind)
+        check(list_ids(work, root, "requirement-acceptance", "--discussion-ids", discussion_id) == ["req-1"], kind)
+        latest_attempt = get_record(work, root, "execution", "exec-1", "attempts",
+                                    selectors=("attempts=last",))["attempts"]
+        check(len(latest_attempt) == 1 and latest_attempt[0]["id"] == "at-2" and latest_attempt[0]["result"] == "succeeded",
+              "latest Attempt missing from anchor")
+    status = work.ok("status", "--root", root)
+    check(all(status[kind.replace("-", "_")]["exists"] and status[kind.replace("-", "_")]["total"] == 1
+              for kind, _ in anchors), status)
+    check(status["execution"]["counts"] == {"succeeded": 1, "failed": 0, "interrupted": 0}, status)
+    check(status["task"]["counts"] == {"open": 0, "completed": 1, "retired": 0}, status)
     check(not (Path(root) / "txn").exists(), "unexpected transaction directory")
     check(not (Path(root) / "write.tmp").exists(), "temporary file survived a successful write")
     check("build.log" not in json.dumps(work.ok("status", "--root", root)), "Log leaked into formal status")
     shutil.rmtree(log)
-    check("export test" in json.dumps(work.ok("execution", "show", "--root", root, "--id", "exec-1")),
+    check("export test" in json.dumps(get_record(work, root, "execution", "exec-1", "attempts")),
           "formal verification depended on disposable Log")
-    evidence["trace_anchors"] = 5
+    latest_conclusion = get_record(work, root, "task-acceptance", "acc-1", "conclusions",
+                                   selectors=("conclusions.criterion_id=c1", "conclusions=last"))["conclusions"]
+    check(len(latest_conclusion) == 1 and latest_conclusion[0]["criterion_id"] == "c1"
+          and latest_conclusion[0]["verdict"] == "passed", "latest formal conclusion not selected")
+    evidence["record_query_anchors"] = len(anchors)
     evidence["host_task_preview_and_log"] = True
     evidence["public_contract_examples_executed"] = True
     evidence["actual_success_and_error_wire_contracts_checked"] = True
@@ -585,14 +700,19 @@ def association_planning(work, root, evidence):
         work.reject(reason, *command, "--root", root, "--request", "-", stdin=request(**fields))
 
     def save(plan, previous=None):
-        observed = send("task", "plan", fields=plan)["preview"]
-        return send("task", "preview", fields=dict(
-            schema="work-task-preview-request", plan=plan, expected_digest=previous,
-            reviewed_dependencies=observed["reviewed_dependencies"]))["envelope"]
+        return send("task-preview", "save", fields={**plan, "expected_digest": previous})["envelope"]
 
     def apply_fields(envelope):
-        return dict(schema="work-task-apply-request", id=envelope["preview"]["id"],
+        return dict(schema="work-task-preview-apply-request", id=envelope["preview"]["id"],
                     approved_digest=envelope["digest"])
+
+    def review(envelope):
+        id = envelope["preview"]["id"]
+        actual = get_record(work, root, "task-preview", id, "preview,derived")
+        check(actual["preview"] == envelope["preview"] and actual["digest"] == envelope["digest"],
+              "saved candidate differs from reviewed Preview")
+        check(actual["derived"]["conflict"] is None, actual["derived"])
+        return actual
 
     def reference(kind, id, version):
         return dict(kind=kind, id=id, version=version)
@@ -647,89 +767,115 @@ def association_planning(work, root, evidence):
         {"id": "c-regression", "text": "Existing exports remain unchanged", "deliverable_ids": []}]
     resolution = dict(discussion_ref=reference("discussion", "scope-a", 2), requirement_id="R02",
                       resolution={"kind": "deferred", "decision_id": "D01"})
-    plan = dict(schema="work-task-plan-request", id="association-plan",
+    plan = dict(schema="work-task-preview-save-request", id="association-plan", expected_digest=None,
                 discussion_refs=[scope("scope-a", 2), scope("scope-b", 2), scope(direct_discussion, 2)],
                 drafts=[dict(operation="create", request=direct), dict(operation="create", request=combined)],
                 requirement_resolutions=[resolution])
     # A task-level criterion cannot substitute for delivery coverage.
     broken = json.loads(json.dumps(plan))
     broken["drafts"][1]["request"]["specification"]["criteria"].pop(1)
-    reject("rule_violation", "task", "plan", fields=broken)
+    reject("rule_violation", "task-preview", "save", fields=broken)
     wrong_ref = json.loads(json.dumps(plan))
     wrong_ref["drafts"][1]["request"]["specification"]["discussion_refs"][1]["decisions"].append("D01")
-    reject("rule_violation", "task", "plan", fields=wrong_ref)
-    reject("rule_violation", "task", "plan", fields={**plan, "requirement_resolutions": []})
+    reject("rule_violation", "task-preview", "save", fields=wrong_ref)
+    reject("rule_violation", "task-preview", "save", fields={**plan, "requirement_resolutions": []})
     first = save(plan)
-    context = work.ok("task", "preview-context", "--root", root, "--id", plan["id"])
-    check(context["consistent"], context)
-    candidate = next(item for item in context["candidates"] if item["task_id"] == "combined-task")
-    check([item["requirements"][0]["text"] for item in candidate["discussions"]] == ["CSV", "PDF"],
-          "same local requirement ID was resolved against the wrong Discussion")
-    check([item["constraints"][0]["text"] for item in candidate["discussions"]] == ["UTF-8 only", "No network"],
-          "applicable constraints were not resolved")
-    check([item["decisions"][0]["text"] for item in candidate["discussions"]] ==
-          ["CSV header required", "PDF opens locally"], "applicable decisions were not resolved")
-    canonical = next(item["candidate"] for item in context["envelope"]["preview"]["tasks"]
+    context = review(first)
+    canonical = next(item["candidate"] for item in context["preview"]["tasks"]
                      if item.get("candidate", {}).get("id") == "combined-task")
+    pinned = canonical["specification"]["discussion_refs"]
+    resolved = []
+    for ref in pinned:
+        state = get_record(work, root, "discussion", ref["id"], "current_state",
+                           version=ref["version"],
+                           selectors=("current_state.requirements.id=" + ",".join(ref["requirements"]),
+                                      "current_state.constraints.id=" + ",".join(ref["constraints"]),
+                                      "current_state.decisions.id=" + ",".join(ref["decisions"])))["current_state"]
+        resolved.append(state)
+    check([item["requirements"][0]["text"] for item in resolved] == ["CSV", "PDF"],
+          "same local requirement ID resolved against wrong Discussion")
+    check([item["constraints"][0]["text"] for item in resolved] == ["UTF-8 only", "No network"],
+          "applicable constraints were not resolved")
+    check([item["decisions"][0]["text"] for item in resolved] ==
+          ["CSV header required", "PDF opens locally"], "applicable decisions were not resolved")
     check(canonical["specification"]["criteria"] == combined["specification"]["criteria"],
           "approved Create lost observable criteria")
-    check(context["resolutions"][0]["requirement"]["id"] == "R02" and
-          context["resolutions"][0]["evidence"]["value"]["id"] == "D01", "deferred evidence not resolved")
+    deferred = context["preview"]["requirement_resolutions"][0]
+    ref = deferred["discussion_ref"]
+    state = get_record(work, root, "discussion", ref["id"], "current_state.requirements,current_state.decisions",
+                       version=ref["version"], selectors=(
+                           "current_state.requirements.id=" + deferred["requirement_id"],
+                           "current_state.decisions.id=" + deferred["resolution"]["decision_id"]))["current_state"]
+    check(state["requirements"][0]["id"] == "R02" and state["decisions"][0]["id"] == "D01" and
+          "R02" in state["decisions"][0]["deferred_requirement_ids"], "deferred evidence not resolved")
     # Independent working Preview, same Discussion and TASK, different candidate.
     alternative = make_task("combined-task", "Different export", combined["specification"]["discussion_refs"])
     other_plan = {**plan, "id": "alternative-plan", "drafts": [dict(operation="create", request=alternative)]}
     other = save(other_plan)
-    reject("approval_mismatch", "task", "apply", fields={**apply_fields(first), "approved_digest": other["digest"]})
-    check(len(send("task", "apply", fields=apply_fields(first))["records"]) == 2, "multi-task apply")
-    reject("version_conflict", "task", "apply", fields=apply_fields(other))
+    review(other)
+    reject("approval_mismatch", "task-preview", "apply", fields={**apply_fields(first), "approved_digest": other["digest"]})
+    check(len(send("task-preview", "apply", fields=apply_fields(first))["records"]) == 2, "multi-task apply")
+    conflict = get_record(work, root, "task-preview", "alternative-plan", "derived.conflict")["derived"]["conflict"]
+    check(conflict == {"reason": "version_conflict", "records": [{"kind": "task", "id": "combined-task"}]},
+          "Preview review did not expose the same structured stale candidate conflict")
+    reject("version_conflict", "task-preview", "apply", fields=apply_fields(other))
     check((Path(root) / "preview" / "task" / "alternative-plan.json").exists(), "stale preview lost")
     kept = {**other_plan, "discussion_refs": [scope("scope-a", 2, ["R01"])],
             "drafts": [dict(operation="keep", request=reference("task", "combined-task", 1))],
             "requirement_resolutions": []}
     kept_preview = save(kept, other["digest"])
-    kept_context = work.ok("task", "preview-context", "--root", root, "--id", kept["id"])
-    check(kept_context["candidates"][0]["kept_task"]["specification"] == canonical["specification"],
+    kept_context = review(kept_preview)
+    keep_ref = kept_context["preview"]["tasks"][0]["task_ref"]
+    check(get_record(work, root, "task", keep_ref["id"], "specification",
+                     version=keep_ref["version"])["specification"] == canonical["specification"],
           "Keep review lost the exact specification")
-    send("task", "apply", fields=apply_fields(kept_preview))
-    direct_context = work.ok("task", "context", "--root", root, "--id", "direct-task")
-    check(direct_context["discussions"][0]["reference"]["id"] == direct_discussion,
+    send("task-preview", "apply", fields=apply_fields(kept_preview))
+    direct_context = get_record(work, root, "task", "direct-task", "specification.discussion_refs")
+    check(direct_context["specification"]["discussion_refs"][0]["id"] == direct_discussion,
           "direct TASK lost its Discussion")
     # Deferral alone is not acceptance, while direct scoped evidence needs no TASK.
     overall = dict(schema="work-requirement-acceptance-record-request", id="scope-acceptance",
                    discussion_id="scope-a", discussion_version=2, scope={"kind": "discussion"},
                    verdict="passed", evidence="simulated direct evidence", origin={"source": "user"})
-    reject("rule_violation", "acceptance", "requirement-record", fields=overall)
+    reject("rule_violation", "requirement-acceptance", "record", fields=overall)
     individual = {**overall, "scope": {"kind": "requirement", "requirement_id": "R02"}}
-    accepted = send("acceptance", "requirement-record", fields=individual)
+    accepted = send("requirement-acceptance", "record", fields=individual)
     satisfied = dict(discussion_ref=reference("discussion", "scope-a", 2), requirement_id="R02",
                      resolution={"kind": "already_satisfied", "acceptance_ref":
                                  reference("requirement_acceptance", accepted["id"], accepted["version"])})
-    only_resolution = dict(schema="work-task-plan-request", id="resolution-plan",
+    only_resolution = dict(schema="work-task-preview-save-request", id="resolution-plan",
                            discussion_refs=[scope("scope-a", 2, ["R02"])],
                            drafts=[], requirement_resolutions=[satisfied])
     resolution_preview = save(only_resolution)
-    reviewed_resolution = work.ok("task", "preview-context", "--root", root, "--id", only_resolution["id"])
-    check(reviewed_resolution["resolutions"][0]["evidence"]["value"]["verdict"] == "passed",
+    reviewed_resolution = review(resolution_preview)
+    resolution_ref = reviewed_resolution["preview"]["requirement_resolutions"][0]["resolution"]["acceptance_ref"]
+    conclusions = get_record(work, root, "requirement-acceptance", resolution_ref["id"], "conclusions",
+                             version=resolution_ref["version"],
+                             selectors=("conclusions.scope.requirement_id=R02", "conclusions=last"))["conclusions"]
+    check(len(conclusions) == 1 and conclusions[0]["verdict"] == "passed",
           "direct scoped acceptance evidence not resolved")
-    check(not send("task", "apply", fields=apply_fields(resolution_preview))["records"],
+    check(not send("task-preview", "apply", fields=apply_fields(resolution_preview))["records"],
           "resolution created artificial TASK")
 
     # One shared TASK, two independent scoped conclusions with the same local R01 ID.
     item_scope = {"kind": "requirement", "requirement_id": "R01"}
     task_refs = [reference("task", "combined-task", 1)]
-    send("acceptance", "requirement-record", fields={**overall, "scope": item_scope,
+    send("requirement-acceptance", "record", fields={**overall, "scope": item_scope,
          "expected_version": 1, "task_refs": task_refs, "evidence": "simulated CSV check"})
-    send("acceptance", "requirement-record", fields={**overall, "id": "scope-b-acceptance",
+    send("requirement-acceptance", "record", fields={**overall, "id": "scope-b-acceptance",
          "discussion_id": "scope-b", "scope": item_scope, "task_refs": task_refs,
          "verdict": "failed", "evidence": "simulated PDF failure"})
 
     def requirement_state(discussion, item):
-        ctx = work.ok("acceptance", "requirement-context", "--root", root, "--id", discussion)
-        return next(entry["state"] for entry in ctx["requirements"] if entry["requirement_id"] == item)
+        ctx = get_record(work, root, "discussion", discussion, "derived.requirements",
+                         selectors=("derived.requirements.requirement_id=" + item,))
+        states = ctx["derived"]["requirements"]
+        check(len(states) == 1 and states[0]["requirement_id"] == item, "wrong requirement scope")
+        return states[0]["status"]
 
-    check(requirement_state("scope-a", "R01") == {"verdict": "passed", "needs_reconfirm": False},
+    check(requirement_state("scope-a", "R01") == "passed",
           "scope A was affected by scope B's independent failure")
-    check(requirement_state("scope-b", "R01") == {"verdict": "failed", "needs_reconfirm": False},
+    check(requirement_state("scope-b", "R01") == "failed",
           "scope B inherited scope A's passing conclusion")
     # This fixture explicitly judges the new constraint material. Rust does not infer semantic impact.
     send("discussion", "round", fields=dict(
@@ -737,17 +883,18 @@ def association_planning(work, root, evidence):
         changes={"constraints": {"add": [{"id": "C02", "text": "Verify file checksum"}]}},
         round_evidence=[{"target": {"kind": "constraint", "id": "C02"},
                          "confirmed_by": [{"kind": "request", "id": "input-1"}]}]))
-    current = work.ok("task", "context", "--root", root, "--id", "combined-task")
-    check(current["discussions"][1]["reference"]["version"] == 2 and
-          {"kind": "constraint", "id": "C02"} in current["discussions"][1]["other_changes"],
+    current = get_record(work, root, "task", "combined-task", "specification.discussion_refs,derived")
+    check(current["specification"]["discussion_refs"][1]["version"] == 2 and
+          {"kind": "constraint", "id": "C02"} in next(change["targets"]
+              for change in current["derived"]["other_changes"] if change["discussion_id"] == "scope-b"),
           "new constraint was not reported for Host review")
 
     def host_ready(context, authorized):
-        return authorized and not context["execution_blockers"] and not any(
-            item["direct_changes"] or item["other_changes"] for item in context["discussions"])
+        return authorized and not context["derived"]["execution_blockers"] and not context["derived"]["other_changes"]
 
     check(not host_ready(current, True), "Host ignored unresolved material impact")
-    check(not current["executions"], "fixture executed before impact review")
+    check(not list_ids(work, root, "execution", "--task-ids", "combined-task"),
+          "fixture executed before impact review")
     revised_reference = {**combined["specification"]["discussion_refs"][1], "version": 3,
                          "constraints": ["C01", "C02"]}
     revised_criterion = {"id": "c-pdf", "text": "PDF opens locally with network disabled and checksum verified",
@@ -757,35 +904,39 @@ def association_planning(work, root, evidence):
                   changes={"discussion_refs": {"update": [revised_reference]},
                            "criteria": {"update": [revised_criterion]}},
                   reconfirm_requirements=[{"discussion_id": "scope-b", "scope": item_scope}])
-    revision_plan = dict(schema="work-task-plan-request", id="impact-plan", drafts=[
+    revision_plan = dict(schema="work-task-preview-save-request", id="impact-plan", drafts=[
         dict(operation="revise", request=revise)])
     revision = save(revision_plan)
-    revision_context = work.ok("task", "preview-context", "--root", root, "--id", revision_plan["id"])
-    diff = {entry["field"]: entry["before"] for entry in revision_context["candidates"][0]["changes"]}
-    check(diff["criteria"] == canonical["specification"]["criteria"], "review lost old criteria values")
+    revision_context = review(revision)
+    change = revision_context["derived"]["changes"][0]
+    check(change["task_id"] == "combined-task" and "specification.criteria" in change["fields"],
+          "review lost changed criteria field path")
+    check(get_record(work, root, "task", "combined-task", "specification.criteria", version=1)
+          ["specification"]["criteria"] == canonical["specification"]["criteria"], "review lost exact old criteria")
     candidate = revision["preview"]["tasks"][0]["candidate"]["specification"]
     check(candidate["criteria"] == [combined["specification"]["criteria"][0], revised_criterion,
                                     combined["specification"]["criteria"][2]], "revision lost unaffected criteria")
-    send("task", "apply", fields=apply_fields(revision))
-    ready = work.ok("task", "context", "--root", root, "--id", "combined-task")
+    send("task-preview", "apply", fields=apply_fields(revision))
+    ready = get_record(work, root, "task", "combined-task", "derived")
     check(not host_ready(ready, False) and host_ready(ready, True),
           "specification approval was confused with execution authorization")
-    check(requirement_state("scope-a", "R01") == {"verdict": "passed", "needs_reconfirm": False},
+    check(requirement_state("scope-a", "R01") == "passed",
           "scope B revision invalidated the unaffected scope A")
-    check(requirement_state("scope-b", "R01")["needs_reconfirm"], "scope B impact was not projected")
+    check(requirement_state("scope-b", "R01") == "needs_reconfirm", "scope B impact was not projected")
 
     # Model a still-running child process. Host, not Work, decides whether it
     # is safe to apply a separately approved retirement.
     retire = dict(schema="work-task-retire-request", id="combined-task", expected_version=2,
                   reason="simulated confirmed cancellation")
-    retirement = dict(schema="work-task-plan-request", id="retire-plan", drafts=[
+    retirement = dict(schema="work-task-preview-save-request", id="retire-plan", drafts=[
         dict(operation="retire", request=retire)])
     approved_retire = save(retirement)
+    review(approved_retire)
 
     def host_retire(process):
         if process.poll() is None:
             return False
-        send("task", "apply", fields=apply_fields(approved_retire))
+        send("task-preview", "apply", fields=apply_fields(approved_retire))
         return True
 
     with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
@@ -793,8 +944,8 @@ def association_planning(work, root, evidence):
                           stderr=subprocess.DEVNULL) as external:
         try:
             check(not host_retire(external), "running external job was falsely retired")
-            still_open = work.ok("task", "context", "--root", root, "--id", "combined-task")
-            check(still_open["task"]["status"] == "open" and still_open["task"]["version"] == 2,
+            still_open = get_record(work, root, "task", "combined-task", "status")
+            check(still_open["status"] == "open" and still_open["version"] == 2,
                   "blocked retirement changed formal TASK")
             check((Path(root) / "preview" / "task" / "retire-plan.json").exists(), "retire preview lost")
             external.stdin.close()
@@ -804,10 +955,34 @@ def association_planning(work, root, evidence):
             if external.poll() is None:
                 external.kill()
                 external.wait(timeout=TIMEOUT)
-    retired = work.ok("task", "context", "--root", root, "--id", "combined-task")
-    check(retired["task"]["status"] == "retired" and not retired["completable"], retired)
+    retired = get_record(work, root, "task", "combined-task", "status,derived.execution_blockers")
+    check(retired["status"] == "retired" and any(b["reason"] == "task_not_open" for b in retired["derived"]["execution_blockers"]), retired)
     reject("rule_violation", "task", "complete", fields=dict(
         schema="work-task-complete-request", id="combined-task", expected_version=3))
+    # Simulate the exact published-candidate state of an interrupted Apply
+    # using only separately approved public CLI operations. Actual write-fault
+    # injection remains in the Rust Store regression tests.
+    resume_drafts = [dict(operation="create", request=make_task(
+        id, id, direct["specification"]["discussion_refs"])) for id in ("resume-a", "resume-b")]
+    resume = save(dict(schema="work-task-preview-save-request", id="resume-plan", drafts=resume_drafts))
+    review(resume)
+    first_part = save(dict(schema="work-task-preview-save-request", id="resume-part", drafts=resume_drafts[:1]))
+    review(first_part)
+    check(first_part["preview"]["tasks"][0]["candidate"] == resume["preview"]["tasks"][0]["candidate"],
+          "resume fixture did not produce the exact approved candidate")
+    send("task-preview", "apply", fields=apply_fields(first_part))
+    check(get_record(work, root, "task", "resume-a", "version")["version"] == 1,
+          "first candidate was not formally published")
+    check("resume-plan" in list_ids(work, root, "task-preview"), "original approved Preview lost")
+    check("resume-b" not in list_ids(work, root, "task"), "unpublished candidate already exists")
+    review(resume)
+    recovered = send("task-preview", "apply", fields=apply_fields(resume))["records"]
+    check({(item["id"], item["version"]) for item in recovered} == {("resume-a", 1), ("resume-b", 1)},
+          "exact approved candidates did not resume without duplicate versions")
+    check("resume-plan" not in list_ids(work, root, "task-preview"), "successful recovery retained Preview")
+    check(all(get_record(work, root, "task", id, "version")["version"] == 1
+              for id in ("resume-a", "resume-b")), "recovery rewrote formal history")
+    evidence["host_preview_exact_candidate_resume"] = True
     evidence["host_association_and_scoped_planning"] = True
     evidence["host_scoped_acceptance_isolation"] = True
     evidence["host_impact_and_authorization"] = True
@@ -829,7 +1004,7 @@ def correction_preview(work, root, evidence):
     preview = send("correction", "preview", body=request(**draft))
     path.write_text(request(**preview), encoding="utf-8")
     check(list(path.parent.iterdir()) == [path], "duplicate Correction Preview")
-    check("cor-1" not in json.dumps(work.ok("status", "--root", root)), "unapproved Correction became formal")
+    check("cor-1" not in list_ids(work, root, "correction"), "unapproved Correction became formal")
     reviewed = json.loads(path.read_text(encoding="utf-8"))
     apply = dict(schema="work-correction-apply-request", draft=draft,
                  approved_candidate=reviewed["candidate"],
@@ -839,9 +1014,13 @@ def correction_preview(work, root, evidence):
     check(path.exists(), "failed Correction Apply lost Preview")
     send("correction", "apply", body=request(**apply))
     path.unlink()
-    check("cor-1" in json.dumps(work.ok("status", "--root", root)), "approved Correction not published")
-    traced = work.ok("trace", "--root", root, "--kind", "discussion", "--id", "disc-1")
-    check(any(item["id"] == "cor-1" for item in traced["corrections"]), "Correction missing from trace")
+    check("cor-1" in list_ids(work, root, "correction", "--target-kind", "discussion", "--target-ids", "disc-1"),
+          "approved Correction missing from related list")
+    correction = get_record(work, root, "correction", "cor-1")
+    check(correction["target"] == draft["target"] and correction["statement"] == draft["statement"],
+          "Correction lost exact target or approved statement")
+    check(get_record(work, root, "discussion", correction["target"]["id"], "requests",
+                     version=correction["target"]["version"])["requests"], "Correction target not readable")
     evidence["host_correction_preview"] = True
 
 
@@ -881,8 +1060,8 @@ def record_repair_scenario(work, scratch, evidence):
     target.parent.mkdir(parents=True)
     target.write_text(json.dumps(envelope, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     saved = target.read_bytes()
-    shown = work.ok("discussion", "show", "--root", repaired_root, "--id", current["record"]["id"])
-    check(shown["record"] == envelope["record"], "normal reader could not read the sealed record")
+    shown = get_record(work, repaired_root, "discussion", current["record"]["id"], version=1)
+    check(shown == envelope["record"], "normal reader could not read the sealed record")
     def snapshot(directory):
         return {item.relative_to(directory).as_posix(): item.read_bytes() if item.is_file() else None
                 for item in directory.rglob("*")}
@@ -1024,9 +1203,9 @@ def run(work_binary=None, skill_binary=None, skills_dir=None, host_skills_dir=No
         # H06: fresh CLI processes obtain actual prior decisions. Repeated
         # read-only calls reuse the same valid Describe metadata within this test.
         ww = len(work.calls)
-        before = work.ok("discussion", "progress", "--root", root, "--id", "disc-1")
+        before = get_record(work, root, "discussion", "disc-1", "questions,current_state,round_evidence")
         again = len(work.calls)
-        after = work.ok("discussion", "progress", "--root", root, "--id", "disc-1")
+        after = get_record(work, root, "discussion", "disc-1", "questions,current_state,round_evidence")
         check(before == after and before["version"] == 3, "H06 recovered a different Discussion")
         check(not any(command == "work describe" for command, _ in work.calls[again:]),
               "H06 repeated a valid Describe")
@@ -1038,20 +1217,20 @@ def run(work_binary=None, skill_binary=None, skills_dir=None, host_skills_dir=No
         ], work.calls[ww:], ["Fresh process recovered version 3", "Valid Describe reused",
                              "No formal state in missing-evidence context"])
 
-        # H05: reuse existing plan/preview/apply tests and their real approval
+        # H05: reuse Save/Review/Apply tests and their real approval
         # mismatch, stored candidate, and successful exact-digest assertions.
         ww = len(work.calls)
         task_and_acceptance(work, root, evidence)
         observed = work.calls[ww:]
-        check(("work task plan", 0) in observed and ("work task preview", 0) in observed
-              and ("work task apply", 1) in observed and ("work task apply", 0) in observed,
-              "H05 plan/preview/approval sequence missing")
+        check(("work task-preview save", 0) in observed and ("work task-preview get", 0) in observed
+              and ("work task-preview apply", 1) in observed and ("work task-preview apply", 0) in observed,
+              "H05 Save/Review/Apply approval sequence missing")
         check(evidence["host_task_preview_and_log"], "H05 Preview evidence missing")
         scenario_evidence(evidence, "H05", [
             "Requirements clarified; recommend formal TASK for deliverables and criteria.",
             "TASK accepted; Preview is subordinate, no additional capability confirmation.",
             "Reject unapproved digest; publish only the actual separately approved candidate.",
-        ], observed, ["Actual plan and Preview", "Wrong digest rejected", "Exact reviewed digest applied"])
+        ], observed, ["Actual Save and stored Preview review", "Wrong digest rejected", "Exact reviewed digest applied"])
 
         correction_preview(work, root, evidence)
         # H10: material scope/evidence changes, then actual reassessment through

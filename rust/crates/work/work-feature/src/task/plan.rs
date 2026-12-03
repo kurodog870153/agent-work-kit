@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use work_model::{
     CollectionPrecondition, CollectionScope, DiscussionRef, PlanningScope, Reason, RecordId,
-    RecordKind, RecordRef, RequirementScope, Resolution, ReviewedDependencies, TASK_APPLY_SCHEMA,
-    TASK_CREATE_SCHEMA, TASK_PLAN_SCHEMA, TASK_PREVIEW_SCHEMA, TASK_RETIRE_SCHEMA,
-    TASK_REVISE_SCHEMA, TaskApplyRequest, TaskDraft, TaskPlanItem, TaskPlanRequest, TaskPreview,
-    TaskPreviewEnvelope, TaskPreviewRequest, TaskRecord, TaskStatus, Verdict, WorkError,
+    RecordKind, RecordRef, RequirementScope, Resolution, ReviewedDependencies, TASK_CREATE_SCHEMA,
+    TASK_PREVIEW_APPLY_SCHEMA, TASK_PREVIEW_SAVE_SCHEMA, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA,
+    TaskDraft, TaskPlanItem, TaskPreview, TaskPreviewApplyRequest, TaskPreviewEnvelope,
+    TaskPreviewSaveRequest, TaskRecord, TaskStatus, Verdict, WorkError,
 };
 use work_operations::{
     new_task, retire_task, revise_task, validate_candidate, validate_task_graph,
@@ -472,13 +472,12 @@ fn coverage(
     Ok(())
 }
 
-/// Read-only planning uses current observed data, but it is never approval.
-/// The Host must return the exact observed dependencies when saving Preview.
-pub fn task_plan(
+/// Internal candidate generation observes the exact dependencies saved for review.
+pub(super) fn build_preview(
     store: &impl RecordStore,
-    request: TaskPlanRequest,
+    request: TaskPreviewSaveRequest,
 ) -> Result<TaskPreview, WorkError> {
-    check_schema(&request.schema, TASK_PLAN_SCHEMA)?;
+    check_schema(&request.schema, TASK_PREVIEW_SAVE_SCHEMA)?;
     let mut ids = BTreeSet::new();
     let mut items = Vec::new();
     for draft in request.drafts {
@@ -604,18 +603,13 @@ fn review_plan(
     review.finish(store)
 }
 
-pub fn task_preview(
+pub fn task_preview_save(
     store: &impl RecordStore,
-    request: TaskPreviewRequest,
+    request: TaskPreviewSaveRequest,
 ) -> Result<TaskPreviewEnvelope, WorkError> {
-    check_schema(&request.schema, TASK_PREVIEW_SCHEMA)?;
-    let plan = task_plan(store, request.plan)?;
-    if plan.reviewed_dependencies != request.reviewed_dependencies {
-        return Err(conflict(
-            "reviewed dependencies differ from the actual plan",
-        ));
-    }
-    store.save_preview(&plan, request.expected_digest.as_deref())
+    let expected_digest = request.expected_digest.clone();
+    let plan = build_preview(store, request)?;
+    store.save_preview(&plan, expected_digest.as_deref())
 }
 
 pub fn task_preview_show(
@@ -651,7 +645,7 @@ fn advance(expected: &mut ReviewedDependencies, candidate: &TaskRecord) -> Resul
     Ok(())
 }
 
-struct ApplyPreflight {
+pub(super) struct ApplyPreflight {
     expected: ReviewedDependencies,
     pending: Vec<TaskRecord>,
     order: Vec<usize>,
@@ -660,7 +654,7 @@ struct ApplyPreflight {
 
 /// Read-only validation used both during review and immediately before Apply.
 /// No lock is held across Host approval or individual record publications.
-fn preflight(
+pub(super) fn preflight(
     store: &impl RecordStore,
     envelope: &TaskPreviewEnvelope,
 ) -> Result<ApplyPreflight, WorkError> {
@@ -695,14 +689,17 @@ fn preflight(
             } else if actual == item.before() {
                 pending.push(candidate.clone());
             } else {
-                return Err(conflict(
-                    "TASK differs from expected before and approved after",
-                ));
+                return Err(
+                    conflict("TASK differs from expected before and approved after")
+                        .with_record(RecordKind::Task, item.id()),
+                );
             }
             results.push(StoredRecord::Task(candidate.clone()).reference());
         } else if let TaskPlanItem::Keep { task_ref } = item {
             if task_ref.kind != RecordKind::Task || actual != Some(task_ref.version) {
-                return Err(conflict("kept TASK changed"));
+                return Err(
+                    conflict("kept TASK changed").with_record(RecordKind::Task, &task_ref.id)
+                );
             }
             results.push(task_ref.clone());
         }
@@ -728,18 +725,11 @@ fn preflight(
     })
 }
 
-pub(super) fn check_plan(
+pub fn task_preview_apply(
     store: &impl RecordStore,
-    envelope: &TaskPreviewEnvelope,
-) -> Result<(), WorkError> {
-    preflight(store, envelope).map(|_| ())
-}
-
-pub fn task_apply(
-    store: &impl RecordStore,
-    request: TaskApplyRequest,
+    request: TaskPreviewApplyRequest,
 ) -> Result<Vec<RecordRef>, WorkError> {
-    check_schema(&request.schema, TASK_APPLY_SCHEMA)?;
+    check_schema(&request.schema, TASK_PREVIEW_APPLY_SCHEMA)?;
     let envelope = task_preview_show(store, &request.id)?;
     if envelope.digest != request.approved_digest {
         return Err(WorkError::new(

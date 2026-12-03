@@ -1,15 +1,16 @@
-//! Use-case tests of TASK, Execution, Acceptance, Revise and traceability on
+//! Use-case tests of TASK, Execution, Acceptance, Revise and record queries on
 //! the in-memory store.
 
 use work_model::{
-    AttemptInput, AttemptResult, ConclusionInput, Criterion, CriterionStatus, DiscussionRef,
-    EXECUTION_RECORD_SCHEMA, ExecutionRecordRequest, Item, Origin, OriginSource,
-    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, Reason, RecordKind, RecordRef,
+    AcceptanceStatus, AttemptInput, AttemptResult, ConclusionInput, Criterion, DiscussionDerived,
+    DiscussionRef, EXECUTION_RECORD_SCHEMA, ExecutionRecord, ExecutionRecordRequest, Item, Origin,
+    OriginSource, QueryRecord, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, Reason, RecordGetRequest,
+    RecordKind, RecordListFilters, RecordListRequest, RecordRef,
     RequirementAcceptanceRecordRequest, RequirementScope, TASK_ACCEPTANCE_RECORD_SCHEMA,
-    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA, TASK_PLAN_SCHEMA,
-    TASK_PREVIEW_SCHEMA, TASK_REVISE_SCHEMA, TaskAcceptanceRecordRequest, TaskApplyRequest,
-    TaskChanges, TaskCompleteRequest, TaskCreateRequest, TaskDraft, TaskPlanRequest,
-    TaskPreviewRequest, TaskReviseRequest, TaskSpecification, TaskStatus, Verdict,
+    TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA, TASK_PREVIEW_APPLY_SCHEMA, TASK_PREVIEW_SAVE_SCHEMA,
+    TASK_REVISE_SCHEMA, TaskAcceptanceRecordRequest, TaskChanges, TaskCompleteRequest,
+    TaskCreateRequest, TaskDerived, TaskDraft, TaskPreviewApplyRequest, TaskPreviewSaveRequest,
+    TaskRecord, TaskReviseRequest, TaskSpecification, TaskStatus, Verdict,
 };
 
 use crate::memory::{MemoryStore, discussion, id};
@@ -22,9 +23,10 @@ fn fixture_store() -> MemoryStore {
     store
 }
 
-fn plan(drafts: Vec<TaskDraft>) -> TaskPlanRequest {
-    TaskPlanRequest {
-        schema: TASK_PLAN_SCHEMA.to_owned(),
+fn plan(drafts: Vec<TaskDraft>) -> TaskPreviewSaveRequest {
+    TaskPreviewSaveRequest {
+        schema: TASK_PREVIEW_SAVE_SCHEMA.to_owned(),
+        expected_digest: None,
         id: id("plan-1"),
         discussion_refs: Vec::new(),
         drafts,
@@ -34,26 +36,29 @@ fn plan(drafts: Vec<TaskDraft>) -> TaskPlanRequest {
 
 fn preview(
     store: &MemoryStore,
-    input: TaskPlanRequest,
+    input: TaskPreviewSaveRequest,
     expected_digest: Option<String>,
 ) -> Result<work_model::TaskPreviewEnvelope, work_model::WorkError> {
-    let reviewed_dependencies = task_plan(store, input.clone())?.reviewed_dependencies;
-    task_preview(
+    let mut input = input;
+    input.expected_digest = expected_digest;
+    task_preview_save(store, input)
+}
+
+fn preview_view(store: &MemoryStore) -> work_model::TaskPreviewQueryRecord {
+    task_preview_get(
         store,
-        TaskPreviewRequest {
-            schema: TASK_PREVIEW_SCHEMA.to_owned(),
-            plan: input,
-            expected_digest,
-            reviewed_dependencies,
-        },
+        work_model::TaskPreviewGetRequest::parse("plan-1", "derived", &[]).unwrap(),
     )
+    .unwrap()
+    .records
+    .remove(0)
 }
 
 fn apply(store: &MemoryStore, digest: String) -> Result<Vec<RecordRef>, work_model::WorkError> {
-    task_apply(
+    task_preview_apply(
         store,
-        TaskApplyRequest {
-            schema: TASK_APPLY_SCHEMA.to_owned(),
+        TaskPreviewApplyRequest {
+            schema: TASK_PREVIEW_APPLY_SCHEMA.to_owned(),
             id: id("plan-1"),
             approved_digest: digest,
         },
@@ -230,10 +235,76 @@ fn task_ref(name: &str, version: u32) -> RecordRef {
     }
 }
 
-fn statuses(store: &MemoryStore, name: &str) -> Vec<CriterionStatus> {
-    show_task(store, &id(name), None)
+fn queried(
+    store: &MemoryStore,
+    kind: RecordKind,
+    name: &str,
+    version: &str,
+    fields: &str,
+) -> Result<QueryRecord, work_model::WorkError> {
+    let request = RecordGetRequest::parse(kind, name, version, fields)?;
+    Ok(get_records(store, &request)?.remove(0))
+}
+
+fn task_at(
+    store: &MemoryStore,
+    name: &str,
+    version: &str,
+) -> Result<TaskRecord, work_model::WorkError> {
+    match queried(store, RecordKind::Task, name, version, "all")? {
+        QueryRecord::Task(view) => Ok(view.record),
+        _ => panic!("TASK query"),
+    }
+}
+
+fn task_fields(store: &MemoryStore, name: &str, fields: &str) -> TaskDerived {
+    match queried(store, RecordKind::Task, name, "latest", fields).unwrap() {
+        QueryRecord::Task(view) => view.derived.unwrap(),
+        _ => panic!("TASK query"),
+    }
+}
+
+fn discussion_fields(store: &MemoryStore, name: &str, fields: &str) -> DiscussionDerived {
+    match queried(store, RecordKind::Discussion, name, "latest", fields).unwrap() {
+        QueryRecord::Discussion(view) => view.derived.unwrap(),
+        _ => panic!("Discussion query"),
+    }
+}
+
+fn execution_at(store: &MemoryStore, name: &str, version: &str) -> ExecutionRecord {
+    match queried(store, RecordKind::Execution, name, version, "all").unwrap() {
+        QueryRecord::Other(StoredRecord::Execution(record)) => record,
+        _ => panic!("Execution query"),
+    }
+}
+
+fn related_ids(
+    store: &MemoryStore,
+    kind: RecordKind,
+    filters: RecordListFilters<'_>,
+) -> Vec<work_model::RecordId> {
+    let request = RecordListRequest::parse(kind, None)
         .unwrap()
+        .with_filters(filters)
+        .unwrap();
+    list_record_ids(store, &request).unwrap()
+}
+
+// Exercise the actual formal completion rule without changing the scenario's store.
+fn can_complete(store: &MemoryStore, name: &str) -> bool {
+    let current = task_at(store, name, "latest").unwrap();
+    let isolated = (*store).clone();
+    match complete_task(&isolated, complete(name, current.version)) {
+        Ok(_) => true,
+        Err(error) if error.reason == Reason::RuleViolation => false,
+        Err(error) => panic!("Unexpected completion failure: {error:?}"),
+    }
+}
+
+fn statuses(store: &MemoryStore, name: &str) -> Vec<AcceptanceStatus> {
+    task_fields(store, name, "derived.criteria")
         .criteria
+        .unwrap()
         .into_iter()
         .map(|state| state.status)
         .collect()
@@ -272,9 +343,11 @@ fn tasks_link_existing_records_and_one_discussion_serves_many_tasks() {
     let mut wrong = task("t3", &[]);
     wrong.schema = "other".to_owned();
     assert_eq!(reason(create_task(&store, wrong)), Reason::InvalidRequest);
-    let view = show_task(&store, &id("t1"), None).unwrap();
-    assert_eq!(view.record.status, TaskStatus::Open);
-    assert!(!view.completable);
+    assert_eq!(
+        task_at(&store, "t1", "latest").unwrap().status,
+        TaskStatus::Open
+    );
+    assert!(!can_complete(&store, "t1"));
 }
 
 #[test]
@@ -297,7 +370,7 @@ fn a_task_completes_only_after_all_criteria_pass() {
     );
     assert_eq!(
         statuses(&store, "t1"),
-        [CriterionStatus::Passed, CriterionStatus::Missing]
+        [AcceptanceStatus::Passed, AcceptanceStatus::Missing]
     );
 
     record_task_acceptance(
@@ -314,18 +387,15 @@ fn a_task_completes_only_after_all_criteria_pass() {
         judge("a1", "t1", 1, Some(2), &[("c2", Verdict::Passed)]),
     )
     .unwrap();
-    assert!(show_task(&store, &id("t1"), None).unwrap().completable);
+    assert!(can_complete(&store, "t1"));
 
     assert_eq!(
         reason(complete_task(&store, complete("t1", 9))),
         Reason::VersionConflict
     );
     complete_task(&store, complete("t1", 1)).unwrap();
-    let view = show_task(&store, &id("t1"), None).unwrap();
-    assert_eq!(
-        (view.latest_version, view.record.status),
-        (2, TaskStatus::Completed)
-    );
+    let view = task_at(&store, "t1", "latest").unwrap();
+    assert_eq!((view.version, view.status), (2, TaskStatus::Completed));
     assert_eq!(
         reason(complete_task(&store, complete("t1", 2))),
         Reason::RuleViolation
@@ -357,20 +427,16 @@ fn execution_results_and_task_completion_never_pass_acceptance_by_themselves() {
     complete_task(&store, complete("t1", 1)).unwrap();
 
     // Completing every task does not create or pass a Requirement Acceptance.
-    assert!(
-        status(&store)
-            .unwrap()
-            .iter()
-            .all(|item| item.kind != RecordKind::RequirementAcceptance)
-    );
+    assert!(status(&store).unwrap()[&RecordKind::RequirementAcceptance].total == 0);
     record_requirement_acceptance(
         &store,
         requirement("r1", "d1", None, vec![task_ref("t1", 2)]),
     )
     .unwrap();
-    let view = show_requirement_acceptance(&store, &id("r1"), None).unwrap();
-    assert_eq!(view.state.verdict, Some(Verdict::Passed));
-    assert!(!view.state.needs_reconfirm);
+    assert_eq!(
+        discussion_fields(&store, "d1", "derived.overall").overall,
+        Some(AcceptanceStatus::Passed)
+    );
 }
 
 #[test]
@@ -487,33 +553,37 @@ fn revising_a_task_reconfirms_only_what_it_affects_and_keeps_history() {
         });
     revise_task(&store, change).unwrap();
 
-    let view = show_task(&store, &id("t1"), None).unwrap();
-    assert_eq!(
-        (view.latest_version, view.record.status),
-        (3, TaskStatus::Open)
-    );
-    assert!(!view.completable);
+    let view = task_at(&store, "t1", "latest").unwrap();
+    assert_eq!((view.version, view.status), (3, TaskStatus::Open));
+    assert!(!can_complete(&store, "t1"));
     assert_eq!(
         statuses(&store, "t1"),
-        [CriterionStatus::Passed, CriterionStatus::NeedsReconfirm]
+        [AcceptanceStatus::Passed, AcceptanceStatus::NeedsReconfirm]
     );
     assert_eq!(
         reason(complete_task(&store, complete("t1", 3))),
         Reason::RuleViolation
     );
-    assert!(
-        show_requirement_acceptance(&store, &id("r1"), None)
-            .unwrap()
-            .state
-            .needs_reconfirm
+    assert_eq!(
+        discussion_fields(&store, "d1", "derived.overall").overall,
+        Some(AcceptanceStatus::NeedsReconfirm)
     );
 
     // Published versions stay readable exactly as they were.
-    let old = show_task(&store, &id("t1"), Some(2)).unwrap();
-    assert_eq!(old.record.specification.criteria[1].text, "pdf");
-    assert_eq!(old.record.status, TaskStatus::Completed);
-    assert_eq!(old.criteria[1].status, CriterionStatus::Passed);
-    assert!(show_task(&store, &id("t1"), Some(9)).is_err());
+    let old = task_at(&store, "t1", "2").unwrap();
+    assert_eq!(old.specification.criteria[1].text, "pdf");
+    assert_eq!(old.status, TaskStatus::Completed);
+    let QueryRecord::Other(StoredRecord::TaskAcceptance(old_acceptance)) =
+        queried(&store, RecordKind::TaskAcceptance, "a1", "1", "all").unwrap()
+    else {
+        panic!("historical acceptance query")
+    };
+    assert!(old_acceptance.conclusions.iter().any(|item| {
+        item.criterion_id == "c2"
+            && item.task_version <= old.version
+            && item.verdict == Verdict::Passed
+    }));
+    assert!(task_at(&store, "t1", "9").is_err());
 
     record_task_acceptance(
         &store,
@@ -526,11 +596,9 @@ fn revising_a_task_reconfirms_only_what_it_affects_and_keeps_history() {
         requirement("r1", "d1", Some(1), vec![task_ref("t1", 4)]),
     )
     .unwrap();
-    assert!(
-        !show_requirement_acceptance(&store, &id("r1"), None)
-            .unwrap()
-            .state
-            .needs_reconfirm
+    assert_eq!(
+        discussion_fields(&store, "d1", "derived.overall").overall,
+        Some(AcceptanceStatus::Passed)
     );
 
     assert_eq!(
@@ -561,12 +629,12 @@ fn an_independent_new_requirement_becomes_its_own_task() {
     complete_task(&store, complete("t1", 1)).unwrap();
     create_task(&store, task("t2", &[])).unwrap();
     assert_eq!(
-        show_task(&store, &id("t1"), None).unwrap().record.status,
+        task_at(&store, "t1", "latest").unwrap().status,
         TaskStatus::Completed
     );
     assert_eq!(
         statuses(&store, "t2"),
-        [CriterionStatus::Missing, CriterionStatus::Missing]
+        [AcceptanceStatus::Missing, AcceptanceStatus::Missing]
     );
 }
 
@@ -585,16 +653,9 @@ fn executions_keep_every_attempt_and_stay_tied_to_one_task() {
     failed.attempt.anomalies = vec!["timeout".to_owned()];
     record_execution(&store, failed).unwrap();
 
-    let (record, newest, _) = show_execution(&store, &id("e1"), None).unwrap();
-    assert_eq!((newest, record.attempts.len()), (2, 2));
-    assert_eq!(
-        show_execution(&store, &id("e1"), Some(1))
-            .unwrap()
-            .0
-            .attempts
-            .len(),
-        1
-    );
+    let record = execution_at(&store, "e1", "latest");
+    assert_eq!((record.version, record.attempts.len()), (2, 2));
+    assert_eq!(execution_at(&store, "e1", "1").attempts.len(), 1);
     assert_eq!(
         reason(record_execution(&store, attempt("e1", "t1", Some(1), "a3"))),
         Reason::VersionConflict
@@ -627,19 +688,24 @@ fn a_failed_commit_leaves_acceptance_unchanged() {
     );
     *store.fail_commit.borrow_mut() = false;
     assert!(
-        show_task(&store, &id("t1"), None)
-            .unwrap()
-            .acceptance
-            .is_none()
+        related_ids(
+            &store,
+            RecordKind::TaskAcceptance,
+            RecordListFilters {
+                task_ids: Some("t1"),
+                ..Default::default()
+            }
+        )
+        .is_empty()
     );
     assert_eq!(
         statuses(&store, "t1"),
-        [CriterionStatus::Missing, CriterionStatus::Missing]
+        [AcceptanceStatus::Missing, AcceptanceStatus::Missing]
     );
 }
 
 #[test]
-fn trace_links_discussion_task_execution_and_acceptance() {
+fn record_queries_link_discussion_task_execution_and_acceptance() {
     let store = fixture_store();
     create_discussion(&store, discussion("d1")).unwrap();
     create_task(&store, task("t1", &["d1"])).unwrap();
@@ -653,45 +719,95 @@ fn trace_links_discussion_task_execution_and_acceptance() {
     .unwrap();
     record_requirement_acceptance(&store, requirement("r1", "d1", None, Vec::new())).unwrap();
 
-    let from_discussion = trace(&store, RecordKind::Discussion, &id("d1")).unwrap();
-    let task_ids: Vec<_> = from_discussion
-        .tasks
-        .iter()
-        .map(|t| t.id.as_str())
-        .collect();
-    assert_eq!(task_ids, ["t1", "t2"]);
-    assert_eq!(from_discussion.discussions, [id("d1")]);
-    assert_eq!(from_discussion.requirement_acceptances, [id("r1")]);
-    let first = &from_discussion.tasks[0];
-    assert_eq!(first.executions[0].attempts, 1);
-    assert_eq!(first.acceptance, Some(id("a1")));
-    assert_eq!(first.criteria[0].status, CriterionStatus::Passed);
-
-    for (kind, name) in [
-        (RecordKind::Task, "t1"),
-        (RecordKind::Execution, "e1"),
-        (RecordKind::TaskAcceptance, "a1"),
-    ] {
-        let found = trace(&store, kind, &id(name)).unwrap();
-        assert_eq!(found.discussions, [id("d1")], "{name}");
-        assert_eq!(found.tasks.len(), 1, "{name}");
-        assert_eq!(found.requirement_acceptances, [id("r1")], "{name}");
-    }
     assert_eq!(
-        trace(&store, RecordKind::Discussion, &id("d1"))
-            .unwrap()
-            .tasks
-            .len(),
-        2
+        related_ids(
+            &store,
+            RecordKind::Task,
+            RecordListFilters {
+                discussion_ids: Some("d1"),
+                ..Default::default()
+            }
+        ),
+        [id("t1"), id("t2")]
     );
-    let from_requirement = trace(&store, RecordKind::RequirementAcceptance, &id("r1")).unwrap();
-    assert_eq!(from_requirement.tasks[0].id, id("t1"));
     assert_eq!(
-        reason(trace(&store, RecordKind::Task, &id("ghost"))),
+        related_ids(
+            &store,
+            RecordKind::RequirementAcceptance,
+            RecordListFilters {
+                discussion_ids: Some("d1"),
+                ..Default::default()
+            }
+        ),
+        [id("r1")]
+    );
+    assert_eq!(
+        related_ids(
+            &store,
+            RecordKind::Execution,
+            RecordListFilters {
+                task_ids: Some("t1"),
+                ..Default::default()
+            }
+        ),
+        [id("e1")]
+    );
+    assert_eq!(
+        related_ids(
+            &store,
+            RecordKind::TaskAcceptance,
+            RecordListFilters {
+                task_ids: Some("t1"),
+                ..Default::default()
+            }
+        ),
+        [id("a1")]
+    );
+    assert_eq!(execution_at(&store, "e1", "latest").attempts.len(), 1);
+    assert_eq!(statuses(&store, "t1")[0], AcceptanceStatus::Passed);
+    let QueryRecord::Other(StoredRecord::TaskAcceptance(acceptance)) = queried(
+        &store,
+        RecordKind::TaskAcceptance,
+        "a1",
+        "latest",
+        "task_id",
+    )
+    .unwrap() else {
+        panic!("Task Acceptance query")
+    };
+    assert_eq!(acceptance.task_id, id("t1"));
+    assert_eq!(execution_at(&store, "e1", "latest").task_id, id("t1"));
+    assert_eq!(
+        task_at(&store, "t1", "latest")
+            .unwrap()
+            .specification
+            .discussion_refs[0]
+            .id,
+        id("d1")
+    );
+    let QueryRecord::Other(StoredRecord::RequirementAcceptance(acceptance)) = queried(
+        &store,
+        RecordKind::RequirementAcceptance,
+        "r1",
+        "latest",
+        "discussion_id",
+    )
+    .unwrap() else {
+        panic!("Requirement Acceptance query")
+    };
+    assert_eq!(acceptance.discussion_id, id("d1"));
+    assert_eq!(
+        reason(queried(&store, RecordKind::Task, "ghost", "latest", "all")),
         Reason::NotFound
     );
     assert_eq!(
-        reason(trace(&store, RecordKind::Correction, &id("x"))),
+        reason(queried(
+            &store,
+            RecordKind::Correction,
+            "x",
+            "latest",
+            "all"
+        )),
         Reason::NotFound
     );
 }
@@ -833,7 +949,7 @@ fn a_cycle_is_rejected_before_any_publication() {
     a.specification.dependencies.push(id("b"));
     b.specification.dependencies.push(id("a"));
     assert_eq!(
-        reason(task_plan(
+        reason(super::plan::build_preview(
             &store,
             plan(vec![TaskDraft::Create(a), TaskDraft::Create(b)])
         )),
@@ -843,7 +959,7 @@ fn a_cycle_is_rejected_before_any_publication() {
 }
 
 #[test]
-fn context_survives_preview_cleanup_and_correction_invalidates_old_evidence() {
+fn queries_survive_preview_cleanup_and_correction_invalidates_old_evidence() {
     let store = fixture_store();
     create_task(&store, task("t1", &[])).unwrap();
     record_task_acceptance(
@@ -857,7 +973,7 @@ fn context_survives_preview_cleanup_and_correction_invalidates_old_evidence() {
         ),
     )
     .unwrap();
-    assert!(task_context(&store, &id("t1")).unwrap().completable);
+    assert!(can_complete(&store, "t1"));
     let draft = work_model::CorrectionDraftRequest {
         schema: work_model::DRAFT_REQUEST_SCHEMA.to_owned(),
         id: id("fix1"),
@@ -881,10 +997,21 @@ fn context_survives_preview_cleanup_and_correction_invalidates_old_evidence() {
         },
     )
     .unwrap();
-    let context = task_context(&store, &id("t1")).unwrap();
-    assert!(!context.completable);
-    assert_eq!(context.criteria[0].status, CriterionStatus::NeedsReconfirm);
-    assert_eq!(context.corrections[0].id, correction.id);
+    assert!(!can_complete(&store, "t1"));
+    assert_eq!(statuses(&store, "t1")[0], AcceptanceStatus::NeedsReconfirm);
+    assert_eq!(
+        related_ids(
+            &store,
+            RecordKind::Correction,
+            RecordListFilters {
+                target_kind: Some(RecordKind::Discussion),
+                target_ids: Some("d0"),
+                ..Default::default()
+            }
+        )
+        .as_slice(),
+        std::slice::from_ref(&correction.id)
+    );
     assert_eq!(
         reason(record_task_acceptance(
             &store,
@@ -903,11 +1030,11 @@ fn context_survives_preview_cleanup_and_correction_invalidates_old_evidence() {
         item.correction_refs.push(correction.clone());
     }
     record_task_acceptance(&store, request).unwrap();
-    assert!(task_context(&store, &id("t1")).unwrap().completable);
+    assert!(can_complete(&store, "t1"));
 }
 
 #[test]
-fn preview_context_reports_stale_dependencies_without_replacing_the_candidate() {
+fn preview_query_preserves_candidate_and_reports_no_conflict() {
     let store = fixture_store();
     create_discussion(&store, discussion("d1")).unwrap();
     let envelope = preview(
@@ -916,10 +1043,27 @@ fn preview_context_reports_stale_dependencies_without_replacing_the_candidate() 
         None,
     )
     .unwrap();
-    let context = preview_context(&store, &id("plan-1")).unwrap();
-    assert!(context.consistent);
+    let context = preview_view(&store);
+    assert!(
+        context
+            .derived
+            .as_ref()
+            .unwrap()
+            .conflict
+            .as_ref()
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(context.envelope, envelope);
-    assert_eq!(context.candidates[0].discussions[0].reference.version, 1);
+    assert_eq!(
+        context.envelope.preview.tasks[0]
+            .candidate()
+            .unwrap()
+            .specification
+            .discussion_refs[0]
+            .version,
+        1
+    );
 }
 
 fn add_requirement(store: &MemoryStore, name: &str, value: &str) {
@@ -962,9 +1106,12 @@ fn overall_pass_cannot_hide_a_known_failed_requirement() {
     overall.discussion_version = 2;
     record_requirement_acceptance(&store, overall.clone()).unwrap();
     record_requirement_acceptance(&store, scoped_request("d1", Some(1), Verdict::Failed)).unwrap();
-    let view = show_requirement_acceptance(&store, &id("req-a"), None).unwrap();
-    assert!(view.state.needs_reconfirm);
-    assert_eq!(view.requirements[0].state.verdict, Some(Verdict::Failed));
+    let view = discussion_fields(&store, "d1", "derived.overall,derived.requirements");
+    assert_eq!(view.overall, Some(AcceptanceStatus::NeedsReconfirm));
+    assert_eq!(
+        view.requirements.unwrap()[0].status,
+        AcceptanceStatus::Failed
+    );
 
     overall.expected_version = Some(2);
     assert_eq!(
@@ -974,11 +1121,9 @@ fn overall_pass_cannot_hide_a_known_failed_requirement() {
     record_requirement_acceptance(&store, scoped_request("d1", Some(2), Verdict::Passed)).unwrap();
     overall.expected_version = Some(3);
     record_requirement_acceptance(&store, overall).unwrap();
-    assert!(
-        !show_requirement_acceptance(&store, &id("req-a"), None)
-            .unwrap()
-            .state
-            .needs_reconfirm
+    assert_eq!(
+        discussion_fields(&store, "d1", "derived.overall").overall,
+        Some(AcceptanceStatus::Passed)
     );
 }
 
@@ -1023,9 +1168,12 @@ fn multi_discussion_coverage_is_qualified_and_intermediate_changes_require_revis
     }
     let mut keep = plan(vec![TaskDraft::Keep(task_ref("combined", 1))]);
     keep.discussion_refs = vec![all_scope("d2", 2)];
-    assert!(task_plan(&store, keep.clone()).is_ok());
+    assert!(super::plan::build_preview(&store, keep.clone()).is_ok());
     keep.discussion_refs.push(all_scope("d1", 4));
-    assert_eq!(reason(task_plan(&store, keep)), Reason::RuleViolation);
+    assert_eq!(
+        reason(super::plan::build_preview(&store, keep)),
+        Reason::RuleViolation
+    );
 
     let mut change = revise("combined", 1);
     let mut reference = request.specification.discussion_refs[0].clone();
@@ -1035,7 +1183,7 @@ fn multi_discussion_coverage_is_qualified_and_intermediate_changes_require_revis
     proposal.discussion_refs = vec![all_scope("d1", 4), all_scope("d2", 2)];
     let saved = preview(&store, proposal, None).unwrap();
     apply(&store, saved.digest).unwrap();
-    let record = show_task(&store, &id("combined"), None).unwrap().record;
+    let record = task_at(&store, "combined", "latest").unwrap();
     assert_eq!(record.specification.discussion_refs[0].version, 4);
     assert_eq!(
         record.specification.discussion_refs[1],
@@ -1071,7 +1219,7 @@ fn direct_scoped_resolution_must_not_be_invalidated_by_its_own_plan() {
                 acceptance_ref: accepted,
             },
         });
-    assert!(task_plan(&store, proposal.clone()).is_ok());
+    assert!(super::plan::build_preview(&store, proposal.clone()).is_ok());
     proposal
         .drafts
         .push(TaskDraft::Retire(work_model::TaskRetireRequest {
@@ -1080,20 +1228,31 @@ fn direct_scoped_resolution_must_not_be_invalidated_by_its_own_plan() {
             expected_version: 1,
             reason: "cancelled".to_owned(),
         }));
-    assert_eq!(reason(task_plan(&store, proposal)), Reason::RuleViolation);
+    assert_eq!(
+        reason(super::plan::build_preview(&store, proposal)),
+        Reason::RuleViolation
+    );
 }
 
 #[test]
 fn apply_revalidates_canonical_candidates_and_required_dependency_sets() {
     let store = fixture_store();
-    let plan = task_plan(&store, plan(vec![TaskDraft::Create(task("t1", &[]))])).unwrap();
+    let plan =
+        super::plan::build_preview(&store, plan(vec![TaskDraft::Create(task("t1", &[]))])).unwrap();
     let mut invalid = plan.clone();
     let work_model::TaskPlanItem::Create { candidate } = &mut invalid.tasks[0] else {
         panic!("expected create");
     };
     candidate.status = TaskStatus::Completed;
     let saved = store.save_preview(&invalid, None).unwrap();
-    assert!(!preview_context(&store, &id("plan-1")).unwrap().consistent);
+    assert!(
+        preview_view(&store)
+            .derived
+            .unwrap()
+            .conflict
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
         reason(apply(&store, saved.digest.clone())),
         Reason::RuleViolation
@@ -1106,7 +1265,14 @@ fn apply_revalidates_canonical_candidates_and_required_dependency_sets() {
     };
     candidate.specification.discussion_refs.clear();
     let saved = store.save_preview(&unlinked, Some(&saved.digest)).unwrap();
-    assert!(!preview_context(&store, &id("plan-1")).unwrap().consistent);
+    assert!(
+        preview_view(&store)
+            .derived
+            .unwrap()
+            .conflict
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
         reason(apply(&store, saved.digest.clone())),
         Reason::RuleViolation
@@ -1153,8 +1319,11 @@ fn new_related_correction_stales_approval_but_unrelated_correction_does_not() {
             },
         )
         .unwrap();
-        let view = preview_context(&store, &id("plan-1")).unwrap();
-        assert_eq!(view.consistent, target == "d-other");
+        let view = preview_view(&store);
+        assert_eq!(
+            view.derived.unwrap().conflict.unwrap().is_none(),
+            target == "d-other"
+        );
     }
     assert_eq!(
         reason(apply(&store, reviewed.digest.clone())),
@@ -1233,10 +1402,10 @@ fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
     .unwrap();
     complete_task(&store, complete("upstream", 1)).unwrap();
     assert!(
-        task_context(&store, &id("downstream"))
+        task_fields(&store, "downstream", "derived.execution_blockers")
+            .execution_blockers
             .unwrap()
-            .dependencies[0]
-            .available
+            .is_empty()
     );
     let draft = work_model::CorrectionDraftRequest {
         schema: work_model::DRAFT_REQUEST_SCHEMA.to_owned(),
@@ -1262,17 +1431,18 @@ fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
     )
     .unwrap();
     assert_eq!(
-        show_task(&store, &id("upstream"), None)
-            .unwrap()
-            .record
-            .status,
+        task_at(&store, "upstream", "latest").unwrap().status,
         TaskStatus::Completed
     );
     assert!(
-        !task_context(&store, &id("downstream"))
+        task_fields(&store, "downstream", "derived.execution_blockers")
+            .execution_blockers
             .unwrap()
-            .dependencies[0]
-            .available
+            .iter()
+            .any(|item| {
+                item.id == id("upstream")
+                    && item.reason == work_model::ExecutionBlockerReason::PrerequisiteNotAccepted
+            })
     );
     assert_eq!(
         reason(record_execution(
@@ -1288,7 +1458,7 @@ fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
 }
 
 #[test]
-fn preview_diff_contains_exact_before_values_and_keep_specification() {
+fn preview_changes_identify_exact_before_fields_and_keep_reference() {
     let store = fixture_store();
     create_task(&store, task("t1", &[])).unwrap();
     create_task(&store, task("t2", &[])).unwrap();
@@ -1307,27 +1477,28 @@ fn preview_diff_contains_exact_before_values_and_keep_specification() {
         None,
     )
     .unwrap();
-    let view = preview_context(&store, &saved.preview.id).unwrap();
+    let view = preview_view(&store);
     assert_eq!(view.envelope, saved);
+    let changes = view.derived.unwrap().changes.unwrap();
+    assert_eq!(changes[0].task_id, id("t1"));
     assert!(
-        view.candidates[0]
-            .changes
-            .contains(&work_model::TaskFieldBefore::Goal("Add export".to_owned()))
+        changes[0]
+            .fields
+            .contains(&work_model::TaskChangedField::Goal)
     );
     assert!(
-        view.candidates[0]
-            .changes
-            .contains(&work_model::TaskFieldBefore::Deliverables(vec![Item {
-                id: "dl1".to_owned(),
-                text: "CSV".to_owned()
-            }]))
+        changes[0]
+            .fields
+            .contains(&work_model::TaskChangedField::Deliverables)
     );
-    assert!(view.candidates[1].changes.is_empty());
-    assert_eq!(view.candidates[1].kept_task.as_ref().unwrap().id, id("t2"));
+    assert!(changes[1].fields.is_empty());
+    assert!(
+        matches!(&view.envelope.preview.tasks[1], work_model::TaskPlanItem::Keep { task_ref } if task_ref.id == id("t2"))
+    );
 }
 
 #[test]
-fn planning_context_resolves_scope_coverage_and_discussion_corrections_without_acceptance() {
+fn planning_queries_resolve_scope_coverage_and_discussion_corrections_without_acceptance() {
     let store = fixture_store();
     add_requirement(&store, "d1", "CSV");
     let mut request = task("t1", &["d1"]);
@@ -1359,23 +1530,49 @@ fn planning_context_resolves_scope_coverage_and_discussion_corrections_without_a
         },
     )
     .unwrap();
-    let context = planning_context(
-        &store,
-        work_model::PlanningContextRequest {
-            schema: work_model::PLANNING_CONTEXT_SCHEMA.to_owned(),
-            discussion_refs: vec![all_scope("d1", 2)],
-            preview_id: None,
-        },
-    )
-    .unwrap();
+    let derived = discussion_fields(&store, "d1", "derived.coverage,derived.overall");
+    assert_eq!(derived.overall, Some(AcceptanceStatus::Missing));
+    let coverage = derived.coverage.unwrap();
+    assert_eq!(coverage[0].requirement_id, "R01");
+    assert_eq!(coverage[0].task_ids, [id("t1")]);
     assert_eq!(
-        context.discussions[0].corrections[0].id,
-        id("discussion-fix")
+        task_at(&store, "t1", "latest").unwrap().specification,
+        request.specification
     );
-    assert!(context.discussions[0].acceptance.is_none());
-    assert_eq!(context.tasks[0].specification, request.specification);
-    assert_eq!(context.tasks[0].coverage[0].requirement_ids, vec!["R01"]);
-    assert_eq!(context.tasks[0].corrections[0].id, id("discussion-fix"));
+    assert_eq!(
+        related_ids(
+            &store,
+            RecordKind::Task,
+            RecordListFilters {
+                discussion_ids: Some("d1"),
+                ..Default::default()
+            }
+        ),
+        [id("t1")]
+    );
+    assert!(
+        related_ids(
+            &store,
+            RecordKind::RequirementAcceptance,
+            RecordListFilters {
+                discussion_ids: Some("d1"),
+                ..Default::default()
+            }
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        related_ids(
+            &store,
+            RecordKind::Correction,
+            RecordListFilters {
+                target_kind: Some(RecordKind::Discussion),
+                target_ids: Some("d1"),
+                ..Default::default()
+            }
+        ),
+        [id("discussion-fix")]
+    );
 }
 
 #[test]
@@ -1410,7 +1607,7 @@ fn revised_prerequisite_reconfirms_only_conclusions_that_cite_its_result() {
         .dependency_refs
         .push(task_ref("upstream", 2));
     record_task_acceptance(&store, accepted).unwrap();
-    assert!(task_context(&store, &id("downstream")).unwrap().completable);
+    assert!(can_complete(&store, "downstream"));
 
     let mut change = revise("upstream", 2);
     change.changes.deliverables.update.push(Item {
@@ -1418,12 +1615,14 @@ fn revised_prerequisite_reconfirms_only_conclusions_that_cite_its_result() {
         text: "changed CSV".to_owned(),
     });
     revise_task(&store, change).unwrap();
-    let context = task_context(&store, &id("downstream")).unwrap();
+    let blockers = task_fields(&store, "downstream", "derived.execution_blockers")
+        .execution_blockers
+        .unwrap();
     assert_eq!(
         statuses(&store, "downstream"),
-        [CriterionStatus::NeedsReconfirm, CriterionStatus::Passed]
+        [AcceptanceStatus::NeedsReconfirm, AcceptanceStatus::Passed]
     );
-    assert!(!context.execution_blockers.is_empty());
+    assert!(!blockers.is_empty());
     assert_eq!(
         reason(record_execution(
             &store,
@@ -1437,9 +1636,11 @@ fn revised_prerequisite_reconfirms_only_conclusions_that_cite_its_result() {
     )
     .unwrap();
     complete_task(&store, complete("upstream", 3)).unwrap();
-    let context = task_context(&store, &id("downstream")).unwrap();
-    assert!(context.execution_blockers.is_empty());
-    assert!(!context.completable);
+    let blockers = task_fields(&store, "downstream", "derived.execution_blockers")
+        .execution_blockers
+        .unwrap();
+    assert!(blockers.is_empty());
+    assert!(!can_complete(&store, "downstream"));
     assert_eq!(
         reason(complete_task(&store, complete("downstream", 1))),
         Reason::RuleViolation
@@ -1463,7 +1664,7 @@ fn revised_prerequisite_reconfirms_only_conclusions_that_cite_its_result() {
     record_task_acceptance(&store, reconfirm).unwrap();
     assert_eq!(
         statuses(&store, "downstream"),
-        [CriterionStatus::Passed, CriterionStatus::Passed]
+        [AcceptanceStatus::Passed, AcceptanceStatus::Passed]
     );
     complete_task(&store, complete("downstream", 1)).unwrap();
 }
@@ -1535,9 +1736,15 @@ fn changed_referenced_constraint_blocks_current_execution_and_completion() {
         }],
     });
     discussion_round(&store, change).unwrap();
-    let view = task_context(&store, &id("t1")).unwrap();
-    assert!(!view.execution_blockers.is_empty());
-    assert!(!view.completable);
+    let blockers = task_fields(&store, "t1", "derived.execution_blockers")
+        .execution_blockers
+        .unwrap();
+    assert!(
+        blockers
+            .iter()
+            .any(|item| item.reason == work_model::ExecutionBlockerReason::ReferencedStateChanged)
+    );
+    assert!(!can_complete(&store, "t1"));
     assert_eq!(
         reason(record_execution(&store, attempt("e1", "t1", None, "at1"))),
         Reason::RuleViolation
@@ -1615,11 +1822,11 @@ fn reconfirmed_prerequisite_correction_still_needs_review_by_its_consuming_crite
     record_task_acceptance(&store, upstream).unwrap();
     assert_eq!(
         statuses(&store, "upstream"),
-        [CriterionStatus::Passed, CriterionStatus::Passed]
+        [AcceptanceStatus::Passed, AcceptanceStatus::Passed]
     );
     assert_eq!(
         statuses(&store, "downstream"),
-        [CriterionStatus::NeedsReconfirm, CriterionStatus::Passed]
+        [AcceptanceStatus::NeedsReconfirm, AcceptanceStatus::Passed]
     );
     let mut downstream = judge(
         "down-acc",
@@ -1637,5 +1844,5 @@ fn reconfirmed_prerequisite_correction_still_needs_review_by_its_consuming_crite
     );
     downstream.conclusions[0].correction_refs.push(correction);
     record_task_acceptance(&store, downstream).unwrap();
-    assert!(task_context(&store, &id("downstream")).unwrap().completable);
+    assert!(can_complete(&store, "downstream"));
 }

@@ -6,11 +6,15 @@
 
 use serde::{Deserialize, Serialize};
 
-mod context;
+mod derived;
 mod description;
 mod error;
 mod example;
 mod preview;
+mod preview_query;
+pub use preview_query::*;
+mod query;
+mod query_selection;
 mod record;
 mod repair;
 mod request;
@@ -19,18 +23,20 @@ mod serde_object;
 mod stored_record;
 mod task;
 
+pub use derived::*;
+pub use query::*;
+pub use query_selection::{record_collection_rules, select_query_record};
 pub use repair::*;
 pub use stored_record::StoredRecord;
 
-pub use context::*;
 pub use description::{DOMAIN, contract_records};
 pub use error::{Reason, WorkError};
 pub use example::contract_examples;
 pub use preview::{
     PlanningDiscussionRef, PlanningScope, RequirementResolution, Resolution, ReviewedDependencies,
-    TASK_APPLY_RESPONSE, TASK_PLAN_RESPONSE, TASK_PLAN_SCHEMA, TASK_PREVIEW_FILE_SCHEMA,
-    TaskApplyData, TaskApplyRequest, TaskPlanData, TaskPlanItem, TaskPlanRequest, TaskPreview,
-    TaskPreviewData, TaskPreviewEnvelope, TaskPreviewRequest,
+    TASK_PREVIEW_APPLY_RESPONSE, TASK_PREVIEW_FILE_SCHEMA, TaskPlanItem, TaskPreview,
+    TaskPreviewApplyData, TaskPreviewApplyRequest, TaskPreviewEnvelope, TaskPreviewSaveData,
+    TaskPreviewSaveRequest,
 };
 pub use record::{
     Answer, CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, CorrectionRecord,
@@ -44,32 +50,27 @@ pub use request::{
     DiscussionCreateRequest, DiscussionRoundRequest, ItemChanges, NewPending, StateChanges,
 };
 pub use response::{
-    CORRECTION_LIST_RESPONSE, CORRECTION_PREVIEW_RESPONSE, CorrectionListData,
-    CorrectionPreviewData, DISCUSSION_RESPONSE, DiscussionData, Envelope, ErrorData,
-    HISTORY_RESPONSE, HistoryData, PROGRESS_RESPONSE, ProgressData, RecordSummary, STATUS_RESPONSE,
-    StatusData, VersionSummary, WRITE_RESPONSE, WriteData,
+    CORRECTION_PREVIEW_RESPONSE, CorrectionPreviewData, Envelope, ErrorData, STATUS_RESPONSE,
+    StatusData, WRITE_RESPONSE, WriteData,
 };
 pub use task::{
-    Attempt, AttemptInput, AttemptResult, ConclusionInput, Criterion, CriterionState,
-    CriterionStatus, DiscussionRef, EXECUTION_RECORD_SCHEMA, EXECUTION_RESPONSE, EXECUTION_SCHEMA,
-    ExecutionData, ExecutionRecord, ExecutionRecordRequest, ExecutionTrace,
-    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RESPONSE,
-    REQUIREMENT_ACCEPTANCE_SCHEMA, ReferenceChanges, RequirementAcceptanceData,
-    RequirementAcceptanceRecord, RequirementAcceptanceRecordRequest, RequirementConclusion,
-    RequirementImpact, RequirementItemState, RequirementScope, RequirementState, Retirement,
-    Revision, TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RESPONSE, TASK_ACCEPTANCE_SCHEMA,
-    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA, TASK_PREVIEW_RESPONSE,
-    TASK_PREVIEW_SCHEMA, TASK_RESPONSE, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA, TASK_SCHEMA,
-    TRACE_RESPONSE, TaskAcceptanceData, TaskAcceptanceRecord, TaskAcceptanceRecordRequest,
-    TaskChanges, TaskCompleteRequest, TaskConclusion, TaskCreateRequest, TaskData, TaskDraft,
-    TaskRecord, TaskRetireRequest, TaskReviseRequest, TaskSpecification, TaskStatus, TaskTrace,
-    TraceData, Verdict,
+    AcceptanceStatus, Attempt, AttemptInput, AttemptResult, ConclusionInput, Criterion,
+    CriterionState, DiscussionRef, EXECUTION_RECORD_SCHEMA, EXECUTION_SCHEMA, ExecutionRecord,
+    ExecutionRecordRequest, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_SCHEMA,
+    ReferenceChanges, RequirementAcceptanceRecord, RequirementAcceptanceRecordRequest,
+    RequirementConclusion, RequirementImpact, RequirementScope, RequirementState, Retirement,
+    Revision, TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_SCHEMA, TASK_COMPLETE_SCHEMA,
+    TASK_CREATE_SCHEMA, TASK_PREVIEW_APPLY_SCHEMA, TASK_PREVIEW_SAVE_RESPONSE,
+    TASK_PREVIEW_SAVE_SCHEMA, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA, TASK_SCHEMA,
+    TaskAcceptanceRecord, TaskAcceptanceRecordRequest, TaskChanges, TaskCompleteRequest,
+    TaskConclusion, TaskCreateRequest, TaskDraft, TaskRecord, TaskRetireRequest, TaskReviseRequest,
+    TaskSpecification, TaskStatus, Verdict,
 };
 
 /// Stored form of one published version: the record and the integrity digest
 /// of its canonical text. The model fixes the shape only; the digest algorithm
 /// is computed by shared pure operations and verified by the store.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEnvelope<T> {
     pub digest: String,
@@ -77,9 +78,12 @@ pub struct RecordEnvelope<T> {
 }
 
 /// Stable identity of a formal record.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(try_from = "String", into = "String")]
-pub struct RecordId(String);
+#[schemars(!try_from, !into)]
+pub struct RecordId(#[schemars(regex(pattern = "^[A-Za-z0-9_-]+$"))] String);
 
 impl RecordId {
     /// Accept a non-empty identifier of stable path-safe characters.
@@ -138,7 +142,7 @@ impl std::fmt::Display for ModelError {
 impl std::error::Error for ModelError {}
 
 /// Text that must be present when a record is created.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct RequiredText(String);
 
@@ -156,7 +160,7 @@ impl RequiredText {
 }
 
 /// Origin of a formal record: who produced it and where it came from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Origin {
     pub source: OriginSource,
@@ -165,7 +169,7 @@ pub struct Origin {
 }
 
 /// Declared origin kinds. Acceptance conclusions must name their source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginSource {
     User,
@@ -176,3 +180,5 @@ pub enum OriginSource {
 
 #[cfg(test)]
 mod tests;
+
+impl<T: schemars::JsonSchema> contract_core::schema::ContractSchema for RecordEnvelope<T> {}

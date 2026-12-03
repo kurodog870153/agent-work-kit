@@ -5,11 +5,10 @@ use std::collections::BTreeMap;
 use contract_core::model::{ContractValue, Example};
 
 use crate::{
-    APPLY_REQUEST_SCHEMA, DISCUSSION_CREATE_SCHEMA, DISCUSSION_ITEM_SCHEMA,
-    DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA, EXECUTION_RECORD_SCHEMA,
-    PLANNING_CONTEXT_SCHEMA, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RECORD_SCHEMA,
-    TASK_APPLY_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA, TASK_PLAN_SCHEMA,
-    TASK_PREVIEW_SCHEMA, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA,
+    APPLY_REQUEST_SCHEMA, DISCUSSION_CREATE_SCHEMA, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
+    EXECUTION_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_RECORD_SCHEMA,
+    TASK_COMPLETE_SCHEMA, TASK_CREATE_SCHEMA, TASK_PREVIEW_APPLY_SCHEMA, TASK_PREVIEW_SAVE_SCHEMA,
+    TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA,
 };
 
 fn text(value: &str) -> ContractValue {
@@ -47,10 +46,11 @@ fn draft() -> ContractValue {
     ])
 }
 
-fn task_plan_example() -> ContractValue {
+fn task_preview_save_example() -> ContractValue {
     object(vec![
-        ("schema", text(TASK_PLAN_SCHEMA)),
+        ("schema", text(TASK_PREVIEW_SAVE_SCHEMA)),
         ("id", text("plan-1")),
+        ("expected_digest", ContractValue::Null),
         (
             "drafts",
             ContractValue::Array(vec![object(vec![
@@ -130,18 +130,6 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
             ]),
         ),
         sample(
-            DISCUSSION_ITEM_SCHEMA,
-            object(vec![
-                ("schema", text(DISCUSSION_ITEM_SCHEMA)),
-                ("id", text("disc-1")),
-                ("version", ContractValue::Integer(1)),
-                (
-                    "selector",
-                    object(vec![("kind", text("request")), ("id", text("request-1"))]),
-                ),
-            ]),
-        ),
-        sample(
             DISCUSSION_ROUND_SCHEMA,
             object(vec![
                 ("schema", text(DISCUSSION_ROUND_SCHEMA)),
@@ -198,40 +186,11 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
                 ("reason", text("User cancelled delivery.")),
             ]),
         ),
-        sample(TASK_PLAN_SCHEMA, task_plan_example()),
+        sample(TASK_PREVIEW_SAVE_SCHEMA, task_preview_save_example()),
         sample(
-            PLANNING_CONTEXT_SCHEMA,
+            TASK_PREVIEW_APPLY_SCHEMA,
             object(vec![
-                ("schema", text(PLANNING_CONTEXT_SCHEMA)),
-                (
-                    "discussion_refs",
-                    ContractValue::Array(vec![object(vec![
-                        ("id", text("disc-1")),
-                        ("version", ContractValue::Integer(1)),
-                        ("scope", object(vec![("kind", text("all"))])),
-                    ])]),
-                ),
-                ("preview_id", text("plan-1")),
-            ]),
-        ),
-        sample(
-            TASK_PREVIEW_SCHEMA,
-            object(vec![
-                ("schema", text(TASK_PREVIEW_SCHEMA)),
-                ("plan", task_plan_example()),
-                (
-                    "reviewed_dependencies",
-                    object(vec![
-                        ("records", ContractValue::Array(Vec::new())),
-                        ("collections", ContractValue::Array(Vec::new())),
-                    ]),
-                ),
-            ]),
-        ),
-        sample(
-            TASK_APPLY_SCHEMA,
-            object(vec![
-                ("schema", text(TASK_APPLY_SCHEMA)),
+                ("schema", text(TASK_PREVIEW_APPLY_SCHEMA)),
                 ("id", text("plan-1")),
                 ("approved_digest", text("<exact digest approved by Host>")),
             ]),
@@ -408,49 +367,6 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
             &["ask"],
         );
     }
-    for (kind, id) in [
-        ("goal", ""),
-        ("question", "q1"),
-        ("requirement", "R01"),
-        ("constraint", "C01"),
-        ("decision", "dec1"),
-        ("pending", "p1"),
-    ] {
-        let mut selector = vec![("kind", text(kind))];
-        if !id.is_empty() {
-            selector.push(("id", text(id)));
-        }
-        variant(
-            &mut examples,
-            DISCUSSION_ITEM_SCHEMA,
-            kind,
-            vec![
-                ("version", ContractValue::Integer(3)),
-                ("selector", object(selector)),
-            ],
-            &[],
-        );
-    }
-    variant(
-        &mut examples,
-        PLANNING_CONTEXT_SCHEMA,
-        "selected_requirements",
-        vec![(
-            "discussion_refs",
-            ContractValue::Array(vec![object(vec![
-                ("id", text("disc-1")),
-                ("version", ContractValue::Integer(1)),
-                (
-                    "scope",
-                    object(vec![
-                        ("kind", text("requirements")),
-                        ("requirement_ids", ContractValue::Array(vec![text("R01")])),
-                    ]),
-                ),
-            ])]),
-        )],
-        &["preview_id"],
-    );
     variant(
         &mut examples,
         REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA,
@@ -471,7 +387,7 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
         let request = examples[id]["default"].example.clone();
         variant(
             &mut examples,
-            TASK_PLAN_SCHEMA,
+            TASK_PREVIEW_SAVE_SCHEMA,
             operation,
             vec![(
                 "drafts",
@@ -485,7 +401,7 @@ pub fn contract_examples() -> BTreeMap<String, BTreeMap<String, Example>> {
     }
     variant(
         &mut examples,
-        TASK_PLAN_SCHEMA,
+        TASK_PREVIEW_SAVE_SCHEMA,
         "keep",
         vec![(
             "drafts",

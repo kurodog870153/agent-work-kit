@@ -64,8 +64,10 @@ fn failure(error: ErrorData) -> Output {
 
 fn skill_failure(error: &SkillError) -> Output {
     failure(ErrorData {
-        reason: error.reason.code().to_owned(),
-        message: error.message.clone(),
+        common: contract_core::schema::ErrorFields {
+            reason: error.reason.code().to_owned(),
+            message: error.message.clone(),
+        },
         diagnostic: error.diagnostic.clone(),
         source: error.source.clone(),
         scope: error.scope.map(|scope| scope.code().to_owned()),
@@ -75,8 +77,10 @@ fn skill_failure(error: &SkillError) -> Output {
 
 fn contract_failure(error: &contract_core::ContractError) -> Output {
     failure(ErrorData {
-        reason: error.reason().to_owned(),
-        message: error.message().to_owned(),
+        common: contract_core::schema::ErrorFields {
+            reason: error.reason().to_owned(),
+            message: error.message().to_owned(),
+        },
         diagnostic: error.diagnostic().map(|value| Box::new(value.clone())),
         source: None,
         scope: None,
@@ -155,8 +159,10 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
     };
     let Some(root) = registry.command("skill") else {
         return failure(ErrorData {
-            reason: "missing_root_command".to_owned(),
-            message: "the skill command is not declared".to_owned(),
+            common: contract_core::schema::ErrorFields {
+                reason: "missing_root_command".to_owned(),
+                message: "the skill command is not declared".to_owned(),
+            },
             diagnostic: None,
             source: None,
             scope: None,

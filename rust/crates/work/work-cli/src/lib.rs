@@ -13,7 +13,7 @@ use contract_core::query::{self, ListScope};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work_infrastructure::FsStore;
-use work_model::{Envelope, ErrorData, Reason, RecordDiagnostic, RecordId, RecordKind, WorkError};
+use work_model::{Envelope, ErrorData, Reason, RecordDiagnostic, RecordKind, WorkError};
 
 mod commands;
 
@@ -67,8 +67,10 @@ fn compact<T: Serialize>(data: T) -> Output {
             stderr: String::new(),
         },
         Err(error) => failure(ErrorData {
-            reason: "serialize".to_owned(),
-            message: error.to_string(),
+            common: contract_core::schema::ErrorFields {
+                reason: "serialize".to_owned(),
+                message: error.to_string(),
+            },
             diagnostic: None,
         }),
     }
@@ -80,16 +82,20 @@ fn failure(error: ErrorData) -> Output {
 
 fn work_failure(error: &WorkError) -> Output {
     failure(ErrorData {
-        reason: error.reason.code().to_owned(),
-        message: error.message.clone(),
+        common: contract_core::schema::ErrorFields {
+            reason: error.reason.code().to_owned(),
+            message: error.message.clone(),
+        },
         diagnostic: error.diagnostic.clone(),
     })
 }
 
 fn record_failure(error: RecordDiagnostic) -> Output {
     failure(ErrorData {
-        reason: error.code.as_str().to_owned(),
-        message: error.message,
+        common: contract_core::schema::ErrorFields {
+            reason: error.code.as_str().to_owned(),
+            message: error.message,
+        },
         diagnostic: error.path.map(|path| {
             contract_core::error::Diagnostic::request(path, "Current formal record contract.")
         }),
@@ -98,8 +104,10 @@ fn record_failure(error: RecordDiagnostic) -> Output {
 
 fn contract_failure(error: &contract_core::ContractError) -> Output {
     failure(ErrorData {
-        reason: error.reason().to_owned(),
-        message: error.message().to_owned(),
+        common: contract_core::schema::ErrorFields {
+            reason: error.reason().to_owned(),
+            message: error.message().to_owned(),
+        },
         diagnostic: error.diagnostic().map(|value| Box::new(value.clone())),
     })
 }
@@ -111,42 +119,6 @@ fn text<'a>(matches: &'a ArgMatches, name: &str) -> Option<&'a str> {
 fn required<'a>(matches: &'a ArgMatches, name: &str) -> Result<&'a str, WorkError> {
     text(matches, name)
         .ok_or_else(|| WorkError::new(Reason::InvalidRequest, format!("--{name} is required")))
-}
-
-fn record_id(matches: &ArgMatches) -> Result<RecordId, WorkError> {
-    RecordId::parse(required(matches, "id")?).map_err(|error| {
-        WorkError::from(error).with_diagnostic(contract_core::error::Diagnostic::request(
-            "--id".to_owned(),
-            "Non-empty ASCII letters, digits, hyphen or underscore; use the actual record ID.",
-        ))
-    })
-}
-
-fn record_kind(matches: &ArgMatches) -> Result<RecordKind, WorkError> {
-    let code = required(matches, "kind")?;
-    RecordKind::parse(code)
-        .filter(|kind| *kind != RecordKind::Correction)
-        .ok_or_else(|| WorkError::new(Reason::InvalidRequest, format!("unknown --kind: {code}")))
-}
-
-fn version(matches: &ArgMatches) -> Result<Option<u32>, WorkError> {
-    text(matches, "version")
-        .map(|value| {
-            value
-                .parse::<u32>()
-                .ok()
-                .filter(|version| *version > 0)
-                .ok_or_else(|| {
-                    WorkError::new(
-                        Reason::InvalidRequest,
-                        "--version must be a positive integer",
-                    ).with_diagnostic(contract_core::error::Diagnostic::request(
-                        "--version".to_owned(),
-                        "Positive u32 integer (1 through 4294967295); use an actual published version.",
-                    ))
-                })
-        })
-        .transpose()
 }
 
 fn request_text(path: &str, stdin: &mut dyn FnMut() -> String) -> Result<String, WorkError> {
@@ -211,8 +183,10 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
     };
     let Some(root) = registry.command("work") else {
         return failure(ErrorData {
-            reason: "missing_root_command".to_owned(),
-            message: "the work command is not declared".to_owned(),
+            common: contract_core::schema::ErrorFields {
+                reason: "missing_root_command".to_owned(),
+                message: "the work command is not declared".to_owned(),
+            },
             diagnostic: None,
         });
     };
@@ -298,12 +272,7 @@ fn run_record_command(
                 )),
             }
         }
-        "status" => Ok(success(work_flow::status(&store(sub)?)?)),
-        "trace" => Ok(success(work_flow::trace(
-            &store(sub)?,
-            record_kind(sub)?,
-            &record_id(sub)?,
-        )?)),
+        "status" => Ok(compact(work_flow::status(&store(sub)?)?)),
         group => {
             let Some((leaf, leaf_matches)) = sub.subcommand() else {
                 return Err(WorkError::new(
@@ -312,6 +281,76 @@ fn run_record_command(
                 ));
             };
             let store = store(leaf_matches)?;
+            let query_kind = match group {
+                "discussion" => Some(RecordKind::Discussion),
+                "correction" => Some(RecordKind::Correction),
+                "task" => Some(RecordKind::Task),
+                "execution" => Some(RecordKind::Execution),
+                "task-acceptance" => Some(RecordKind::TaskAcceptance),
+                "requirement-acceptance" => Some(RecordKind::RequirementAcceptance),
+                _ => None,
+            };
+            if let Some(kind) = query_kind {
+                match leaf {
+                    "list" => {
+                        let status = if matches!(
+                            kind,
+                            RecordKind::Discussion | RecordKind::Task | RecordKind::Execution
+                        ) {
+                            text(leaf_matches, "status")
+                        } else {
+                            None
+                        };
+                        let mut filters = work_model::RecordListFilters::default();
+                        match kind {
+                            RecordKind::Task => {
+                                filters.discussion_ids = text(leaf_matches, "discussion-ids");
+                                filters.dependency_ids = text(leaf_matches, "dependency-ids");
+                                filters.dependent_ids = text(leaf_matches, "dependent-ids");
+                                filters.transitive = leaf_matches.get_flag("transitive");
+                            }
+                            RecordKind::Execution | RecordKind::TaskAcceptance => {
+                                filters.task_ids = text(leaf_matches, "task-ids")
+                            }
+                            RecordKind::RequirementAcceptance => {
+                                filters.discussion_ids = text(leaf_matches, "discussion-ids")
+                            }
+                            RecordKind::Correction => {
+                                filters.target_kind = text(leaf_matches, "target-kind")
+                                    .map(|value| {
+                                        RecordKind::parse(value).ok_or_else(|| {
+                                            WorkError::new(
+                                                Reason::InvalidRequest,
+                                                "Invalid correction target kind.",
+                                            )
+                                        })
+                                    })
+                                    .transpose()?;
+                                filters.target_ids = text(leaf_matches, "target-ids");
+                            }
+                            _ => {}
+                        }
+                        let request = work_model::RecordListRequest::parse(kind, status)?
+                            .with_filters(filters)?;
+                        return Ok(compact(work_flow::record_list(&store, request)?));
+                    }
+                    "get" => {
+                        let selectors = leaf_matches
+                            .get_many::<String>("select")
+                            .map(|values| values.cloned().collect::<Vec<_>>())
+                            .unwrap_or_default();
+                        let request = work_model::RecordGetRequest::parse(
+                            kind,
+                            required(leaf_matches, "ids")?,
+                            text(leaf_matches, "version").unwrap_or("latest"),
+                            required(leaf_matches, "fields")?,
+                        )?
+                        .with_selectors(&selectors)?;
+                        return Ok(compact(work_flow::record_get(&store, request)?));
+                    }
+                    _ => {}
+                }
+            }
             let request = || required(leaf_matches, "request");
             Ok(match (group, leaf) {
                 ("discussion", "create") => success(work_flow::discussion_create(
@@ -322,23 +361,6 @@ fn run_record_command(
                     &store,
                     read_request(request()?, stdin)?,
                 )?),
-                ("discussion", "show") => success(work_flow::discussion_show(
-                    &store,
-                    &record_id(leaf_matches)?,
-                    version(leaf_matches)?,
-                )?),
-                ("discussion", "item") => compact(work_flow::discussion_item(
-                    &store,
-                    read_request(request()?, stdin)?,
-                )?),
-                ("discussion", "history") => success(work_flow::discussion_history(
-                    &store,
-                    &record_id(leaf_matches)?,
-                )?),
-                ("discussion", "progress") => compact(work_flow::discussion_progress(
-                    &store,
-                    &record_id(leaf_matches)?,
-                )?),
                 ("correction", "preview") => success(work_flow::correction_preview(
                     &store,
                     read_request(request()?, stdin)?,
@@ -347,39 +369,24 @@ fn run_record_command(
                     &store,
                     read_request(request()?, stdin)?,
                 )?),
-                ("correction", "list") => success(work_flow::correction_list(
-                    &store,
-                    record_kind(leaf_matches)?,
-                    &record_id(leaf_matches)?,
-                )?),
-                ("task", "plan") => compact(work_flow::task_plan(
-                    &store,
-                    read_request(request()?, stdin)?,
-                )?),
-                ("task", "planning-context") => compact(work_flow::planning_context(
-                    &store,
-                    read_request(request()?, stdin)?,
-                )?),
-                ("task", "preview-context") => compact(work_flow::preview_context(
-                    &store,
-                    &record_id(leaf_matches)?,
-                )?),
-                ("task", "context") => {
-                    compact(work_flow::task_context(&store, &record_id(leaf_matches)?)?)
+                ("task-preview", "list") => compact(work_flow::task_preview_list(&store)?),
+                ("task-preview", "get") => {
+                    let selectors = leaf_matches
+                        .get_many::<String>("select")
+                        .map(|v| v.cloned().collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    let request = work_model::TaskPreviewGetRequest::parse(
+                        required(leaf_matches, "ids")?,
+                        required(leaf_matches, "fields")?,
+                        &selectors,
+                    )?;
+                    compact(work_flow::task_preview_get(&store, request)?)
                 }
-                ("acceptance", "requirement-context") => compact(work_flow::requirement_context(
-                    &store,
-                    &record_id(leaf_matches)?,
-                )?),
-                ("task", "preview-show") => success(work_flow::task_preview_show(
-                    &store,
-                    &record_id(leaf_matches)?,
-                )?),
-                ("task", "preview") => success(work_flow::task_preview(
+                ("task-preview", "save") => success(work_flow::task_preview_save(
                     &store,
                     read_request(request()?, stdin)?,
                 )?),
-                ("task", "apply") => success(work_flow::task_apply(
+                ("task-preview", "apply") => success(work_flow::task_preview_apply(
                     &store,
                     read_request(request()?, stdin)?,
                 )?),
@@ -387,40 +394,18 @@ fn run_record_command(
                     &store,
                     read_request(request()?, stdin)?,
                 )?),
-                ("task", "show") => success(work_flow::task_show(
-                    &store,
-                    &record_id(leaf_matches)?,
-                    version(leaf_matches)?,
-                )?),
                 ("execution", "record") => success(work_flow::execution_record(
                     &store,
                     read_request(request()?, stdin)?,
                 )?),
-                ("execution", "show") => success(work_flow::execution_show(
-                    &store,
-                    &record_id(leaf_matches)?,
-                    version(leaf_matches)?,
-                )?),
-                ("acceptance", "task-record") => success(work_flow::task_acceptance_record(
+                ("task-acceptance", "record") => success(work_flow::task_acceptance_record(
                     &store,
                     read_request(request()?, stdin)?,
                 )?),
-                ("acceptance", "task-show") => success(work_flow::task_acceptance_show(
-                    &store,
-                    &record_id(leaf_matches)?,
-                    version(leaf_matches)?,
-                )?),
-                ("acceptance", "requirement-record") => {
+                ("requirement-acceptance", "record") => {
                     success(work_flow::requirement_acceptance_record(
                         &store,
                         read_request(request()?, stdin)?,
-                    )?)
-                }
-                ("acceptance", "requirement-show") => {
-                    success(work_flow::requirement_acceptance_show(
-                        &store,
-                        &record_id(leaf_matches)?,
-                        version(leaf_matches)?,
                     )?)
                 }
                 _ => {

@@ -12,7 +12,7 @@ mod task;
 pub use codec::{decode, encode, record_digest, seal, unseal};
 pub use correction::new_correction;
 pub use digest::{approval_digest, digest};
-pub use discussion::{apply_round, new_discussion, outstanding_question, summarise};
+pub use discussion::{apply_round, new_discussion};
 pub use repair::{seal_record, validate_record};
 pub use task::{
     add_attempt, append_requirement_acceptance, append_task_acceptance, check_record_refs,

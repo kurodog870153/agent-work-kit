@@ -3,7 +3,8 @@
 use contract_core::error::Diagnostic;
 
 /// Stable reason codes of the public error contract.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     InvalidRequest,
     InvalidRecord,
@@ -38,12 +39,14 @@ pub struct WorkError {
     pub reason: Reason,
     pub message: String,
     pub diagnostic: Option<Box<Diagnostic>>,
+    pub records: Vec<crate::ConflictRecord>,
 }
 
 impl WorkError {
     pub fn new(reason: Reason, message: impl Into<String>) -> Self {
         Self {
             reason,
+            records: Vec::new(),
             message: message.into(),
             diagnostic: match reason {
                 Reason::InvalidRequest => Some(Diagnostic::hint(
@@ -64,6 +67,14 @@ impl WorkError {
                 _ => None,
             },
         }
+    }
+    #[must_use]
+    pub fn with_record(mut self, kind: crate::RecordKind, id: &crate::RecordId) -> Self {
+        self.records.push(crate::ConflictRecord {
+            kind,
+            id: id.clone(),
+        });
+        self
     }
     #[must_use]
     pub fn with_diagnostic(mut self, diagnostic: Box<Diagnostic>) -> Self {

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use work_model::{
-    CollectionPrecondition, CollectionScope, CriterionState, CriterionStatus, DiscussionRecord,
+    AcceptanceStatus, CollectionPrecondition, CollectionScope, CriterionState, DiscussionRecord,
     Reason, RecordId, RecordKind, RecordRef, RequirementAcceptanceRecord, RequirementScope,
     RequirementState, ReviewedDependencies, StateTarget, TaskAcceptanceRecord, TaskRecord,
     TaskStatus, Verdict, WorkError,
@@ -169,28 +169,66 @@ pub(super) fn covers_reference(
 
 /// Only referenced effective items create automatic structural invalidation.
 /// New constraints, goals and other items remain visible for Host review.
+pub(super) struct TaskBasisDetails {
+    pub direct_changes: Vec<work_model::DiscussionChanges>,
+    pub other_changes: Vec<work_model::DiscussionChanges>,
+    pub corrections: Vec<RecordRef>,
+}
+
+pub(super) fn task_basis_details(
+    store: &impl RecordStore,
+    task: &TaskRecord,
+    mut review: Option<&mut ReviewedDependencies>,
+) -> Result<TaskBasisDetails, WorkError> {
+    let mut corrections = if let Some(review) = review.as_deref_mut() {
+        observe(store, review, RecordKind::Task, &task.id, task.version)?
+    } else {
+        Vec::new()
+    };
+    let mut direct_changes = Vec::new();
+    let mut other_changes = Vec::new();
+    for reference in &task.specification.discussion_refs {
+        let pinned = read_discussion(store, &reference.id, reference.version)?;
+        let newest = latest(store, RecordKind::Discussion, &reference.id)?;
+        if let Some(review) = review.as_deref_mut() {
+            corrections.extend(observe(
+                store,
+                review,
+                RecordKind::Discussion,
+                &reference.id,
+                newest,
+            )?);
+        }
+        let (direct, other): (Vec<_>, Vec<_>) = changes_since(store, &pinned, newest)?
+            .into_iter()
+            .partition(|target| direct_change(reference, target));
+        if !direct.is_empty() {
+            direct_changes.push(work_model::DiscussionChanges {
+                discussion_id: reference.id.clone(),
+                targets: direct,
+            });
+        }
+        if !other.is_empty() {
+            other_changes.push(work_model::DiscussionChanges {
+                discussion_id: reference.id.clone(),
+                targets: other,
+            });
+        }
+    }
+    Ok(TaskBasisDetails {
+        direct_changes,
+        other_changes,
+        corrections,
+    })
+}
+
 pub(super) fn task_basis(
     store: &impl RecordStore,
     task: &TaskRecord,
     review: &mut ReviewedDependencies,
 ) -> Result<(bool, Vec<RecordRef>), WorkError> {
-    let mut corrections = observe(store, review, RecordKind::Task, &task.id, task.version)?;
-    let mut changed = false;
-    for reference in &task.specification.discussion_refs {
-        let pinned = read_discussion(store, &reference.id, reference.version)?;
-        let newest = latest(store, RecordKind::Discussion, &reference.id)?;
-        corrections.extend(observe(
-            store,
-            review,
-            RecordKind::Discussion,
-            &reference.id,
-            newest,
-        )?);
-        changed |= changes_since(store, &pinned, newest)?
-            .iter()
-            .any(|target| direct_change(reference, target));
-    }
-    Ok((changed, corrections))
+    let details = task_basis_details(store, task, Some(review))?;
+    Ok((!details.direct_changes.is_empty(), details.corrections))
 }
 
 pub(super) fn observe_executions(
@@ -326,7 +364,7 @@ pub(super) fn dependency_evidence(
             && !changed
             && states
                 .iter()
-                .all(|state| state.status == CriterionStatus::Passed);
+                .all(|state| state.status == AcceptanceStatus::Passed);
         if valid {
             match prerequisite_conditions(store, current) {
                 Ok(upstream_review) => append_review(review, upstream_review),
@@ -394,7 +432,7 @@ pub(super) fn effective_criteria(
                     .iter()
                     .any(|item| !conclusion.correction_refs.contains(item))
             {
-                state.status = CriterionStatus::NeedsReconfirm;
+                state.status = AcceptanceStatus::NeedsReconfirm;
             }
         }
     }

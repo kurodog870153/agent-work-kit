@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use work_model::{
     Answer, DISCUSSION_SCHEMA, DiscussionCreateRequest, DiscussionRecord, DiscussionRoundRequest,
     DiscussionStatus, EvidenceRef, ItemChanges, Pending, Question, Reason, RequiredText,
-    RoundEvidence, StateTarget, VersionSummary, WorkError,
+    RoundEvidence, StateTarget, WorkError,
 };
 
 fn violation(message: impl Into<String>) -> WorkError {
@@ -54,7 +54,7 @@ pub(crate) fn check_requests(requests: &[work_model::RequirementInput]) -> Resul
     Ok(())
 }
 
-pub fn outstanding_question(record: &DiscussionRecord) -> Option<&Question> {
+fn outstanding_question(record: &DiscussionRecord) -> Option<&Question> {
     record
         .questions
         .iter()
@@ -405,21 +405,6 @@ pub fn apply_round(
         ));
     }
     Ok(next)
-}
-
-pub fn summarise(record: &DiscussionRecord) -> VersionSummary {
-    VersionSummary {
-        version: record.version,
-        status: record.status,
-        questions: record.questions.len(),
-        answers: record
-            .questions
-            .iter()
-            .filter(|question| question.answer.is_some())
-            .count(),
-        decisions: record.current_state.decisions.len(),
-        open_pending: record.pending.iter().filter(|item| !item.resolved).count(),
-    }
 }
 
 #[cfg(test)]
