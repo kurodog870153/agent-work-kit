@@ -39,11 +39,34 @@ function Remove-TestHostEntries {
         }
     }
 }
+# The test changes USERPROFILE; do not depend on PowerShell module discovery.
+# Hash independently of the installer implementation under test.
+function Get-TestFileSha256([string] $Path) {
+    $algorithm = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            return [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally { $stream.Dispose() }
+    } finally { $algorithm.Dispose() }
+}
 function Get-Snapshot {
-    $lines = foreach ($base in @($scratch + '\t', $scratch + '\g', $hostEntries)) {
-        if (Test-Path -LiteralPath $base) {
-            Get-ChildItem -LiteralPath $base -Recurse -File -Force | ForEach-Object {
-                "$($_.FullName.Substring($scratch.Length))  $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)"
+    # Build each path independently: PowerShell's comma binds more tightly than +.
+    $bases = @(
+        (Join-Path $scratch 't')
+        $globalDir
+        $hostEntries
+    )
+    $lines = foreach ($base in $bases) {
+        if (Test-Path -LiteralPath $base -ErrorAction Stop) {
+            $rootItem = Get-Item -LiteralPath $base -Force -ErrorAction Stop
+            if (-not $rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail "unsafe snapshot root: $base" }
+            "directory $($rootItem.FullName.Substring($scratch.Length))"
+            foreach ($item in @(Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction Stop)) {
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Fail "unsafe snapshot entry: $($item.FullName)" }
+                $relative = $item.FullName.Substring($scratch.Length)
+                if ($item.PSIsContainer) { "directory $relative" }
+                else { "$relative  $((Get-TestFileSha256 $item.FullName))" }
             }
         }
     }
@@ -62,6 +85,19 @@ try {
     $probe.Output = 'Error: unrelated environment failure'
     if (Test-ExpectedRejection $probe 'expected test rejection') { Fail 'rejection regression: accepted unrelated error' }
     Pass 'Expected rejection classification'
+
+    # Known SHA256 vectors prove the independent helper reads the actual bytes.
+    $hashProbe = Join-Path $scratch 'sha256.fixture'
+    [IO.File]::WriteAllBytes($hashProbe, [byte[]](97, 98, 99))
+    if ((Get-TestFileSha256 $hashProbe) -cne 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') {
+        Fail 'SHA256 snapshot helper returned an incorrect digest'
+    }
+    [IO.File]::WriteAllBytes($hashProbe, [byte[]]@())
+    if ((Get-TestFileSha256 $hashProbe) -cne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855') {
+        Fail 'SHA256 snapshot helper did not detect changed bytes'
+    }
+    Remove-Item -LiteralPath $hashProbe -Force
+    Pass 'Snapshot SHA256'
 
     $root = Join-Path $scratch 'package'
     New-Item -ItemType Directory -Path (Join-Path $root 'bin'), (Join-Path $root 'instructions'), (Join-Path $scratch 'home') | Out-Null
@@ -106,7 +142,21 @@ try {
     foreach ($path in @('t\agent-work-kit\skills\work\SKILL.md', 't\agent-work-kit\skills\tooling\SKILL.md', 't\agent-work-kit\skills\contract', 't\agent-work-kit\skills\shared\SKILL.md', 't\agent-work-kit\skills\work\scripts', 't\agent-work-kit\.agent-work-kit-txn')) {
         if (Test-Path -LiteralPath (Join-Path $scratch $path)) { Fail "unexpected $path" }
     }
-    Pass 'First installation'
+    # Prove the snapshot actually covers all three installed roots before using it
+    # as evidence for rollback, tamper protection, or crash recovery.
+    $snapshotLines = (Get-Snapshot) -split "`n"
+    foreach ($path in @(
+        (Join-Path $cliDir 'install-state.json')
+        (Join-Path $globalDir 'AGENTS.md')
+        (Join-Path $hostEntries 'work/SKILL.md')
+        (Join-Path $hostEntries 'tooling/SKILL.md')
+    )) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        $relative = $item.FullName.Substring($scratch.Length)
+        $expected = "$relative  $((Get-TestFileSha256 $path))"
+        if ($snapshotLines -cnotcontains $expected) { Fail "snapshot omitted installed file or SHA256: $path" }
+    }
+    Pass 'First installation and snapshot coverage'
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0 -or $result.Output -notmatch 'unchanged') { Fail "reinstall: $($result.Output)" }
     Pass 'Reinstallation'
@@ -170,7 +220,7 @@ try {
     }
 
     $before = Get-Snapshot
-    foreach ($stage in 'prepare', 'apply-work-moved', 'apply-work', 'apply-shared', 'apply-bin', 'apply-host-work-moved', 'apply-host-work', 'apply-host-tooling', 'verify') {
+    foreach ($stage in 'prepare', 'apply-work-moved', 'apply-work', 'apply-shared', 'apply-bin', 'apply-host-work-moved', 'apply-host-work', 'apply-host-tooling', 'verify', 'commit') {
         $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_FAILURE = $stage }
         Assert-Rejected $result "Rollback $stage" "injected failure at $stage"
         if ((Get-Snapshot) -ne $before -or (Test-Path -LiteralPath (Join-Path $cliDir '.agent-work-kit-txn'))) { Fail "failure at $stage did not restore" }
@@ -185,19 +235,42 @@ try {
     if ((Get-Snapshot) -ne $beforeGlobal -or (Test-Path -LiteralPath (Join-Path $cliDir '.agent-work-kit-txn'))) { Fail 'failure at apply-global did not restore' }
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0) { Fail "replace own Global Instructions: $($result.Output)" }
-    if ((Get-FileHash -LiteralPath $globalSource).Hash -ne (Get-FileHash -LiteralPath (Join-Path $globalDir 'AGENTS.md')).Hash) { Fail 'Global Instructions not replaced' }
+    if ((Get-TestFileSha256 $globalSource) -ne (Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md'))) { Fail 'Global Instructions not replaced' }
     [IO.File]::WriteAllBytes($globalSource, $originalGlobal)
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0) { Fail "restore Global Instructions: $($result.Output)" }
     Pass 'Transaction rollback'
+    $crashBefore = Get-Snapshot
     foreach ($stage in 'apply-work', 'apply-bin', 'apply-host-work', 'apply-host-tooling', 'verify', 'commit', 'after-commit') {
         $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = $stage }
         if ($result.Code -ne 97) { Fail "crash injection $stage ($($result.Code))" }
         $result = Run ($codex + @('--instructions-dir', $globalDir))
         if ($result.Code -ne 0) { Fail "recovery after ${stage}: $($result.Output)" }
         if (Test-Path -LiteralPath (Join-Path $cliDir '.agent-work-kit-txn')) { Fail "transaction left after $stage" }
+        if ((Get-Snapshot) -cne $crashBefore) { Fail "recovery bytes changed after $stage" }
     }
 
+    # Changed source proves recovery finishes the new committed state, not old bytes.
+    $crashOldSource = [IO.File]::ReadAllBytes($globalSource)
+    [IO.File]::AppendAllText($globalSource, "`n# committed crash update`n")
+    $crashNewSource = [IO.File]::ReadAllBytes($globalSource)
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    if ($result.Code -ne 0) { Fail "publish expected new crash state: $($result.Output)" }
+    $crashNew = Get-Snapshot
+    if ((Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md')) -cne
+        (Get-TestFileSha256 $globalSource)) { Fail 'changed source was not installed before crash baseline capture' }
+    if ($crashNew -ceq $crashBefore) { Fail 'changed source did not change installed state' }
+    [IO.File]::WriteAllBytes($globalSource, $crashOldSource)
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail 'restore old crash baseline' }
+    [IO.File]::WriteAllBytes($globalSource, $crashNewSource)
+    $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = 'after-commit' }
+    if ($result.Code -ne 97) { Fail 'changed-source commit interruption was not injected' }
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashNew) { Fail 'changed committed crash recovery differs from exact new state' }
+    [IO.File]::WriteAllBytes($globalSource, $crashOldSource)
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail 'restore source after committed crash' }
     Pass 'Transaction crash recovery'
 
     # Reject legacy links and missing or modified physical entries, preserving foreign content.
@@ -267,12 +340,17 @@ try {
                     Fail "cross-drive physical Host entry missing: $entry"
                 }
             }
+            $entryHashes = @{}
+            foreach ($name in 'work', 'tooling') { $entryHashes[$name] = (Get-TestFileSha256 (Join-Path $crossEntries "$name/SKILL.md")) }
             $result = Run ($codex + @('--global-instructions', 'no'))
             if ($result.Code -ne 0) { Fail "cross-drive reinstall: $($result.Output)" }
             $result = Run ($codex + @('--global-instructions', 'no')) @{ INSTALLER_TEST_CRASH = 'apply-host-work' }
             if ($result.Code -ne 97) { Fail 'cross-drive Host entry interruption was not injected' }
             $result = Run ($codex + @('--global-instructions', 'no'))
             if ($result.Code -ne 0) { Fail "cross-drive Host entry recovery: $($result.Output)" }
+            foreach ($name in 'work', 'tooling') {
+                if ((Get-TestFileSha256 (Join-Path $crossEntries "$name/SKILL.md")) -cne $entryHashes[$name]) { Fail 'cross-drive Host entry bytes changed' }
+            }
             # Global Instructions live on the Host volume, while the transaction
             # (including its backup) is on the installation volume.
             $crossGlobalDir = Join-Path $crossHome '.codex'
@@ -281,26 +359,27 @@ try {
             if ($result.Code -ne 0) { Fail "cross-drive Global Instructions install: $($result.Output)" }
             $crossGlobalTarget = Join-Path $crossGlobalDir 'AGENTS.md'
             if (-not (Test-Path -LiteralPath $crossGlobalTarget -PathType Leaf)) { Fail 'cross-drive Global Instructions missing' }
-            $crossGlobalHash = (Get-FileHash -LiteralPath $crossGlobalTarget -Algorithm SHA256).Hash
+            $crossGlobalHash = (Get-TestFileSha256 $crossGlobalTarget)
             [IO.File]::AppendAllText($globalSource, "`n# cross-drive test update`n")
             $result = Run $crossOptions @{ INSTALLER_TEST_CRASH = 'apply-global-moved' }
             if ($result.Code -ne 97) { Fail "cross-drive crash injection did not interrupt Global replacement: $($result.Output)" }
+            if ((Get-TestFileSha256 $crossGlobalTarget) -cne $crossGlobalHash) { Fail 'cross-drive Global backup changed original target' }
             $result = Run $crossOptions
             if ($result.Code -ne 0) { Fail "cross-drive Global replacement recovery: $($result.Output)" }
-            if ((Get-FileHash -LiteralPath $crossGlobalTarget -Algorithm SHA256).Hash -eq $crossGlobalHash) {
+            if ((Get-TestFileSha256 $crossGlobalTarget) -cne (Get-TestFileSha256 $globalSource)) {
                 Fail 'cross-drive Global replacement did not publish the new source'
             }
             if (Test-Path -LiteralPath (Join-Path $cliDir '.agent-work-kit-txn')) { Fail 'cross-drive Recovery left a transaction' }
+            if (Test-Path -LiteralPath ($crossGlobalTarget + '.agent-work-kit-tmp')) { Fail 'cross-drive Global temporary file remains' }
             [IO.File]::WriteAllBytes($globalSource, $originalGlobal)
-            Pass 'Windows cross-drive recovery'
+            Pass 'Cross-volume recovery'
         } finally {
             $env:USERPROFILE = $previousProfile
             if (Test-Path -LiteralPath $cliDir) { Remove-Item -LiteralPath $cliDir -Recurse -Force }
             if (Test-Path -LiteralPath $crossHome) { Remove-Item -LiteralPath $crossHome -Recurse -Force }
         }
     } else {
-        Write-Output '[SKIP] Windows cross-drive recovery'
-        Write-Output 'Reason: No separate Home volume available.'
+        Write-Output '[SKIP] Cross-volume recovery: No separate Home volume available.'
     }
     Write-Output 'Installer core tests passed.'
 } finally {

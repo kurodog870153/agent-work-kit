@@ -132,3 +132,21 @@ flowchart LR
 3. 不使用獨立 Fixture 檔案或 `fixtures/` 目錄；所有測試資料、輸入與預期結果由測試程式定義及建立，可使用具明確型別的測試專用輔助函式共用資料。需要檔案或專案樹時，由測試程式建立獨立暫存資料；不得將測試專用資料移入正式資源以規避限制。
 4. 測試須可重現，不依賴未受控制的時間、亂數或外部環境。測試資料隨有效的現行契約維護，只驗證現行契約，不測試舊版 CLI、Schema 或資料格式的相容性；具業務、安全或邊界價值的案例依現行語意定義。不得只為使測試通過而修改預期結果。
 5. 驗證架構分層、跨領域隔離、公開契約一致性、正式資料與交易完整性、單一 Root 階層、Shared 與 Skill 來源隔離驗證及共用來源去重、增量載入；同步清除不再適用的舊架構測試與資源，不得以保留空殼或降低有效驗收規則替代重構。支援平台的實際 binary 與安裝整合依 Installer 契約驗證。
+
+### 6.1 測試責任
+
+| Owner | 必要驗證 |
+| --- | --- |
+| Contract Core | 通用 Schema／Registry／Projection／Selection 引擎及錯誤邊界。 |
+| Model | 型別、Serde 形狀、Parser 與型別基本不變條件。 |
+| Operations | 純規則與完整業務矩陣。 |
+| Feature | Use Case／Port 互動、Store 狀態及歷史、批准／寫入邊界。 |
+| Infrastructure | 真實 IO／Path／Link／Lock、交易、完整性與復原。 |
+| Flow | 用例組合、脈絡及錯誤映射，不完整重測 Feature 規則。 |
+| CLI | 實際 Parser／Wire／Exit、領域宣告與代表性跨層整合。 |
+| Architecture Guard | 現行領域／分層依賴及型別限制，含守衛自身正反向回歸。 |
+
+1. 精簡以相同輸入語意、實際 Assertion 及下層承接證據為準；先補缺口，再移除完整重複矩陣。上層保留自身新增風險，不以 generic 引擎正確代替實際領域宣告、Serde／handler 或真 subprocess。
+2. Windows/macOS 的共通 Link 測試使用同名 Identity 與等效檔案／目錄拒絕斷言；Windows Junction／File Symbolic Link 與 macOS file/directory symlink 必須真實建立。能力或權限不足須明確失敗並保留診斷，不以 return／ignore／Silent Skip 通過。
+3. 持續清理沒有現行價值的歷史名稱黑名單、重複 Setup、Helper、參數及斷言；無完整承接證據者保留。不得為減量門檻、固定測試數量或形式覆蓋比例改變有效驗證，不建立永久測試 Registry。
+4. Workspace 的完整編譯、Discovery、Execution、Doc 及跨平台 Evidence 契約由 [Actions 驗證規範](../github/actions/validation.md) 定義；本節只定義測試責任，不重複 CI 編排。

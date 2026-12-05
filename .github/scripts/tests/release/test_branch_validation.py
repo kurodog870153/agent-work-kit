@@ -1,15 +1,21 @@
 """Regression checks for manual validation and nested GitHub instructions."""
 import json
+import hashlib
 import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
+import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[4]
 WORKFLOWS = ROOT / ".github/workflows"
 INSTRUCTIONS = ROOT / "ai-maintainer-instructions"
+# Honor PATH explicitly; Windows CreateProcess searches System32 before PATH.
+BASH = shutil.which("bash") or "bash"
 
 
 def parse_yaml(text):
@@ -36,6 +42,8 @@ class BranchValidationTests(unittest.TestCase):
     def setUp(self):
         self.branch = workflow("branch-validation.yml")
         self.pr = workflow("pr-release-validation.yml")
+        self.base = workflow("validation.yml")
+        self.candidate = workflow("release-candidate-validation.yml")
 
     def test_manual_only_and_concurrency(self):
         self.assertEqual("branch validation", self.branch["name"])
@@ -47,7 +55,6 @@ class BranchValidationTests(unittest.TestCase):
             self.branch["concurrency"])
         self.assertEqual({"contents": "read", "actions": "read"}, self.branch["permissions"])
         self.assertFalse((WORKFLOWS / "issue-134-branch-validation.yml").exists())
-
     def test_pr_and_release_concurrency(self):
         credentials = workflow("pr-release-credentials-validation.yml")
         release = workflow("publish-release.yml")
@@ -68,105 +75,6 @@ class BranchValidationTests(unittest.TestCase):
                                                "ready_for_review"]}}, triggers(credentials))
         self.assertEqual({"push": {"branches": ["main"]}}, triggers(release))
         self.assertEqual({}, credentials["permissions"])
-
-    def test_report_display_names(self):
-        for data in (self.branch, self.pr, workflow("publish-release.yml")):
-            self.assertEqual("rust validation evidence",
-                             data["jobs"]["rust-validation-evidence"]["name"])
-        action = ROOT / ".github/actions/rust-validation-evidence/action.yml"
-        self.assertEqual("rust validation evidence",
-                         parse_yaml(action.read_text(encoding="utf-8"))["name"])
-
-    def test_shared_checks_and_job_dependencies(self):
-        jobs = self.branch["jobs"]
-        pr_jobs = self.pr["jobs"]
-        preflight = "./.github/actions/validation-preflight"
-        self.assertEqual(preflight, jobs["preflight"]["steps"][-1]["uses"])
-        self.assertTrue(any(step.get("uses") == preflight
-                            for step in pr_jobs["validate-release-preflight"]["steps"]))
-        for name in ("rust-ci", "package-ci"):
-            self.assertEqual(pr_jobs[name]["uses"], jobs[name]["uses"])
-            self.assertEqual("preflight", jobs[name]["needs"])
-        self.assertEqual("validate-release-preflight", pr_jobs["rust-ci"]["needs"])
-        self.assertEqual("rust-ci", pr_jobs["package-ci"]["needs"])
-        self.assertEqual({"rust-ci", "package-ci"}, set(jobs["rust-validation-evidence"]["needs"]))
-        self.assertEqual("package-ci", pr_jobs["rust-validation-evidence"]["needs"])
-        for platform in ("macos", "windows"):
-            key = f"{platform}-rust-attempt"
-            self.assertEqual(pr_jobs["package-ci"]["with"][key],
-                             f"${{{{ needs.rust-ci.outputs.{key} }}}}")
-            self.assertEqual(pr_jobs["rust-validation-evidence"]["steps"][-1]["with"][key],
-                             f"${{{{ needs.package-ci.outputs.{key} }}}}")
-        confirm = jobs["confirm-branch-validation"]
-        self.assertEqual("always()", confirm["if"])
-        self.assertEqual("rust-validation-evidence", confirm["needs"])
-        self.assertEqual(pr_jobs["confirm-release-validation"]["steps"], confirm["steps"])
-        # The default success condition propagates upstream failure or skip to the report.
-        for name in ("rust-ci", "package-ci", "rust-validation-evidence"):
-            self.assertEqual("success()", jobs[name].get("if", "success()"))
-        for name in ("preflight", "rust-ci", "package-ci", "rust-validation-evidence"):
-            self.assertFalse(jobs[name].get("continue-on-error", False))
-        shared = ROOT / ".github/actions/validation-preflight/action.yml"
-        steps = parse_yaml(shared.read_text(encoding="utf-8"))["runs"]["steps"]
-        commands = "\n".join(step.get("run", "") for step in steps)
-        self.assertIn("check_workflow_actions.py", commands)
-        self.assertIn("unittest discover", commands)
-        self.assertIn("YAML.parse_file", commands)
-        branch_text = (WORKFLOWS / "branch-validation.yml").read_text(encoding="utf-8")
-        for forbidden in ("version_guard.py", "release_version_availability.py",
-                          "release_content.py", "publish-release.yml", "secrets."):
-            self.assertNotIn(forbidden, branch_text + commands)
-
-    def test_direct_dependency_topologies_and_forwarded_attempts(self):
-        release = workflow("publish-release.yml")
-        expected = {
-            "branch": {"preflight": [], "rust-ci": ["preflight"], "package-ci": ["preflight"],
-                       "rust-validation-evidence": ["rust-ci", "package-ci"],
-                       "confirm-branch-validation": ["rust-validation-evidence"],
-                       "generate-workflow-summary": ["confirm-branch-validation"]},
-            "pr": dict(zip(("validate-release-preflight", "rust-ci", "package-ci", "rust-validation-evidence",
-                            "confirm-release-validation", "generate-workflow-summary"),
-                           ([], ["validate-release-preflight"], ["rust-ci"], ["package-ci"],
-                            ["rust-validation-evidence"], ["confirm-release-validation"]))),
-        }
-        chain = ("rust-ci", "prepare-release-content", "create-release-tag", "validate-release-publication",
-                 "package-ci", "rust-validation-evidence", "verify-and-attest-release-assets",
-                 "prepare-and-publish-release", "verify-published-release", "generate-workflow-summary")
-        expected["publish"] = {name: [chain[i - 1]] if i else [] for i, name in enumerate(chain)}
-        for kind, data in (("branch", self.branch), ("pr", self.pr), ("publish", release)):
-            jobs = data["jobs"]
-            self.assertEqual(set(jobs), set(expected[kind]))
-            for name, job in jobs.items():
-                with self.subTest(kind=kind, job=name):
-                    needs = job.get("needs", [])
-                    needs = [needs] if isinstance(needs, str) else needs
-                    self.assertEqual(needs, expected[kind][name])
-                    references = re.findall(r"needs\.([a-z0-9-]+)\.", json.dumps(job))
-                    self.assertLessEqual(set(references), set(needs))
-            final = jobs["generate-workflow-summary"]
-            self.assertEqual(final["if"], "always()")
-            self.assertTrue(final["continue-on-error"])
-            self.assertEqual(final["permissions"], {"contents": "read", "actions": "read"})
-        package = workflow("build-and-validate-packages.yml")
-        call = triggers(package)["workflow_call"]
-        for platform in ("macos", "windows"):
-            key = f"{platform}-rust-attempt"
-            for producer, consumer in zip(chain, chain[1:4]):
-                self.assertEqual(release["jobs"][consumer]["outputs"][key],
-                                 f"${{{{ needs.{producer}.outputs.{key} }}}}")
-            self.assertEqual(release["jobs"]["package-ci"]["with"][key],
-                             f"${{{{ needs.validate-release-publication.outputs.{key} }}}}")
-            self.assertEqual(release["jobs"]["rust-validation-evidence"]["steps"][-1]["with"][key],
-                             f"${{{{ needs.package-ci.outputs.{key} }}}}")
-            self.assertEqual(call["inputs"][key]["type"], "string")
-            self.assertEqual(call["outputs"][key]["value"],
-                             f"${{{{ jobs.verify-windows-release-package-checksums.outputs.{key} }}}}")
-            self.assertEqual(package["jobs"]["verify-windows-release-package-checksums"]["outputs"][key],
-                             f"${{{{ inputs.{key} }}}}")
-        verification = release["jobs"]["verify-published-release"]
-        self.assertEqual(verification["outputs"]["verification-artifact-key"],
-                         "${{ needs.prepare-and-publish-release.outputs.tag || github.sha }}")
-
     def test_installed_host_artifact_upload_uses_valid_job_status_context(self):
         jobs = workflow("build-and-validate-packages.yml")["jobs"]
         for platform in ("macos", "windows"):
@@ -180,24 +88,6 @@ class BranchValidationTests(unittest.TestCase):
                 self.assertEqual(upload["with"]["if-no-files-found"],
                                  "${{ job.status == 'success' && 'error' || 'warn' }}")
                 self.assertFalse(upload.get("continue-on-error", False))
-
-    def test_package_artifacts_use_producer_attempt_for_all_workflows(self):
-        jobs = workflow("build-and-validate-packages.yml")["jobs"]
-        for os_name, platform in (("macos", "macos-arm64"), ("windows", "windows-x64-msvc")):
-            producer = f"build-and-verify-{os_name}-package"
-            consumer = f"verify-{os_name}-release-package-checksums"
-            names = [step.get("with", {}).get("name", "") for step in jobs[producer]["steps"]
-                     if step.get("uses", "").startswith("actions/upload-artifact@")]
-            verify = next(step["with"] for step in jobs[consumer]["steps"]
-                          if step.get("uses") == "./.github/actions/verify-release-package-checksums")
-            for prefix, key in (("", "package-artifact"), ("checksums-", "checksum-artifact")):
-                for release in ("release", "pr-release"):
-                    pattern = f"format('{prefix}{release}-{platform}-attempt-{{0}}', "
-                    self.assertTrue(any(pattern + "github.run_attempt)" in name for name in names))
-                    self.assertIn(pattern + f"needs.{producer}.outputs.artifact-attempt)", verify[key])
-            self.assertEqual(f"${{{{ needs.{producer}.outputs.artifact-attempt }}}}",
-                             jobs[consumer]["outputs"]["artifact-attempt"])
-
     def test_credentials_summary_trusted_source_and_token_isolation(self):
         data = workflow("pr-release-credentials-validation.yml")
         self.assertEqual({}, data["permissions"])
@@ -209,22 +99,220 @@ class BranchValidationTests(unittest.TestCase):
         self.assertEqual("always()", render["if"])
         self.assertTrue(render["continue-on-error"])
         self.assertIn("secrets.RELEASE_ADMIN_READ_TOKEN", check["env"]["RELEASE_ADMIN_TOKEN"])
-        self.assertIn("raw.githubusercontent.com/$GITHUB_REPOSITORY/$WORKFLOW_SHA/", render["run"])
+        self.assertIn('git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"', render["run"])
+        self.assertIn('git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$WORKFLOW_SHA"', render["run"])
+        self.assertIn("python3 -B -m workflow_summary credentials", render["run"])
         self.assertNotIn("pull_request.head", render["run"])
         self.assertNotIn("RELEASE_ADMIN", render["run"])
         self.assertTrue(all("uses" not in step for step in job["steps"]))
 
-    @unittest.skipUnless(shutil.which("bash"), "bash required for Workflow result gate")
-    def test_gate_rejects_incomplete_report(self):
-        step = self.branch["jobs"]["confirm-branch-validation"]["steps"][0]
-        env = {**os.environ, **dict.fromkeys(step["env"], "success")}
-        def run(values):
-            return subprocess.run(["bash", "-c", step["run"]], env=values, capture_output=True).returncode
-        self.assertEqual(0, run(env))
-        for name in step["env"]:
-            for status in ("failure", "cancelled", "skipped", ""):
-                with self.subTest(job=name, status=status):
-                    self.assertNotEqual(0, run({**env, name: status}))
+    def test_entrypoints_call_exactly_one_shared_validation_layer(self):
+        for source, filename in ((self.branch, "validation.yml"), (self.pr, "release-candidate-validation.yml"),
+                                 (workflow("publish-release.yml"), "release-candidate-validation.yml")):
+            uses = [job["uses"] for job in source["jobs"].values() if "uses" in job]
+            self.assertEqual(uses, [f"./.github/workflows/{filename}"])
+        self.assertEqual([job["uses"] for job in self.candidate["jobs"].values() if "uses" in job],
+                         ["./.github/workflows/validation.yml"])
+        for data in (self.base, self.candidate):
+            self.assertIn("workflow_call", triggers(data))
+            self.assertFalse(any("-m workflow_summary" in step.get("run", "")
+                                 for job in data["jobs"].values() for step in job.get("steps", [])))
+
+    def test_base_dependency_chain_and_fail_closed_confirm(self):
+        chain = ("preflight", "rust-ci", "package-ci", "rust-validation-evidence", "confirm-base-validation")
+        for previous, current in zip(chain, chain[1:]):
+            self.assertEqual(self.base["jobs"][current]["needs"], previous)
+        for source, final in ((self.base, "confirm-base-validation"), (self.candidate, "confirm-candidate-validation")):
+            confirm = source["jobs"][final]
+            self.assertEqual(confirm["if"], "always()")
+            step = confirm["steps"][0]
+            env = {**os.environ, **dict.fromkeys(step["env"], "success")}
+            self.assertEqual(subprocess.run([BASH, "-c", step["run"]], env=env, capture_output=True).returncode, 0)
+            for key in step["env"]:
+                for status in ("failure", "skipped", "cancelled", "timed_out", ""):
+                    with self.subTest(key=key, status=status):
+                        self.assertNotEqual(subprocess.run([BASH, "-c", step["run"]], env={**env, key: status}, capture_output=True).returncode, 0)
+
+    def test_preflight_checks_are_visible_as_workflow_steps(self):
+        steps = self.base["jobs"]["preflight"]["steps"]
+        self.assertEqual([step["name"] for step in steps], [
+            "Check out selected ref",
+            "Set up Ruby for workflow YAML checks",
+            "Check workflow YAML syntax",
+            "Check approved workflow actions",
+            "Set up validation Python dependencies",
+            "Test platform-independent scripts",
+        ])
+        for step in (steps[2], steps[3], steps[5]):
+            self.assertEqual(step["shell"], "bash")
+            self.assertNotIn("if", step)
+            self.assertNotIn("continue-on-error", step)
+        self.assertEqual(steps[5]["run"].splitlines(), [
+            f"python3 -B -m unittest discover -s .github/scripts/tests/{suite} -p 'test_*.py'"
+            for suite in ("ci", "release", "version-guard")
+        ])
+
+    def test_adjacent_outputs_never_read_transitive_needs(self):
+        for path in WORKFLOWS.glob("*.yml"):
+            jobs = workflow(path.name).get("jobs", {})
+            for name, job in jobs.items():
+                needs = job.get("needs", [])
+                needs = [needs] if isinstance(needs, str) else needs
+                references = set(re.findall(r"needs\.([a-z0-9-]+)\.", json.dumps(job)))
+                self.assertLessEqual(references, set(needs), (path.name, name))
+        for source, terminal in ((self.base, "confirm-base-validation"), (self.candidate, "confirm-candidate-validation")):
+            output = triggers(source)["workflow_call"]["outputs"]
+            for platform in ("macos", "windows"):
+                for suffix in ("rust-attempt", "artifact-attempt"):
+                    key = f"{platform}-{suffix}"
+                    self.assertEqual(output[key]["value"], f"${{{{ jobs.{terminal}.outputs.{key} }}}}")
+
+        publish = workflow("publish-release.yml")["jobs"]
+        forwarded = ("macos-rust-attempt", "windows-rust-attempt",
+                     "macos-artifact-attempt", "windows-artifact-attempt")
+        for current, previous in (
+            ("verify-and-attest-release-assets", "validate-release-publication"),
+            ("prepare-and-publish-release", "verify-and-attest-release-assets"),
+            ("verify-published-release", "prepare-and-publish-release"),
+        ):
+            for key in forwarded:
+                self.assertEqual(publish[current]["outputs"][key],
+                                 f"${{{{ needs.{previous}.outputs.{key} }}}}")
+        for current, previous in (
+            ("prepare-and-publish-release", "verify-and-attest-release-assets"),
+            ("verify-published-release", "prepare-and-publish-release"),
+        ):
+            for key in ("artifact-attempt", "manifest_sha256", "release-content-artifact-attempt", "tag", "version"):
+                self.assertEqual(publish[current]["outputs"][key],
+                                 f"${{{{ needs.{previous}.outputs.{key} }}}}")
+        self.assertEqual(publish["generate-workflow-summary"]["needs"], "verify-published-release")
+
+    def test_common_validation_is_read_only_and_packages_do_not_rebuild(self):
+        for filename in ("validation.yml", "release-candidate-validation.yml", "rust-validation.yml", "build-and-validate-packages.yml"):
+            data = workflow(filename)
+            self.assertNotIn("write", data.get("permissions", {}).values())
+            for job in data["jobs"].values():
+                self.assertNotIn("write", job.get("permissions", {}).values())
+            text = (WORKFLOWS / filename).read_text(encoding="utf-8")
+            self.assertNotIn("secrets.", text)
+        package = (WORKFLOWS / "build-and-validate-packages.yml").read_text(encoding="utf-8")
+        for obsolete in ("RELEASE_MODE", "inputs.release", "cargo build", "pr-release-"):
+            self.assertNotIn(obsolete, package)
+        self.assertIn("validated-binaries-", package)
+        self.assertIn("rust_validation_steps.py consume", package)
+        self.assertIn("release/native", package)
+        # Fresh Package runners consume binaries, not the Rust Producer's Cargo cache.
+        # Fetch locked dependencies before the independent offline Source Installer build.
+        jobs = workflow("build-and-validate-packages.yml")["jobs"]
+        for platform in ("macos", "windows"):
+            with self.subTest(platform=platform):
+                steps = jobs[f"build-and-verify-{platform}-package"]["steps"]
+                fetch = [(index, step) for index, step in enumerate(steps)
+                         if "cargo fetch" in step.get("run", "")]
+                self.assertEqual(len(fetch), 1)
+                index, step = fetch[0]
+                self.assertEqual(step["working-directory"], "rust")
+                self.assertEqual(step["run"].strip(), "cargo fetch --locked")
+                self.assertNotIn("continue-on-error", step)
+                self.assertNotIn("if", step)
+                install_toolchain = next(i for i, item in enumerate(steps)
+                                         if "rustup toolchain install" in item.get("run", ""))
+                offline_e2e = next(i for i, item in enumerate(steps) if item.get("id") == "installed-e2e")
+                self.assertLess(install_toolchain, index)
+                self.assertLess(index, offline_e2e)
+
+    def test_publication_waits_for_candidate_and_reuses_verified_packages(self):
+        jobs = workflow("publish-release.yml")["jobs"]
+        chain = ("candidate-validation", "prepare-release-content", "create-release-tag", "validate-release-publication",
+                 "verify-and-attest-release-assets", "prepare-and-publish-release", "verify-published-release")
+        for previous, current in zip(chain, chain[1:]):
+            self.assertEqual(jobs[current]["needs"], previous)
+        self.assertNotIn("package-ci", jobs)
+        self.assertNotIn("rust-ci", jobs)
+        tag = jobs["create-release-tag"]
+        self.assertEqual(tag["permissions"], {"contents": "write"})
+        runs = "\n".join(step.get("run", "") for step in tag["steps"])
+        self.assertLess(runs.index("verify-content"), runs.index("release_tag_creation.py"))
+        verify = jobs["verify-and-attest-release-assets"]
+        verifiers = [(index, step) for index, step in enumerate(verify["steps"])
+                     if step.get("uses") == "./.github/actions/verify-release-package-checksums"]
+        self.assertEqual(len(verifiers), 2)
+        manifest_index = next(index for index, step in enumerate(verify["steps"])
+                              if "release_package.py checksums" in step.get("run", ""))
+        attest_index = next(index for index, step in enumerate(verify["steps"])
+                            if step.get("uses", "").startswith("actions/attest@"))
+        for (index, step), platform, key in zip(verifiers, ("macos-arm64", "windows-x64-msvc"), ("macos", "windows")):
+            attempt = "${{ needs.validate-release-publication.outputs." + key + "-artifact-attempt }}"
+            self.assertEqual(step["with"], {"platform": platform,
+                             "package-artifact": f"validated-packages-{platform}-attempt-{attempt}",
+                             "checksum-artifact": f"checksums-validated-packages-{platform}-attempt-{attempt}"})
+            self.assertNotIn("continue-on-error", step)
+            self.assertNotIn("if", step)
+            self.assertLess(index, manifest_index)
+        self.assertLess(manifest_index, attest_index)
+        self.assertFalse(any(" package --" in step.get("run", "") for step in verify["steps"]))
+
+    def test_summary_has_one_writer_and_only_terminal_dependency(self):
+        for filename, terminal, kind in (
+            ("branch-validation.yml", "base-validation", "branch"),
+            ("pr-release-validation.yml", "candidate-validation", "pr"),
+            ("publish-release.yml", "verify-published-release", "publish"),
+        ):
+            jobs = workflow(filename)["jobs"]
+            summary = jobs["generate-workflow-summary"]
+            self.assertEqual(summary["needs"], terminal)
+            self.assertEqual(summary["if"], "always()")
+            self.assertTrue(summary["continue-on-error"])
+            self.assertEqual(summary["permissions"], {"contents": "read", "actions": "read"})
+            writers = [step for job in jobs.values() for step in job.get("steps", [])
+                       if "-m workflow_summary" in step.get("run", "")]
+            self.assertEqual(writers, [summary["steps"][-1]])
+            self.assertEqual(writers[0]["run"], f"python3 -B -m workflow_summary {kind}")
+            self.assertEqual(writers[0]["working-directory"], ".github/scripts/ci")
+
+    def test_original_package_checksums_reject_changed_zip_and_incomplete_manifest(self):
+        action = parse_yaml((ROOT / ".github/actions/verify-release-package-checksums/action.yml").read_text(encoding="utf-8"))
+        command = action["runs"]["steps"][-1]["run"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script_dir = root / ".github/scripts/release"
+            script_dir.mkdir(parents=True)
+            shutil.copyfile(ROOT / ".github/scripts/release/release_package_integrity.py", script_dir / "release_package_integrity.py")
+            (root / "VERSION").write_bytes(b"1.2.3\n")
+            dist = root / "dist"
+            dist.mkdir()
+            for platform in ("macos-arm64", "windows-x64-msvc"):
+                archives = []
+                for host in ("codex", "claude"):
+                    archive = dist / f"agent-work-kit-v1.2.3-{host}-{platform}.zip"
+                    with zipfile.ZipFile(archive, "w") as stream:
+                        for name, data in (("data", "original"),
+                                           ("SHA256SUMS", f"{hashlib.sha256(b'original').hexdigest()}  data\n")):
+                            member = zipfile.ZipInfo(name)
+                            member.external_attr = (stat.S_IFREG | 0o644) << 16
+                            stream.writestr(member, data)
+                    archives.append(archive)
+                lines = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in archives]
+                manifest = dist / "SHA256SUMS.txt"
+                original_zip = archives[0].read_bytes()
+                for change in ("valid", "missing_manifest", "missing_host", "duplicate", "wrong_digest", "changed_zip"):
+                    with self.subTest(platform=platform, change=change):
+                        manifest.write_bytes("".join(lines).encode("ascii"))
+                        if change == "missing_manifest": manifest.unlink()
+                        elif change == "missing_host": manifest.write_bytes(lines[0].encode("ascii"))
+                        elif change == "duplicate": manifest.write_bytes("".join(lines + lines[:1]).encode("ascii"))
+                        elif change == "wrong_digest": manifest.write_bytes(("0" * 64 + "".join(lines)[64:]).encode("ascii"))
+                        elif change == "changed_zip":
+                            # Appending ZIP metadata preserves internal integrity but changes its original SHA256.
+                            with zipfile.ZipFile(archives[0], "a") as stream:
+                                stream.comment = b"changed after validation"
+                        completed = subprocess.run([BASH, "-e", "-c", command], cwd=root,
+                                                   env={**os.environ, "PLATFORM": platform}, capture_output=True, text=True)
+                        if change == "valid":
+                            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                        else:
+                            self.assertNotEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                        archives[0].write_bytes(original_zip)
 
 
 class GitHubInstructionsTests(unittest.TestCase):
@@ -253,11 +341,13 @@ class GitHubInstructionsTests(unittest.TestCase):
                 self.assertRegex(tag, r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
             self.assertEqual(1, len(re.findall(r"^# .+$", body, re.MULTILINE)))
             candidates[path.relative_to(github).as_posix()] = metadata
-        self.assertEqual({"actions/validation.md", "issues/github-issue-planning.md"}, set(candidates))
-        # Representative applicability cases: CI log/dispatch versus issue task planning.
+        self.assertEqual({"actions/validation.md", "actions/summary.md", "issues/github-issue-planning.md"},
+                         set(candidates))
         self.assertIn("Workflow", candidates["actions/validation.md"]["description"])
         self.assertIn("GitHub Issue", candidates["issues/github-issue-planning.md"]["description"])
         self.assertIn("branch-validation", candidates["actions/validation.md"]["metadata"]["tags"])
+        self.assertIn("GitHub Step Summary", candidates["actions/summary.md"]["description"])
+        self.assertIn("workflow-summary", candidates["actions/summary.md"]["metadata"]["tags"])
         self.assertIn("task-planning", candidates["issues/github-issue-planning.md"]["metadata"]["tags"])
 
 

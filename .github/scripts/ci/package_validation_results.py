@@ -8,19 +8,69 @@ import sys
 import time
 
 
+NATIVE_CORE_PHASE = "installer-core"
+CROSS_VOLUME_PASS = "[PASS] Cross-volume recovery"
+CROSS_VOLUME_SKIP_REASON = "No separate Home volume available."
+CROSS_VOLUME_SKIP = f"[SKIP] Cross-volume recovery: {CROSS_VOLUME_SKIP_REASON}"
+NATIVE_PLATFORMS = {"macOS": "macos-arm64", "Windows": "windows-x64-msvc"}
+
+
+def cross_volume_outcome(output):
+    """Only the explicit environment exception is allowed; no missing or duplicate result."""
+    lines = output.splitlines()
+    results = [line for line in lines if line.startswith("[SKIP]") or
+               line.startswith("[FAIL]") or line.startswith(CROSS_VOLUME_PASS) or
+               line.startswith("[PASS] Cross-volume")]
+    if results == [CROSS_VOLUME_PASS]:
+        return {"status": "passed"}
+    if results == [CROSS_VOLUME_SKIP]:
+        return {"status": "skipped", "reason": CROSS_VOLUME_SKIP_REASON}
+    return {"status": "unavailable", "reason": "Missing, duplicate or invalid native cross-volume result."}
+
+
+def validate_native_core_record(record, commit, run_id, attempt, platform):
+    if (not isinstance(record, dict) or record.get("phase") != NATIVE_CORE_PHASE or
+            record.get("commit") != commit or record.get("run_id") != run_id or
+            record.get("run_attempt") != attempt or record.get("platform") != platform or
+            type(record.get("exit_code")) is not int or record["exit_code"] != 0):
+        raise ValueError(f"Installer Core evidence is missing, failed or has invalid provenance: {platform}")
+    outcome = record.get("cross_volume_recovery")
+    if outcome not in ({"status": "passed"}, {"status": "skipped", "reason": CROSS_VOLUME_SKIP_REASON}):
+        raise ValueError(f"Invalid cross-volume recovery evidence: {platform}")
+    return outcome
+
+
 def run(directory, phase, command):
     if not command:
         raise ValueError("validation command is required")
     started = time.monotonic()
     code = 127
+    native = phase == NATIVE_CORE_PHASE
+    outcome = {"status": "unavailable", "reason": "Native command did not finish."}
+    platform = NATIVE_PLATFORMS.get(os.environ.get("RUNNER_OS"))
     try:
-        code = subprocess.run(command, check=False).returncode
+        if native:
+            # Keep the native command's combined diagnostic output and exit code.
+            # The protocol lines are ASCII on both platforms (including Windows PowerShell).
+            completed = subprocess.run(command, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            code = completed.returncode
+            sys.stdout.buffer.write(completed.stdout)
+            sys.stdout.buffer.flush()
+            outcome = cross_volume_outcome(completed.stdout.decode("utf-8", errors="replace"))
+            if code == 0 and (platform is None or outcome["status"] == "unavailable"):
+                print("Invalid Installer Core or cross-volume evidence", file=sys.stderr)
+                code = 1
+        else:
+            code = subprocess.run(command, check=False).returncode
     finally:
         data = {"phase": phase, "exit_code": code,
                 "duration_seconds": round(time.monotonic() - started, 3),
                 "commit": os.environ.get("GITHUB_SHA"),
                 "run_id": os.environ.get("GITHUB_RUN_ID"),
-                "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT")}
+                "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+                "platform": platform}
+        if native:
+            data.update(platform=platform, cross_volume_recovery=outcome)
         try:
             directory.mkdir(parents=True, exist_ok=True)
             (directory / f"{phase}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

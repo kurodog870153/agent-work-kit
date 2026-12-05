@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -117,7 +118,7 @@ def check_metadata_alignment(root, tag, published):
             raise ValueError(f"unpublished historical release metadata: {path.name}")
 
 
-def release_notes(root, repository, tag, expected_sha):
+def release_notes(root, repository, expected_sha):
     if not SHA.fullmatch(expected_sha):
         raise ValueError("expected SHA must be a full commit hash")
     if checked_git(root, "rev-parse", "HEAD") != expected_sha:
@@ -133,7 +134,7 @@ def release_notes(root, repository, tag, expected_sha):
     return baseline_tag, baseline_label, commits, notes
 
 
-def related_pulls(root, repository, tag, expected_sha, baseline_tag):
+def related_pulls(root, repository, expected_sha, baseline_tag):
     revision = f"{baseline_tag}..{expected_sha}" if baseline_tag else expected_sha
     commits = checked_git(root, "rev-list", revision).splitlines()
     commit_set = set(commits)
@@ -188,8 +189,8 @@ def prepare_content(root, repository, tag, expected_sha, title_file, notes_file,
     pages = api(f"repos/{repository}/releases?per_page=100", "--paginate", "--slurp")
     published = [item for page in pages for item in page if not item["draft"] and not item["prerelease"]]
     check_metadata_alignment(root, tag, published)
-    baseline_tag, baseline_label, commits, history = release_notes(root, repository, tag, expected_sha)
-    fields, sources = resolve(root, tag, related_pulls(root, repository, tag, expected_sha, baseline_tag))
+    baseline_tag, baseline_label, commits, history = release_notes(root, repository, expected_sha)
+    fields, sources = resolve(root, tag)
     generated = generate_release_content(repository, tag, baseline_tag, expected_sha)
     body = assemble_notes(fields["description"], generated, history)
     title_file.write_text(fields["title"] + "\n", encoding="utf-8")
@@ -244,9 +245,28 @@ def check_first_publish_attempt(repository, tag, expected_sha, run_id, run_attem
         raise ValueError(f"release tag {tag} is missing")
 
 
+def validate_candidate(root, repository, expected_sha, run_id, run_attempt, event_name, event):
+    from version_guard import candidate_context, baseline_version, validate_workspace
+    baseline = candidate_context(root, event_name, event, expected_sha)
+    version = validate_workspace(root, baseline_version(root, baseline))
+    tag = f"v{version}"
+    if event_name == "pull_request":
+        from release_version_availability import check_version_available
+        check_version_available(root, repository)
+        from release_content import preflight_sources
+        preflight_sources(root, repository, tag, event["pull_request"], baseline)
+    else:
+        check_first_publish_attempt(repository, tag, expected_sha, run_id, run_attempt)
+        pages = api(f"repos/{repository}/releases?per_page=100", "--paginate", "--slurp")
+        check_metadata_alignment(root, tag, [item for page in pages for item in page if not item["draft"] and not item["prerelease"]])
+        published_baseline(root, repository, baseline)
+        resolve(root, tag)
+    return {"tag": tag, "version": version, "commit": expected_sha, "baseline": baseline}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("identity", "published-identity", "immutable", "assets-draft", "assets-published", "notes", "verify-content", "first-attempt"))
+    parser.add_argument("action", choices=("candidate", "identity", "published-identity", "immutable", "assets-draft", "assets-published", "notes", "verify-content", "first-attempt"))
     parser.add_argument("--repository", required=True)
     parser.add_argument("--tag")
     parser.add_argument("--expected-sha")
@@ -260,7 +280,11 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3]
     try:
-        if args.action in ("identity", "published-identity"):
+        if args.action == "candidate":
+            event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+            print(json.dumps(validate_candidate(root, args.repository, args.expected_sha, args.run_id, args.run_attempt,
+                                                os.environ["GITHUB_EVENT_NAME"], event), sort_keys=True))
+        elif args.action in ("identity", "published-identity"):
             check_identity(root, args.repository, args.tag, args.expected_sha,
                            require_latest_main=args.action == "identity")
         elif args.action == "immutable":

@@ -14,7 +14,7 @@ import time
 import xml.etree.ElementTree as ET
 
 SCHEMA_VERSION = 1
-PHASES = ("compile", "test", "doc")
+PHASES = ("test", "doc")
 DOC_RESULT = re.compile(r"test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored")
 
 
@@ -82,7 +82,9 @@ def load_phase(directory, name):
         return {"phase": name, "status": "missing", "duration_seconds": None, "exit_code": None}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data["phase"] != name or data["duration_seconds"] < 0:
+        if (data["phase"] != name or type(data["duration_seconds"]) not in (int, float) or
+                not math.isfinite(data["duration_seconds"]) or data["duration_seconds"] < 0 or
+                type(data["exit_code"]) is not int):
             raise ValueError("invalid phase content")
         return {**data, "status": "passed" if data["exit_code"] == 0 else "failed"}
     except (ValueError, KeyError, TypeError) as error:
@@ -106,6 +108,16 @@ def parse_junit(path):
                     raise ValueError("invalid JUnit testcase")
                 outcome = "failed" if case.find("failure") is not None or case.find("error") is not None else "skipped" if case.find("skipped") is not None else "passed"
                 tests.append({"id": identifier, "duration_seconds": seconds, "outcome": outcome})
+        identifiers = [test["id"] for test in tests]
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("duplicate JUnit test identity")
+        for suite in root.iter("testsuite"):
+            cases = suite.findall("testcase")
+            statistics = {"tests": len(cases), "failures": sum(case.find("failure") is not None for case in cases),
+                          "errors": sum(case.find("error") is not None for case in cases),
+                          "skipped": sum(case.find("skipped") is not None for case in cases)}
+            if any(suite.get(key) is not None and int(suite.get(key)) != count for key, count in statistics.items()):
+                raise ValueError("JUnit suite count mismatch")
         if not tests:
             raise ValueError("JUnit report contains no tests")
         return tests, None

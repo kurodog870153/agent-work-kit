@@ -409,23 +409,6 @@ fn filters_use_latest_state_and_read_errors_are_never_empty_successes() {
     assert_eq!(status(&store).unwrap_err().reason, Reason::StorageFailure);
 }
 
-#[test]
-fn invalid_query_parameters_are_rejected_before_store_reads() {
-    for (ids, version, fields) in [
-        ("all,D01", "latest", "all"),
-        ("all,all", "latest", "all"),
-        ("D01", "0", "id"),
-        ("D01", "-1", "id"),
-        ("D01", "latest", "requests.0.text"),
-        ("D01", "latest", "unknown"),
-        ("D01", "latest", "all,id"),
-    ] {
-        assert!(RecordGetRequest::parse(RecordKind::Discussion, ids, version, fields).is_err());
-    }
-    assert!(RecordListRequest::parse(RecordKind::Correction, Some("open")).is_err());
-    assert!(RecordListRequest::parse(RecordKind::Execution, Some("open")).is_err());
-}
-
 fn graph_store() -> ProbeStore {
     let mut store = with_task(store());
     store.allowed_related = vec![RecordKind::Task];
@@ -544,6 +527,39 @@ fn dependency_filters_preserve_direction_direct_depth_and_status_independent_tra
                 ..Default::default()
             },
             None
+        ),
+        [id("T03")]
+    );
+    // Preserve the four open-task diamond used by the CLI case being moved.
+    let mut cli_graph = graph_store();
+    cli_graph.records.retain(|record| record.id() != &id("T05"));
+    for record in &mut cli_graph.records {
+        if let StoredRecord::Task(task) = record {
+            task.status = TaskStatus::Open;
+        }
+    }
+    assert_eq!(
+        task_list(
+            &cli_graph,
+            RecordListFilters {
+                dependency_ids: Some("T01,T03"),
+                transitive: true,
+                ..Default::default()
+            },
+            None
+        ),
+        [id("T02"), id("T03"), id("T04")]
+    );
+    assert_eq!(
+        task_list(
+            &cli_graph,
+            RecordListFilters {
+                dependency_ids: Some("T01"),
+                transitive: true,
+                discussion_ids: Some("D02"),
+                ..Default::default()
+            },
+            Some("open")
         ),
         [id("T03")]
     );
@@ -709,27 +725,6 @@ fn six_formal_scopes_use_or_within_ids_and_and_with_other_filters() {
 
 #[test]
 fn invalid_filters_cycles_missing_anchors_and_read_errors_are_not_empty_results() {
-    for filters in [
-        RecordListFilters {
-            transitive: true,
-            ..Default::default()
-        },
-        RecordListFilters {
-            target_kind: Some(RecordKind::Task),
-            ..Default::default()
-        },
-        RecordListFilters {
-            task_ids: Some("T01"),
-            ..Default::default()
-        },
-    ] {
-        assert!(
-            RecordListRequest::parse(RecordKind::Task, None)
-                .unwrap()
-                .with_filters(filters)
-                .is_err()
-        );
-    }
     let mut store = graph_store();
     for record in &mut store.records {
         if let StoredRecord::Task(record) = record

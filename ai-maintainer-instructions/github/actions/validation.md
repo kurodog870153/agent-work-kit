@@ -14,19 +14,21 @@ metadata:
 
 | Workflow | 觸發及責任 |
 | --- | --- |
-| branch-validation.yml | 僅 workflow_dispatch 手動選取分支；開發階段固定完整驗證，不依賴 PR、升版或 Release Metadata。 |
+| branch-validation.yml | 僅 workflow_dispatch 手動選取分支，呼叫共用 L01 Base Validation。 |
+| validation.yml | L01：Preflight → 雙平台 Rust Producer → 雙平台 Package Consumer → Strict Evidence Gate → Confirm Base。 |
+| release-candidate-validation.yml | L02：呼叫 L01 一次，再驗證 Candidate Version、Availability、Metadata／Content 與 Confirm Candidate。 |
 | pr-release-validation.yml | pull_request；保留合併前完整驗證及版本、發布內容等條件。 |
 | pr-release-credentials-validation.yml | 維持既有 PR Credentials 驗證。 |
-| publish-release.yml | 維持既有正式發布契約；非開發驗證入口。 |
+| publish-release.yml | L03：呼叫 L02 一次，完整通過後才建立 Tag，使用同 Run 已驗證 Package 發布。 |
 
 1. Branch 與 PR Validation 各自獨立，不新增跨 Workflow 跳過、結果重用或 PR 存在判斷機制。
 2. Branch 與 PR 重用共用 Preflight、Rust Validation、Package Validation、嚴格證據驗收與 Summary 呈現機制；不複製測試、建置或驗收邏輯。
-3. Branch Preflight 通過後，Rust 與 Package Validation 並行；兩者通過後執行嚴格證據驗收，所有必要 Job 與證據驗收成功才視為通過。最終 confirm Job 僅直接依賴嚴格證據驗收 Job，使用 always() 檢查其結果是否為 success；上游失敗或跳過時證據驗收不得執行成功。PR 與 Release 執行順序維持既有契約。
+3. 所有入口重用相同 L01；平台無關 Python Pure／Mock／Workflow 測試由 Preflight 每 Run 一次，Native Shell／Process／Filesystem 測試只在適用平台執行。Rust Windows/macOS 並行，Package 嚴格依賴 Rust Producer，不以 Release Mode 省略驗證。所有必要 Job 及證據成功才通過；Confirm 使用 always() 拒絕上游失敗、取消或必要 Skip。
 4. Branch 不執行 PR 專屬 Version Guard、Release Metadata、Credentials 或發布操作；不新增驗證範圍選項。
 5. Branch Validation 以 Ref 為群組，重新手動觸發時取消同一 Ref 的舊任務；PR Release Validation 與 PR Release Credentials Validation 各自以 PR Number 為群組，新的執行取消同一 PR、同一 Workflow 的舊任務。各 Workflow 使用獨立群組前綴，不互相取消，不影響其他 Ref 或 PR。
 6. Publish Release 維持既有 `cancel-in-progress: false` 與排程契約，不中止進行中的正式發布。
 
-7. Job 僅直接依賴必要的相鄰前置階段，保留真正的並行匯合（Branch 的 Rust／Package）；PR 與 Publish 依既有順序形成單一路徑。不得為取得傳遞性結果或 outputs 而新增跨階段 needs；必要的 producer Attempt 經相鄰 outputs／inputs 原值傳遞。最終 Summary Job 僅依賴 Confirm 或 Post-publish Verification，使用同 Run Jobs API 取得其他階段實際結果，缺失標示 Unavailable；維持 always()、唯讀權限及非 Gate 責任。
+7. Job 僅直接依賴必要的相鄰前置階段，同階段雙平台並行，必要跨階段依序串接；L02、L03 各只呼叫其直接下層一次。不得為取得傳遞性結果或 outputs 而新增跨階段 needs；必要的 producer Attempt 經相鄰 outputs／inputs 原值傳遞。最終 Summary Job 僅依賴 Confirm 或 Post-publish Verification，使用同 Run Jobs API 取得其他階段實際結果，缺失標示 Unavailable；維持 always()、唯讀權限及非 Gate 責任。
 
 8. Branch Validation 固定 Workflow 名稱為 `branch validation`，執行名稱使用 `branch validation: <branch name>`（`run-name: 'branch validation: ${{ github.ref_name }}'`），以辨識受驗分支。
 
@@ -37,20 +39,16 @@ metadata:
 3. 驗證失敗時讀取實際 Job Log，修正後重新觸發；僅依受驗 Commit SHA 的可追溯證據判斷完成。失敗、取消、跳過的必要 Job 或缺少證據不得視為通過。
 4. Branch Validation 不取代 PR 合併前驗證；無法觸發 Workflow 時須回報限制，不自行改用臨時 Push Workflow。新 workflow_dispatch 入口須先存在於預設分支；正式入口已由 PR #135 部署後，開發分支應在建立 PR 前執行正式驗證。
 5. 共用正式驗收證據及 Summary 契約；依實際用途命名 Artifact，保留仍適用的保存期限，驗證 Rust、已安裝 CLI、Package 及 Checksum 等證據與受驗 SHA 一致。不得為 Branch 另造驗收格式或放寬 PR／Release 驗收。
-6. 兩平台的 Package Workflow 採相同驗收順序：原生回歸與建置、套件及 Downloader 驗證、一般完整 Release E2E、報告及 Artifact。保留跨磁碟、交易復原、安裝鎖及 Release E2E 網路隔離。已安裝 Host 模擬必須在非安裝 CWD 使用實體 SKILL.md 注入的路徑，不以預傳 Runtime 路徑替代入口；不要求真實 Host 或非管理員專項測試。涉及 Host 功能感知或互動責任的需求，可依 [Skill 架構](../../skills/architecture.md) 第 7 節採可重現的具名 Host Simulation 驗收；記錄實際情境及 CLI／狀態證據，不以整體 Job 成功推定未執行情境通過，不新增真實 AI CI Gate。安裝鎖僅驗證同使用者互斥、正常／異常退出後重新取得及 SID／UID 輕量識別；不新增跨使用者隔離或目標鎖測試。
+6. 兩平台的 Package Workflow 採相同驗收順序：原生回歸、Producer 身分驗證、套件及 Downloader 驗證、一般完整 Release E2E、報告及 Artifact。保留跨磁碟、交易復原、安裝鎖及 Release E2E 網路隔離。已安裝 Host 模擬必須在非安裝 CWD 使用實體 SKILL.md 注入的路徑，不以預傳 Runtime 路徑替代入口；不要求真實 Host 或非管理員專項測試。涉及 Host 功能感知或互動責任的需求，可依 [Skill 架構](../../skills/architecture.md) 第 7 節採可重現的具名 Host Simulation 驗收；記錄實際情境及 CLI／狀態證據，不以整體 Job 成功推定未執行情境通過，不新增真實 AI CI Gate。安裝鎖僅驗證同使用者互斥、正常／異常退出後重新取得及 SID／UID 輕量識別；不新增跨使用者隔離或目標鎖測試。
 
-7. Installer prerequisite、Native Binary Build、Installer Core、Package Build/Integrity、Downloader E2E、Release Installation E2E、證據及 Artifact 依相同邏輯順序執行。Installer Core 重用同一 Package Job 已建置的 Work／Skill 原生 Binary；不另行建置或使用 Stub。獨立入口測試使用正式 ZIP，僅有完整替代覆蓋才能移除重複驗收。共用案例使用一致英文名稱及 [PASS]、[FAIL]、[SKIP]，預期拒絕須辨識其原因；非預期失敗保留診斷及非零 Exit Code，必要驗收不得以 SKIP 規避。
+7. Installer prerequisite、Validated Binary Consumer、Installer Core、Package Build/Integrity、Downloader E2E、Release Installation E2E、證據及 Artifact 依相同邏輯順序執行。Rust 每平台以 Clippy、Nextest（含完整編譯／Discovery／Execution）、Doc Tests 及一次 Work/Skill Release Build 驗證，不另跑 Check、Compile 或獨立 CLI Smoke。Producer 實際 Binary Simulation 成功後才交付 Binary；Package／Installer Core 重用原生受測產物，不另行建置或使用 Stub。Source Installer 的原生 Build 另行驗證並與正式封裝產物隔離。Package Runner 在離線隔離前於 Rust Workspace 使用 `cargo fetch --locked` 準備 Source Installer 依賴，不重建封裝用 Binary；實際 Source Build 仍於離線隔離中執行，依賴下載失敗不得跳過驗收。獨立入口測試使用正式 ZIP，僅有完整替代覆蓋才能移除重複驗收。共用案例使用一致英文名稱及 [PASS]、[FAIL]、[SKIP]，預期拒絕須辨識其原因；非預期失敗保留診斷及非零 Exit Code，必要驗收不得以 SKIP 規避；僅 Installer 跨 Volume／Drive 在 Runner 明確沒有獨立 Home 磁碟時依 [Installer 架構](../../release/installer-architecture.md) 允許環境相依 SKIP。Rust Workspace 無 Skip、Doc 無 Ignored，其他必要測試不得跳過。
 
-## 3. 驗收結果與 Summary
+## 3. 正式驗收與 Summary 邊界
 
-1. Branch、PR、Credentials、Publish 每次 Workflow Attempt 在可執行條件下各產生一份統一 Summary；內部共用 Workflow／Job 不各自輸出。共用呈現依入口責任選取適用資訊，省略不適用項目；不得替代既有嚴格驗收、重跑測試、改變正式 Gate、順序、觸發或 Concurrency。
-2. 優先呈現整體驗收結果、受驗 Ref／SHA、Run／Attempt 與實際可取得的執行時間；非平台專屬結果獨立呈現。Windows／macOS 使用相同驗收項目及資料結構橫向比較；Rust 階段、Workspace Test／Doc Test 統計、Package 主要階段、Codex／Claude 個別 Installed Host Simulation 與 Binary Host Simulation 分開呈現。明細留於證據；測試數量差異不新增 Gate。
-3. Branch 不顯示 PR／發布專屬驗收；PR 顯示版本及 Release Content／Metadata 驗證；Credentials 只顯示其自身檢查與適用執行資訊；Publish 顯示現有 Content、Tag、Asset、Attestation、Publication、Post-publish 等正式驗收結果。
-4. 狀態區分 Passed（實際成功）、Failed（實際失敗）、Skipped（適用但確定未執行）、Cancelled、Timed out、Unavailable（證據不足）；依實際 Step outcome／證據判定，不以 continue-on-error 後的 conclusion 或整個 Job 成功推定細部成功。缺失統計或耗時不推算為零；必要證據缺失仍不得正式驗收通過。
-5. 上游失敗或跳過仍盡可能彙整可取得的結果、錯誤摘要與 Job／Log 連結；個別 Artifact 缺失不阻斷其他資料呈現。Summary 不成為新必要 Gate，不能改寫正式結果；強制取消、Runner 中斷或平台異常不保證產生 Summary，不建立跨 Workflow 補償機制。
-6. 保留實際驗收階段耗時及可取得的 Runner OS／Architecture／Image、Rust／Cargo、Target 等資訊；Workflow 尚未結束時標示截至摘要產生的已經過時間，不以並行階段耗時加總為整體耗時。驗收及測試統計使用表格；僅跨平台耗時使用簡易 Markdown 長條圖及數值，區分缺失與零，不重複耗時表、不產生圓餅圖、圖檔或額外繪圖依賴。
-7. 不常態執行慢測試排序、Cargo Compile Timing、Process Cost Probes、Test Cost Investigation、歷史效能比較及退化警告。保留正式測試驗證、完整範圍、有效證據及失敗診斷。
-8. Credentials 維持 pull_request_target、既有 permissions 與 Token 隔離；不執行未受信任 PR 程式，不擴權，不輸出憑證、授權 Header 或敏感錯誤。共用呈現只能使用受信任 Workflow／基準版本程式。其他入口不得擴大非必要權限或改變發布安全契約。
+1. Branch、PR、Credentials、Publish 的 Summary 只呈現既有正式結果與可核實證據，依 [Summary 規範](summary.md) 選取來源與完成呈現。它不參與必要 Gate，也不改變驗證次序、觸發、Concurrency 或正式安全契約。
+2. Strict Gate 比對雙平台實際唯一 Test Identity、Count、Result、Digest 與 Doc 統計。必要失敗、資料缺失、身分不符或任一差異均拒絕，沒有固定測試清單、數量或差異白名單。
+3. Credentials 維持 pull_request_target、原有 permissions 與 Token 隔離；Secret 只供正式 Credentials Step。Summary 僅執行已核實的可信 Workflow 版本。
+4. 正式 CI 不常態執行慢測試排序、Cargo Compile Timing、Process Cost Probes、Test Cost Investigation、歷史效能比較或退化警告。
 
 ## 4. 驗收證據與功能導向命名
 
@@ -59,3 +57,11 @@ metadata:
 3. 執行程式、函式、CLI、目錄、Workflow／Job／Step、Artifact 與資料檔依實際功能命名。Python 檔案／函式採 snake_case，Workflow 檔名、Job ID、Artifact 採 kebab-case；避免無明確責任的命名與過時 perf／performance 名稱。平台 Artifact 識別統一 macos-arm64、windows-x64-msvc；Rust Target 可另存於證據。
 4. Artifact 名稱描述功能或資料用途，依必要性加入平台與 attempt-N 等區分；同步生產端、消費端、資料契約、測試、設定及現行規範，不保留無必要舊名稱、相容空殼或無使用者的資源。移除前檢查有效依賴，保留必要安全檢查、正式 Gate、測試及歷史紀錄。
 5. 新增或遷移有效測試須由正常驗證入口執行；驗收涵蓋適用資訊、六種狀態、部分證據缺失、重跑、圖表、唯一 writer 與安全邊界。以語意和可追溯實際證據驗收；模擬與真實發布分開記錄，不為驗收擅自觸發正式發布。
+
+## 5. Producer 與 Consumer 身分
+
+1. Rust Producer 在相同 Run 內記錄 Commit、Platform／Target、實際 Producer Attempt、Build Environment、Work/Skill SHA256 及 Binary Simulation 證據；受測前後檔案不得改變。Package 只能下載明確 Producer Artifact，缺失、錯誤來源或 Hash 不符時拒絕，不提供 fallback build。
+2. 封裝前 Binary、ZIP 中 Binary 與各 Host 實際安裝 Binary 必須與受測 SHA256 一致；同 Commit 不足以證明相同產物。Source Build 不以 CI Hash 代替其自身原生驗證，也不得覆蓋正式封裝輸入。
+3. Strict Evidence Gate 直接核對同 Run 的實際 Rust、Binary、ZIP／Checksum 與 Installed 證據；必要具名情境從受驗版本現行執行定義取得，不能由 Evidence 自述必要清單證明完整。JUnit／Doc／Phase 非空、唯一、統計一致、完整 scope、無必要 failed/skipped/ignored 才通過。沿用 Package Validation Artifact 的 Installer Core 結果，按實際 Package Producer Attempt 核對 Commit／Run／Platform／Exit Code、單一跨磁碟結果；只接受實際 Passed 或上述明確環境 SKIP，缺失、重複、其他 SKIP、失敗或來源錯誤拒絕。不新增 Job／Artifact。
+4. Artifact 名稱統一反映功能、平台及實際生產 Attempt；Package 不依 Branch／PR／Publish 分流。部分 Re-run 只接受同 Run／SHA 的有效原 Producer，經相鄰 outputs 原值傳遞 Attempt，不按 latest 任意選取或跨 Run 重用。
+5. Summary 讀取正式 Gate 與當次實際證據，呈現 Binary Identity、跨平台差異及 Installed Smoke；不自行創造成功、不顯示已移除階段，不新增獨立 Summary Artifact、平行驗收框架或永久 Test Registry。

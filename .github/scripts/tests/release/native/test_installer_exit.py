@@ -1,5 +1,4 @@
 """Regression checks for the public Installer final-message contract."""
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,8 +6,8 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(Path(__file__).resolve().parent / "common"))
+ROOT = Path(__file__).resolve().parents[5]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 from installer_console import PROMPT, interactive_environment, run_console
 
 

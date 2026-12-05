@@ -1,6 +1,5 @@
 """Release content source and pre-tag gate tests."""
 
-import json
 import subprocess
 import sys
 import tempfile
@@ -73,7 +72,6 @@ class ReleaseContentTests(unittest.TestCase):
                      patch("version_guard.checked_project_version", return_value=tag.removeprefix("v")), \
                      patch("release_publication_checks.api", return_value=[[{"tag_name": baseline, "draft": False, "prerelease": False}]]), \
                      patch("release_publication_checks.release_notes", return_value=(baseline, baseline, list(commits), history)), \
-                     patch("release_publication_checks.related_pulls", return_value=[]), \
                      patch("release_publication_checks.generate_release_content", return_value="## What's Changed\n\n**Full Changelog**: link"):
                     prepare_content(root, "owner/repo", tag, sha, title, notes, manifest)
                 body = notes.read_text(encoding="utf-8")
@@ -98,7 +96,6 @@ class ReleaseContentTests(unittest.TestCase):
                  patch("version_guard.checked_project_version", return_value="2.3.3"), \
                  patch("release_publication_checks.api", return_value=[[{"tag_name": "v2.3.0", "draft": False, "prerelease": False}]]), \
                  patch("release_publication_checks.release_notes", return_value=("v2.3.0", "v2.3.0", ["Change A", "Change B", "Change C"], history)), \
-                 patch("release_publication_checks.related_pulls", return_value=[]), \
                  patch("release_publication_checks.generate_release_content", return_value="## What's Changed\n\n**Full Changelog**: link"):
                 prepare_content(root, "owner/repo", tag, sha, title, notes, manifest)
             body = notes.read_text(encoding="utf-8")
@@ -116,7 +113,7 @@ class ReleaseContentTests(unittest.TestCase):
             folder.mkdir(parents=True)
             path = folder / "v1.2.3.md"
             path.write_text("---\ntitle: v1.2.3 — Multi-host packaging\n---\n\n## Overview\n\nUnified packaging.\n", encoding="utf-8")
-            fields, sources = resolve(root, "v1.2.3", [self.pull()])
+            fields, sources = resolve(root, "v1.2.3")
             self.assertEqual(fields["title"], "v1.2.3 — Multi-host packaging")
             self.assertIn("Overview", fields["description"])
             self.assertIn("v1.2.3.md", sources["title"])
@@ -124,24 +121,27 @@ class ReleaseContentTests(unittest.TestCase):
                 with self.subTest(partial=partial):
                     path.write_text(partial, encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "requires both Title and Description"):
-                        resolve(root, "v1.2.3", [self.pull()])
+                        resolve(root, "v1.2.3")
 
-    def test_pr_can_still_declare_one_field_without_metadata(self):
-        pull = self.pull(body="## Release Title\n\nv1.2.3 — Multi-host packaging")
-        fields, sources = resolve(Path("/missing"), "v1.2.3", [pull])
-        self.assertEqual(fields["title"], "v1.2.3 — Multi-host packaging")
-        self.assertEqual(fields["description"], "Multi-host packaging")
-        self.assertEqual(sources["description"], "PR #3 fallback")
+    def test_pr_cannot_replace_missing_metadata(self):
+        body = "## Release Title\n\nv1.2.3 — Multi-host packaging\n\n## Release Description\n\nUnified packaging."
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pull = dict(self.pull(body=body), base={"ref": "main"})
+            with patch("release_publication_checks.api", return_value=[[]]), \
+                 patch("release_publication_checks.checked_git", return_value="a" * 40), \
+                 patch("release_publication_checks.published_baseline", return_value=(None, "initial", "revision")), \
+                 patch("release_publication_checks.related_pulls", return_value=[]), \
+                 self.assertRaisesRegex(ValueError, "committed metadata"):
+                preflight_sources(root, "owner/repo", "v1.2.3", pull, "base")
 
-    def test_checked_in_metadata_covers_published_range(self):
+    def test_checked_in_metadata_matches_current_release(self):
         root = Path(__file__).resolve().parents[4]
-        fields, sources = resolve(root, "v2.2.4", [])
-        self.assertEqual(fields["title"], "v2.2.4 — Structured Release Notes and Reliable Publication")
-        for detail in ("metadata", "permission", "pull request", "retries"):
-            self.assertIn(detail, fields["description"].lower())
-        self.assertEqual(Path(sources["title"]).parts, (".github", "release-metadata", "v2.2.4.md"))
-        self.assertFalse((root / ".github/release-metadata/v2.2.1.md").exists())
-        self.assertFalse((root / ".github/release-metadata/v2.2.3.md").exists())
+        tag = "v" + (root / "VERSION").read_text(encoding="ascii").strip()
+        fields, sources = resolve(root, tag)
+        self.assertTrue(fields["title"].startswith(tag + " — "))
+        self.assertTrue(fields["description"].strip())
+        self.assertEqual(Path(sources["title"]), Path(".github/release-metadata") / f"{tag}.md")
 
     def test_metadata_and_pr_titles_must_match_current_tag(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -151,25 +151,29 @@ class ReleaseContentTests(unittest.TestCase):
             (folder / "v1.2.3.md").write_text(
                 "---\ntitle: v1.2.4 — Multi-host packaging\n---\n\nUnified packaging.\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "must start"):
-                resolve(root, "v1.2.3", [])
+                resolve(root, "v1.2.3")
         with self.assertRaisesRegex(ValueError, "must start"):
-            resolve(Path("/missing"), "v1.2.3", [self.pull(body="## Release Title\n\nv1.2.4 — Multi-host packaging")])
+            declarations("## Release Title\n\nv1.2.4 — Multi-host packaging", "v1.2.3")
 
     def test_explicit_pr_declarations_and_conflicts(self):
         body = "## Release Title\n\nv1.2.3 — Multi-host packaging\n\n## Release Description\n\n## Overview\n\nUnified packaging."
-        fields, sources = resolve(Path("/missing"), "v1.2.3", [self.pull(body=body), self.pull(4, body=body)])
-        self.assertEqual(fields["title"], "v1.2.3 — Multi-host packaging")
-        self.assertEqual(sources["title"], "PR #3")
-        with self.assertRaisesRegex(ValueError, "conflicting"):
-            resolve(Path("/missing"), "v1.2.3", [self.pull(body=body), self.pull(4, body=body.replace("Multi-host", "Other"))])
+        for pulls in ([self.pull(body=body)], [self.pull(body=body), self.pull(4, body=body)],
+                      [self.pull(body=body), self.pull(4, body=body.replace("Multi-host", "Other"))]):
+            with self.subTest(pulls=len(pulls)), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                current = dict(self.pull(5, body=body), base={"ref": "main"})
+                with patch("release_publication_checks.api", return_value=[[]]), \
+                     patch("release_publication_checks.checked_git", return_value="a" * 40), \
+                     patch("release_publication_checks.published_baseline", return_value=(None, "initial", "revision")), \
+                     patch("release_publication_checks.related_pulls", return_value=pulls), \
+                     self.assertRaisesRegex(ValueError, "committed metadata"):
+                    preflight_sources(root, "owner/repo", "v1.2.3", current, "base")
         with self.assertRaisesRegex(ValueError, "duplicate"):
             declarations("## Release Title\nv1.2.3 — One\n## Release Title\nv1.2.3 — Two", "v1.2.3")
 
     def test_ambiguous_and_invalid_sources_fail_closed(self):
-        with self.assertRaisesRegex(ValueError, "found 0 PRs"):
-            resolve(Path("/missing"), "v1.2.3", [])
-        with self.assertRaisesRegex(ValueError, "found 2 PRs"):
-            resolve(Path("/missing"), "v1.2.3", [self.pull(), self.pull(4)])
+        with self.assertRaisesRegex(ValueError, "committed metadata"):
+            resolve(Path("/missing"), "v1.2.3")
         for title in ("v1.2.3", "v1.2.3 — v1.2.3", "v1.2.3 Multi-host", "v1.2.4 — Multi-host", "Multi-host packaging", "v1.2.3 — Merge pull request #3", "v1.2.3 — Changes", "v1.2.3 — Fix", "  "):
             with self.subTest(title=title), self.assertRaises(ValueError):
                 valid_title(title, "v1.2.3")
@@ -195,12 +199,11 @@ class ReleaseContentTests(unittest.TestCase):
                  patch("release_publication_checks.api", return_value=[[{"tag_name": "v1.2.2", "draft": False, "prerelease": False}]]), \
                  patch("release_publication_checks.published_baseline", return_value=("v1.2.2", "baseline", "revision")) as baseline, \
                  patch("release_publication_checks.related_pulls", return_value=[previous]):
-                with self.assertRaisesRegex(ValueError, "Release title needs metadata or an unambiguous merged PR; found 2 PRs"):
+                with self.assertRaisesRegex(ValueError, "committed metadata"):
                     preflight_sources(root, "owner/repo", "v1.2.3", current, "refs/remotes/origin/main")
                 declared = dict(current, body="## Release Title\n\nv1.2.3 — Reliable publication checks\n\n## Release Description\n\nValidate release sources in PR checks.")
-                fields, sources = preflight_sources(root, "owner/repo", "v1.2.3", declared, "refs/remotes/origin/main")
-                self.assertEqual(fields["title"], "v1.2.3 — Reliable publication checks")
-                self.assertEqual(sources["title"], "PR #4")
+                with self.assertRaisesRegex(ValueError, "committed metadata"):
+                    preflight_sources(root, "owner/repo", "v1.2.3", declared, "refs/remotes/origin/main")
                 baseline.assert_called_with(root, "owner/repo", "a" * 40)
                 folder = root / ".github/release-metadata"
                 folder.mkdir(parents=True)
@@ -208,6 +211,9 @@ class ReleaseContentTests(unittest.TestCase):
                 fields, sources = preflight_sources(root, "owner/repo", "v1.2.3", current, "refs/remotes/origin/main")
                 self.assertEqual(fields["title"], "v1.2.3 — Reliable publication checks")
                 self.assertIn("v1.2.3.md", sources["title"])
+                with patch("release_publication_checks.related_pulls", return_value=[current]), \
+                     self.assertRaisesRegex(ValueError, "already included"):
+                    preflight_sources(root, "owner/repo", "v1.2.3", current, "refs/remotes/origin/main")
 
     def test_pr_preflight_rejects_unpublished_historical_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -226,12 +232,15 @@ class ReleaseContentTests(unittest.TestCase):
         sha = "a" * 40
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            folder = root / ".github/release-metadata"
+            folder.mkdir(parents=True)
+            (folder / "v1.2.3.md").write_text("---\ntitle: v1.2.3 — Multi-host packaging\n---\n\nUnified packaging.\n", encoding="utf-8")
             title, notes, manifest = (root / name for name in ("title.txt", "notes.md", "manifest.json"))
             with patch("release_publication_checks.checked_git", return_value=sha), \
                  patch("version_guard.checked_project_version", return_value="1.2.3"), \
                  patch("release_publication_checks.api", return_value=[[{"tag_name": "v1.2.2", "draft": False, "prerelease": False}]]), \
                  patch("release_publication_checks.release_notes", return_value=("v1.2.2", "v1.2.2 (sha)", ["one"], "Changes since v1.2.2\n\n- one\n")), \
-                 patch("release_publication_checks.related_pulls", return_value=[self.pull()]), \
+                 patch("release_publication_checks.related_pulls", side_effect=AssertionError("publication must not query PR fallback")), \
                  patch("release_publication_checks.generate_release_content", return_value="## What's Changed\n\n- Fix\n\n**Full Changelog**: link"):
                 prepare_content(root, "owner/repo", "v1.2.3", sha, title, notes, manifest)
             self.assertEqual(title.read_text(encoding="utf-8"), "v1.2.3 — Multi-host packaging\n")
@@ -257,7 +266,7 @@ class ReleaseContentTests(unittest.TestCase):
         unrelated = dict(self.pull(6), merged_at="2026-01-01", base={"ref": "main"}, merge_commit_sha="b" * 40)
         with patch("release_publication_checks.checked_git", return_value=sha), \
              patch("release_publication_checks.api", return_value=[[main, other, unmerged, unrelated, main]]) as api:
-            self.assertEqual(related_pulls(Path("."), "owner/repo", "v1.2.3", sha, "v1.2.2"), [main])
+            self.assertEqual(related_pulls(Path("."), "owner/repo", sha, "v1.2.2"), [main])
             self.assertIn(sha, api.call_args.args[0])
 
     def test_merge_strategies_require_result_commit_in_range(self):
@@ -266,7 +275,7 @@ class ReleaseContentTests(unittest.TestCase):
                  for number, sha in enumerate(commits, 1)]
         with patch("release_publication_checks.checked_git", return_value="\n".join(commits)), \
              patch("release_publication_checks.api", return_value=[pulls]):
-            self.assertEqual(related_pulls(Path("."), "owner/repo", "v1.2.3", commits[-1], "v1.2.2"), pulls)
+            self.assertEqual(related_pulls(Path("."), "owner/repo", commits[-1], "v1.2.2"), pulls)
 
     def test_notes_require_unique_generated_sections_and_history(self):
         summary = "## Overview\n\nA summary."
@@ -296,15 +305,14 @@ class ReleaseContentTests(unittest.TestCase):
                       patch("version_guard.checked_project_version", return_value="1.2.3"),
                       patch("release_publication_checks.release_notes", return_value=("v1.2.2", "baseline", ["one"], "Changes since baseline\n\n- one\n")),
                       patch("release_publication_checks.api", return_value=[[{"tag_name": "v1.2.2", "draft": False, "prerelease": False}]]))
-            for content, pulls, error in (("---\ntitle: v1.2.3 — Broken\n---\n", [self.pull()], "requires both"),
-                                          ("---\ntitle: v1.2.4 — Wrong version\n---\n\nSummary.\n", [self.pull()], "must start"),
-                                          (None, [self.pull(), self.pull(4)], "found 2 PRs")):
+            for content, error in (("---\ntitle: v1.2.3 — Broken\n---\n", "requires both"),
+                                   ("---\ntitle: v1.2.4 — Wrong version\n---\n\nSummary.\n", "must start"),
+                                   (None, "committed metadata")):
                 if content is None:
                     metadata_file.unlink(missing_ok=True)
                 else:
                     metadata_file.write_text(content, encoding="utf-8")
                 with common[0], common[1], common[2], common[3], \
-                     patch("release_publication_checks.related_pulls", return_value=pulls), \
                      self.assertRaisesRegex(ValueError, error):
                     prepare_content(root, "owner/repo", "v1.2.3", sha, title, notes, manifest)
                 self.assertFalse(any(path.exists() for path in (title, notes, manifest)))

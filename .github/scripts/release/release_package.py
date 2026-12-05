@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -13,6 +14,8 @@ import zipfile
 from pathlib import Path
 
 from release_package_integrity import create_manifest, verify_tree, verify_zip
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from rust_validation_steps import consume_binaries
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "version-guard"))
 from version_guard import checked_project_version
@@ -98,10 +101,16 @@ def copy_asset(repository, stage, source, destination):
     shutil.copyfile(source_path, target_path)
 
 
-def build_package(repository, output, platform, work_binary, skill_binary, commit, tested_environment, host):
+def build_package(repository, output, platform, work_binary, skill_binary, commit, tested_environment, host, identity):
     if host not in HOSTS:
         raise ValueError("invalid package Host")
     config = PLATFORMS[platform]
+    if (identity.get("commit") != commit or identity.get("platform") != platform or
+            identity.get("target") != config["target"]):
+        raise ValueError("package binary provenance mismatch")
+    for name, source in (("work", work_binary), ("skill", skill_binary)):
+        if source.is_symlink() or not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != identity["sha256"].get(name):
+            raise ValueError(f"package binary digest mismatch: {name}")
     required = ("runner_label", "runner_os", "cpu_architecture", "runner_image_name",
                 "runner_image_version", "os_name", "os_version", "os_build")
     if any(not tested_environment.get(field) for field in required):
@@ -170,6 +179,10 @@ def build_package(repository, output, platform, work_binary, skill_binary, commi
                 zip_info.compress_type = zipfile.ZIP_DEFLATED
                 archive.writestr(zip_info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     verify_zip(target)
+    with zipfile.ZipFile(target) as archive:
+        for name, member in zip(("work", "skill"), config["binaries"]):
+            if hashlib.sha256(archive.read(member)).hexdigest() != identity["sha256"][name]:
+                raise ValueError(f"ZIP binary digest mismatch: {name}")
     return target
 
 
@@ -230,6 +243,7 @@ def main():
     parser.add_argument("--work-binary", type=Path)
     parser.add_argument("--skill-binary", type=Path)
     parser.add_argument("--commit")
+    parser.add_argument("--binary-identity", type=Path)
     parser.add_argument("--runner-os")
     parser.add_argument("--runner-label")
     parser.add_argument("--runner-arch")
@@ -241,6 +255,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "package":
+            if not args.binary_identity:
+                parser.error("package requires validated binary identity")
+            identity = consume_binaries(args.binary_identity.parent, args.platform, args.commit,
+                                        os.environ["GITHUB_RUN_ID"], os.environ["BINARY_PRODUCER_ATTEMPT"])
             if not all((args.platform, args.host, args.work_binary, args.skill_binary, args.commit, args.runner_label, args.runner_os, args.runner_arch,
                         args.runner_image, args.runner_image_version, args.os_name, args.os_version, args.os_build)):
                 parser.error("package requires Host, platform, Work and Skill binaries, commit and all tested environment fields")
@@ -254,7 +272,7 @@ def main():
                 "os_version": args.os_version,
                 "os_build": args.os_build,
             }
-            result = build_package(args.repository, args.output, args.platform, args.work_binary, args.skill_binary, args.commit, tested_environment, args.host)
+            result = build_package(args.repository, args.output, args.platform, args.work_binary, args.skill_binary, args.commit, tested_environment, args.host, identity)
         elif args.action == "downloaders":
             result = build_downloaders(args.repository, args.output)
         else:

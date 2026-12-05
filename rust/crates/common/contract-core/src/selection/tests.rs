@@ -100,6 +100,11 @@ fn empty_and_missing_matches_stay_empty_and_collections_are_independent() {
         criterion_id: "last".into(),
         verdict: "passed".into(),
     }];
+    assert!(
+        selected["conclusions"]
+            .select(&records, |item| Some(&item.criterion_id))
+            .is_empty()
+    );
     assert_eq!(
         selected["items"]
             .select(&records, |item| Some(&item.criterion_id))

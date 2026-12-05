@@ -269,6 +269,7 @@ fn identifiers_are_restricted_to_stable_characters() {
         Err(ModelError::InvalidId(_))
     ));
     assert!(RecordId::parse("../escape").is_err());
+    assert!(RecordId::try_from("a b".to_owned()).is_err());
 }
 
 #[test]
@@ -334,10 +335,43 @@ fn required_text_rejects_blank_values() {
 }
 
 #[test]
-fn deserialising_an_invalid_id_fails() {
-    assert!(serde_json_free_parse("a b").is_err());
+fn invalid_query_parameters_are_rejected_by_the_model() {
+    for (ids, version, fields) in [
+        ("all,D01", "latest", "all"),
+        ("all,all", "latest", "all"),
+        ("D01", "0", "id"),
+        ("D01", "-1", "id"),
+        ("D01", "latest", "requests.0.text"),
+        ("D01", "latest", "unknown"),
+        ("D01", "latest", "all,id"),
+    ] {
+        assert!(RecordGetRequest::parse(RecordKind::Discussion, ids, version, fields).is_err());
+    }
+    assert!(RecordListRequest::parse(RecordKind::Correction, Some("open")).is_err());
+    assert!(RecordListRequest::parse(RecordKind::Execution, Some("open")).is_err());
 }
 
-fn serde_json_free_parse(value: &str) -> Result<RecordId, ModelError> {
-    RecordId::try_from(value.to_owned())
+#[test]
+fn invalid_record_filters_are_rejected_by_the_model() {
+    for filters in [
+        RecordListFilters {
+            transitive: true,
+            ..Default::default()
+        },
+        RecordListFilters {
+            target_kind: Some(RecordKind::Task),
+            ..Default::default()
+        },
+        RecordListFilters {
+            task_ids: Some("T01"),
+            ..Default::default()
+        },
+    ] {
+        assert!(
+            RecordListRequest::parse(RecordKind::Task, None)
+                .unwrap()
+                .with_filters(filters)
+                .is_err()
+        );
+    }
 }

@@ -138,6 +138,16 @@ def verify_zip(path):
         return entries
 
 
+def verify_binary_identity(archive_path, identity):
+    verify_zip(archive_path)
+    suffix = ".exe" if identity["platform"] == "windows-x64-msvc" else ""
+    with zipfile.ZipFile(archive_path) as archive:
+        for name in ("work", "skill"):
+            with archive.open(f"bin/{name}{suffix}") as stream:
+                if file_hash(stream) != identity["sha256"][name]:
+                    raise ValueError(f"ZIP differs from validated {name} binary")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("create", "verify-tree", "verify-zip"))

@@ -105,10 +105,7 @@ fn dto(nodes: &[&str]) -> RequestDto {
 }
 
 #[test]
-fn unknown_request_fields_and_wrong_schemas_are_rejected() {
-    assert!(
-        serde_json::from_str::<RequestDto>(r#"{"schema":"x","selections":[],"extra":1}"#).is_err()
-    );
+fn wrong_request_schemas_are_rejected_by_the_flow() {
     let mut wrong = dto(&[""]);
     wrong.schema = "other".to_owned();
     assert_eq!(
@@ -131,17 +128,6 @@ fn use_cases_report_children_sources_switches_and_validation() {
     let resolved = resolve(&store, dto(&["task"])).unwrap();
     assert_eq!(resolved.sources.len(), 3);
     assert_eq!(resolved.sources[0].kind, "bootstrap");
-
-    let switched = switch(&store, dto(&["task"]), dto(&["execute"])).unwrap();
-    assert_eq!(
-        switched.added,
-        ["skill(work):instructions/execute/instructions.md"]
-    );
-    assert_eq!(
-        switched.dropped,
-        ["skill(work):instructions/task/instructions.md"]
-    );
-    assert_eq!(switched.reused.len(), 2);
 
     let report = validate(&store).unwrap();
     assert!(report.valid, "{:?}", report.failures);

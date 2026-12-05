@@ -222,7 +222,7 @@ pass 'State serialization'
 
 # Failure injection: each stage fails, the previous installation stays intact.
 capture_snapshot 'Rollback baseline' "$scratch"; before="$snapshot_value"
-for stage in prepare apply-work-moved apply-work apply-shared apply-bin apply-host-work-moved apply-host-work apply-host-tooling verify; do
+for stage in prepare apply-work-moved apply-work apply-shared apply-bin apply-host-work-moved apply-host-work apply-host-tooling verify commit; do
     INSTALLER_TEST_FAILURE="$stage" reject_install "Rollback $stage" "injected failure at $stage" --instructions-dir "$globaldir"
     assert_snapshot "Rollback $stage" "$before"
     [[ ! -e "$cli/.agent-work-kit-txn" ]] || fail "failure at $stage left transaction resources"
@@ -243,18 +243,40 @@ cp -- "$scratch/global.src" "$root/instructions/global-instructions.md"
 run --instructions-dir "$globaldir" || fail 'restore Global Instructions'
 pass 'Transaction rollback'
 # Crash then recovery on the next run (crash before the commit marker restores; after it completes).
+capture_snapshot 'Crash baseline' "$scratch"; crash_before="$snapshot_value"
 for stage in apply-work apply-bin apply-host-work apply-host-tooling verify commit; do
     status=0
     INSTALLER_TEST_CRASH="$stage" run --instructions-dir "$globaldir" || status=$?
     [[ "$status" -eq 97 ]] || fail "crash injection $stage (expected 97, actual $status)"
     run --instructions-dir "$globaldir" || { cat "$scratch/out"; fail "recovery after $stage"; }
     [[ ! -e "$cli/.agent-work-kit-txn" ]] || fail "transaction left after $stage"
+    assert_snapshot "Recovery $stage" "$crash_before"
 done
 status=0
 INSTALLER_TEST_CRASH=after-commit run --instructions-dir "$globaldir" || status=$?
 [[ "$status" -eq 97 ]] || fail "crash after commit (expected 97, actual $status)"
 run --instructions-dir "$globaldir" || fail 'recovery after commit'
 [[ -f "$cli/install-state.json" && ! -e "$cli/.agent-work-kit-txn" ]] || fail 'commit recovery'
+assert_snapshot 'Recovery after commit' "$crash_before"
+# A changed source distinguishes completed-new recovery from restoring old bytes.
+cp -- "$root/instructions/global-instructions.md" "$scratch/crash-global.old" || fail 'save crash source'
+printf '\n# committed crash update\n' >> "$root/instructions/global-instructions.md" || fail 'change crash source'
+cp -- "$root/instructions/global-instructions.md" "$scratch/crash-global.new" || fail 'save new crash source'
+run --instructions-dir "$globaldir" || fail 'publish expected new crash state'
+capture_snapshot 'Expected new crash state' "$scratch"; crash_new="$snapshot_value"
+[[ "$crash_new" != "$crash_before" ]] || fail 'changed source did not change installed state'
+cp -- "$scratch/crash-global.old" "$root/instructions/global-instructions.md"
+run --instructions-dir "$globaldir" || fail 'restore old crash baseline'
+assert_snapshot 'Old crash baseline' "$crash_before"
+cp -- "$scratch/crash-global.new" "$root/instructions/global-instructions.md"
+status=0
+INSTALLER_TEST_CRASH=after-commit run --instructions-dir "$globaldir" || status=$?
+[[ "$status" == 97 ]] || fail 'changed-source commit interruption was not injected'
+run --instructions-dir "$globaldir" || fail 'recover changed committed state'
+assert_snapshot 'Changed committed crash recovery' "$crash_new"
+cp -- "$scratch/crash-global.old" "$root/instructions/global-instructions.md"
+run --instructions-dir "$globaldir" || fail 'restore source after committed crash'
+assert_snapshot 'Restored old state after committed crash' "$crash_before"
 pass 'Transaction crash recovery'
 
 # Reject a legacy entry and missing or modified physical entries.
@@ -302,7 +324,7 @@ temp_base="$(cd -- "${TMPDIR:-/private/tmp}" && pwd -P)" || fail 'cross-volume t
 install_device="$(stat -f %d "$scratch")" || fail 'cross-volume install device'
 temp_device="$(stat -f %d "$temp_base")" || fail 'cross-volume Home device'
 if [[ "$install_device" == "$temp_device" ]]; then
-    printf '[SKIP] macOS cross-volume recovery\nReason: No separate temporary Home volume available.\n'
+    printf '[SKIP] Cross-volume recovery: No separate Home volume available.\n'
 else
     cross_home="$(mktemp -d "$temp_base/agent-work-kit-cross-volume.XXXXXXXX")" || fail 'cross-volume Home creation'
     cross_global="$cross_home/.codex"
@@ -334,6 +356,6 @@ else
     HOME="$cross_home" run --global-instructions yes --instructions-dir "$cross_global" || fail 'cross-volume Global recovery'
     cmp -s "$global_source" "$cross_global/AGENTS.md" || fail 'cross-volume Global update not published'
     [[ ! -e "$cli/.agent-work-kit-txn" && ! -e "$cross_global/AGENTS.md.agent-work-kit-tmp" ]] || fail 'cross-volume recovery left transaction resources'
-    pass 'macOS cross-volume recovery'
+    pass 'Cross-volume recovery'
 fi
 printf 'Installer core tests passed.\n'
