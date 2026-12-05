@@ -374,7 +374,7 @@ fn the_declared_request_contract_matches_the_serde_type() {
 }
 
 #[test]
-fn the_scaffold_names_the_required_fields_and_parses_as_the_request_type() {
+fn the_scaffold_names_the_required_request_fields() {
     let registry = registry().unwrap();
     let data = query::scaffold_query(&registry, RESOLVE_REQUEST, &[]).unwrap();
     let ContractValue::Object(object) = &data.scaffold else {
@@ -441,9 +441,12 @@ fn serialized_keys<T: serde::Serialize>(value: &T) -> Vec<String> {
 }
 
 #[test]
-fn model_envelope_preserves_the_public_skill_wire_shape() {
+fn model_serde_preserves_the_public_skill_wire_shape() {
     use skill_model::{Envelope, ErrorData, Reason};
 
+    assert!(
+        serde_json::from_str::<RequestDto>(r#"{"schema":"x","selections":[],"extra":1}"#).is_err()
+    );
     let ok = Envelope::Ok { data: "ready" };
     assert_eq!(
         serde_json::to_string(&ok).unwrap(),

@@ -1,6 +1,5 @@
 """Tests for retrying unpublished release drafts."""
 
-import subprocess
 import sys
 import tempfile
 import unittest

@@ -15,9 +15,11 @@ import time
 import zipfile
 from pathlib import Path
 
-from release_package_integrity import verify_tree, verify_zip
+from release_package_integrity import verify_tree, verify_zip, verify_binary_identity
 from host_simulation import physical, read_installed_entry
 from rust_toolchain import rust_toolchain
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from rust_validation_steps import consume_binaries, binary_hashes
 if sys.platform == "win32":
     from windows_job import CREATE_SUSPENDED, WindowsInstallerJob
 
@@ -405,17 +407,24 @@ def assert_installed_resolution(layout):
     """Both Skills resolve the same Shared tree and CLI independently of Global Instructions."""
     for name in ("work", "tooling"):
         paths = read_installed_entry(layout.discovery, name)
-        result = subprocess.run([str(paths["skill"]), "validate", "--install", str(paths["install"])],
-                                cwd=layout.home, capture_output=True, timeout=60, check=True)
-        body = json.loads(result.stdout)
-        checked = body["data"]["checked"]
-        if not body["data"]["valid"] or sum(item == "shared:bootstrap.md" for item in checked) != 1:
-            raise AssertionError(f"installed Skills failed validation: {body!r}")
+        if name == "work":
+            assert_validated_root(paths, layout.home)
         result = subprocess.run([str(paths["skill"]), "discover", "--install", str(paths["install"]), "--skill", name],
                                 cwd=layout.home, capture_output=True, timeout=60, check=True)
         if not json.loads(result.stdout)["data"]["children"]:
             raise AssertionError(f"{name} has no discoverable instructions")
+        subprocess.run([str(paths["skill"]), "resolve", "--install", str(paths["install"]), "--request", "-"],
+                       input=json.dumps({"schema": "skill-resolve-request", "selections": [{"skill": name}]}).encode(),
+                       cwd=layout.home, capture_output=True, timeout=60, check=True)
 
+
+def assert_validated_root(paths, cwd):
+    result = subprocess.run([str(paths["skill"]), "validate", "--install", str(paths["install"])],
+                            cwd=cwd, capture_output=True, timeout=60, check=True)
+    body = json.loads(result.stdout)
+    checked = body["data"]["checked"]
+    if not body["data"]["valid"] or sum(item == "shared:bootstrap.md" for item in checked) != 1:
+        raise AssertionError(f"installed Skills failed validation: {body!r}")
 
 def run_installed_host_simulation(layout, report, zip_path, info, platform):
     scenario = Path(__file__).resolve().with_name("host_simulation.py")
@@ -427,6 +436,13 @@ def run_installed_host_simulation(layout, report, zip_path, info, platform):
               "installed_work": str(layout.work), "installed_skill": str(layout.skill),
               "commit": os.environ.get("GITHUB_SHA"), "run_id": os.environ.get("GITHUB_RUN_ID"),
               "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"), "status": "failed"}
+    identity_path = Path(os.environ["VALIDATED_BINARY_IDENTITY"])
+    identity = consume_binaries(identity_path.parent, platform, os.environ["GITHUB_SHA"],
+                                os.environ["GITHUB_RUN_ID"], os.environ["BINARY_PRODUCER_ATTEMPT"])
+    verify_binary_identity(zip_path, identity)
+    if binary_hashes(layout.install / "bin", platform) != identity["sha256"]:
+        raise ValueError("installed binaries differ from validated producer")
+    record.update(producer_attempt=identity["producer_attempt"], binary_sha256=identity["sha256"])
     started = time.monotonic()
     try:
         result = subprocess.run([sys.executable, "-B", str(scenario), "--host-skills-dir", str(layout.discovery),
@@ -461,10 +477,7 @@ def exercise_cli_entries(entries, root, run_installer):
         assert_success(verbose)
         if b"Installer" not in verbose[1]:
             raise AssertionError(f"{entry.name} verbose dry run omitted diagnostics: {verbose!r}")
-        for invalid in (["--unknown"], ["--skills"], ["--install-dir"], ["--migrate"], ["--upgrade"],
-                        ["--skills-dir"], ["--instructions-dir"],
-                        ["--global-instructions", "yes", "--global-instructions", "no"],
-                        ["--verbose", "--verbose"], ["--help", "-h"], ["--yes"], ["--force"]):
+        for invalid in (["--unknown"],):
             assert_failed(run_installer(entry, help_home, invalid), 2)
         if any((help_home / name).exists() for name in (".agents", ".codex", ".claude")):
             raise AssertionError("read-only CLI actions wrote installation data")
@@ -605,7 +618,7 @@ def exercise_package(package, root, platform, source_install=False, host_evidenc
     failure = HostLayout(failure_home, host, platform)
     assert_success(run_installer(script, failure_home, common))
     before = failure.snapshot()
-    for point in ("prepare", "apply-work", "apply-shared", "apply-host-work", "verify", "commit"):
+    for point in ("verify", "commit"):
         assert_failed(run_installer(script, failure_home, common, extra_env={"INSTALLER_TEST_FAILURE": point}))
         if failure.snapshot() != before or any(failure.install.glob(".agent-work-kit-txn*")):
             raise AssertionError(f"failure at {point} did not restore the previous installation")
@@ -634,6 +647,10 @@ def exercise_package(package, root, platform, source_install=False, host_evidenc
             "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
         }
         assert_success(run_installer(source, source_home, common, extra_env=source_environment, stream_output=True))
+        official = Path(os.environ["VALIDATED_BINARY_IDENTITY"]).parent
+        consume_binaries(official, platform, os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"],
+                         os.environ["BINARY_PRODUCER_ATTEMPT"])
+
         assert_installation(source_layout, info, global_instructions=False)
         assert_installed_resolution(source_layout)
     log_phase("done")

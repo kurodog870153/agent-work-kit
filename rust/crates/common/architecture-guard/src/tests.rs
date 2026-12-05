@@ -45,11 +45,15 @@ fn crate_directories() -> Vec<PathBuf> {
     let mut found = Vec::new();
     for domain in ["common", "work", "skill"] {
         let root = workspace_root().join("crates").join(domain);
-        let Ok(entries) = std::fs::read_dir(&root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if entry.path().join("Cargo.toml").is_file() {
+        let entries = std::fs::read_dir(&root).expect("read crate domain");
+        for entry in entries {
+            let entry = entry.expect("read crate entry");
+            if entry.file_type().expect("crate entry type").is_dir() {
+                assert!(
+                    entry.path().join("Cargo.toml").is_file(),
+                    "missing manifest: {}",
+                    entry.path().display()
+                );
                 found.push(entry.path());
             }
         }
@@ -98,27 +102,28 @@ fn dependency_sections() -> [&'static str; 4] {
 fn crate_index() -> BTreeMap<String, (String, String, PathBuf)> {
     let mut index = BTreeMap::new();
     for directory in crate_directories() {
-        let Ok(manifest) = std::fs::read_to_string(directory.join("Cargo.toml")) else {
-            continue;
-        };
-        let Some(name) = manifest
+        let manifest =
+            std::fs::read_to_string(directory.join("Cargo.toml")).expect("read crate manifest");
+        let name = manifest
             .lines()
             .find_map(|line| line.trim().strip_prefix("name = "))
             .map(|value| value.trim().trim_matches('"').to_owned())
-        else {
-            continue;
-        };
+            .expect("crate name");
         let domain = directory
             .parent()
             .and_then(Path::file_name)
             .and_then(std::ffi::OsStr::to_str)
             .unwrap_or_default()
             .to_owned();
-        let layer = name.rsplit_once('-').map(|(_, layer)| layer.to_owned());
-        let Some(layer) = layer else {
-            continue;
-        };
-        index.insert(name, (domain, layer, directory));
+        let layer = name
+            .rsplit_once('-')
+            .expect("crate layer suffix")
+            .1
+            .to_owned();
+        assert!(
+            index.insert(name, (domain, layer, directory)).is_none(),
+            "duplicate crate name"
+        );
     }
     index
 }
@@ -136,23 +141,6 @@ fn every_domain_has_exactly_the_six_layers() {
             layers,
             LAYERS.into_iter().collect::<BTreeSet<_>>(),
             "{domain} must declare exactly the six layers"
-        );
-    }
-}
-
-#[test]
-fn obsolete_crates_are_gone() {
-    let index = crate_index();
-    for name in [
-        "tooling-cli",
-        "tooling-feature",
-        "tooling-flow",
-        "tooling-model",
-        "skill-api",
-    ] {
-        assert!(
-            !index.contains_key(name),
-            "obsolete crate still present: {name}"
         );
     }
 }
@@ -188,27 +176,6 @@ fn dependencies_follow_the_matrix_and_stay_inside_the_domain() {
     assert!(violations.is_empty(), "{violations:#?}");
 }
 
-#[test]
-fn work_and_skill_do_not_share_library_crates() {
-    let index = crate_index();
-    for (name, (domain, _, directory)) in &index {
-        if domain == "common" {
-            continue;
-        }
-        let manifest = std::fs::read_to_string(directory.join("Cargo.toml")).expect("manifest");
-        for section in dependency_sections() {
-            for (dependency, _) in manifest_dependencies(&manifest, section) {
-                let Some((other, _, _)) = index.get(&dependency) else {
-                    continue;
-                };
-                if other != "common" && other != domain {
-                    panic!("{name} depends on another domain's crate: {dependency}");
-                }
-            }
-        }
-    }
-}
-
 /// Forbidden dynamic types. Built at run time so this file never matches itself.
 fn forbidden_patterns() -> [String; 3] {
     [
@@ -233,9 +200,7 @@ fn no_crate_uses_serde_json_value_or_a_dynamic_stand_in() {
     }
     let mut hits = Vec::new();
     for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
+        let text = std::fs::read_to_string(&file).expect("read guarded source");
         hits.extend(
             find_forbidden(&text)
                 .into_iter()
@@ -249,16 +214,17 @@ fn no_crate_uses_serde_json_value_or_a_dynamic_stand_in() {
 fn forbidden_dynamic_types_are_detected() {
     let value = ["let v: serde_json", "::", "Value = todo!();"].concat();
     assert_eq!(find_forbidden(&value).len(), 1);
+    let map = ["let v: serde_json", "::", "Map<String, String> = todo!();"].concat();
+    assert_eq!(find_forbidden(&map).len(), 1);
     let boxed = ["x: Box<dyn ", "Any>"].concat();
     assert_eq!(find_forbidden(&boxed).len(), 1);
     assert!(find_forbidden("let v: String = String::new();").is_empty());
 }
 
 fn collect_sources(directory: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
+    let entries = std::fs::read_dir(directory).expect("read guarded directory");
+    for entry in entries {
+        let entry = entry.expect("read guarded entry");
         let path = entry.path();
         if path.is_dir() {
             collect_sources(&path, files);
@@ -278,10 +244,9 @@ fn no_fixture_directories_exist() {
 }
 
 fn find_directories(directory: &Path, name: &str, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
+    let entries = std::fs::read_dir(directory).expect("read guarded directory");
+    for entry in entries {
+        let entry = entry.expect("read guarded entry");
         let path = entry.path();
         if !path.is_dir() {
             continue;
@@ -293,16 +258,48 @@ fn find_directories(directory: &Path, name: &str, found: &mut Vec<PathBuf>) {
     }
 }
 
+fn workspace_members(manifest: &str) -> BTreeSet<&str> {
+    manifest
+        .split_once("members = [")
+        .expect("workspace members")
+        .1
+        .split_once(']')
+        .expect("workspace members end")
+        .0
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| line.trim_end_matches(',').trim_matches('"'))
+        .collect()
+}
+
+fn allowed_workspace_members() -> BTreeSet<&'static str> {
+    ["crates/common/*", "crates/work/*", "crates/skill/*"]
+        .into_iter()
+        .collect()
+}
+
 #[test]
-fn workspace_members_exclude_the_tooling_domain() {
+fn workspace_members_cover_only_the_current_domains() {
     let manifest = std::fs::read_to_string(workspace_root().join("Cargo.toml")).expect("manifest");
-    assert!(
-        !manifest.contains("crates/tooling"),
-        "tooling domain still a member"
+    assert_eq!(workspace_members(&manifest), allowed_workspace_members());
+    let domains: BTreeSet<_> = std::fs::read_dir(workspace_root().join("crates"))
+        .expect("domains")
+        .map(|entry| {
+            entry
+                .expect("domain entry")
+                .file_name()
+                .into_string()
+                .expect("domain name")
+        })
+        .collect();
+    assert_eq!(
+        domains,
+        ["common", "skill", "work"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
     );
-    assert!(manifest.contains("crates/common/*"));
-    assert!(manifest.contains("crates/work/*"));
-    assert!(manifest.contains("crates/skill/*"));
 }
 
 #[test]
@@ -312,6 +309,10 @@ fn guard_rules_themselves_reject_violations() {
     assert!(!allowed_dependencies("model").contains(&"model"));
     assert_eq!(split_crate_name("work-flow"), Some(("work", "flow")));
     assert_eq!(split_crate_name("contract-core"), None);
+    assert_ne!(
+        workspace_members("members = [\n\"crates/other/*\",\n]"),
+        allowed_workspace_members()
+    );
 }
 
 /// Public response types are owned by the Model. The Flow layer may convert

@@ -113,6 +113,38 @@ def baseline_version(root, base_ref):
     ).stdout
 
 
+def candidate_context(root, event_name, event, expected_sha):
+    """Select an explicit event baseline; never compare a merged push to itself."""
+    sha = re.compile(r"[0-9a-f]{40}\Z")
+    def checked(value):
+        if not isinstance(value, str) or not sha.fullmatch(value) or value == "0" * 40:
+            raise ValueError("candidate event requires a nonzero full commit SHA")
+        return value
+    expected_sha = checked(expected_sha)
+    actual = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    if actual != expected_sha:
+        raise ValueError("candidate checkout differs from event commit")
+    if event_name == "pull_request":
+        pull = event.get("pull_request", {})
+        if pull.get("base", {}).get("ref") != "main" or not isinstance(pull.get("number"), int):
+            raise ValueError("candidate PR must target main and have a number")
+        baseline = checked(pull.get("base", {}).get("sha"))
+        head = checked(pull.get("head", {}).get("sha"))
+        ancestors = (baseline, head)
+    elif event_name == "push":
+        if event.get("ref") != "refs/heads/main" or checked(event.get("after")) != expected_sha:
+            raise ValueError("release candidate requires the main push commit")
+        baseline = checked(event.get("before"))
+        ancestors = (baseline,)
+    else:
+        raise ValueError("unsupported candidate event")
+    if baseline == expected_sha:
+        raise ValueError("candidate baseline must precede candidate commit")
+    for ancestor in ancestors:
+        subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, expected_sha], cwd=root, check=True)
+    return baseline
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[3])

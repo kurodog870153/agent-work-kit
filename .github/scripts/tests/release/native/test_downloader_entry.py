@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT / ".github/scripts/release"))
 sys.path.insert(0, str(ROOT / ".github/scripts/tests/release/common"))
 from downloader_server import build_test_downloaders, start_server, write_assets, write_checksum
@@ -24,7 +24,6 @@ WINDOWS_CAPTURE = b'[IO.File]::WriteAllLines($env:AGENT_WORK_KIT_RELEASE_TEST_AR
 MAC_PACKAGE = b'#!/bin/bash\nprintf "%s\\n" "$@" > "$AGENT_WORK_KIT_RELEASE_TEST_ARGV"\nexit "${AGENT_WORK_KIT_RELEASE_TEST_EXIT:-0}"\n'
 
 
-@unittest.skipUnless(sys.platform in ("darwin", "win32"), "native macOS or Windows runner required")
 class DownloaderTests(unittest.TestCase):
     def setUp(self):
         self.windows = sys.platform == "win32"
@@ -123,6 +122,7 @@ class DownloaderTests(unittest.TestCase):
     def test_help_does_not_download(self):
         self.assertEqual(0, self.run_downloader("--help").returncode)
         self.assertFalse((self.root / "argv.txt").exists())
+        self.assertEqual(self.server.requests, 0)
 
     def test_missing_and_tampered_assets(self):
         self.assertNotEqual(0, self.run_downloader().returncode)
@@ -211,7 +211,9 @@ class DownloaderTests(unittest.TestCase):
         write_checksum(self.assets, self.archive)
         self.assertNotEqual(0, self.run_downloader().returncode)
 
-    @unittest.skipUnless(sys.platform == "darwin", "macOS architecture check")
+
+
+class MacDownloaderTests(DownloaderTests):
     def test_wrong_platform_is_rejected_before_download(self):
         self.uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; esac\n',
                               encoding="ascii")
@@ -219,6 +221,12 @@ class DownloaderTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn(b"requires macOS ARM64", result.stderr)
         self.assertFalse((self.root / "argv.txt").exists())
+
+
+def load_tests(loader, tests, pattern):
+    if sys.platform not in ("darwin", "win32"):
+        raise RuntimeError("Downloader tests require a native runner")
+    return loader.loadTestsFromTestCase(MacDownloaderTests if sys.platform == "darwin" else DownloaderTests)
 
 
 if __name__ == "__main__":
