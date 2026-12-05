@@ -1,6 +1,8 @@
 """Check shared Rust validation commands and cross-platform step parity."""
 
+import json
 import os
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -10,7 +12,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / ".github/scripts/ci"))
-from rust_validation_steps import build_release_binaries, set_up_toolchain, simulate_host, smoke_test_binaries
+from rust_validation_steps import TARGETS, build_release_binaries, set_up_toolchain, simulate_host, consume_binaries
+from rust_validation_evidence import REQUIRED_EVIDENCE
+from host_simulation import required_scenario_names
 
 
 class RustValidationTests(unittest.TestCase):
@@ -27,53 +31,82 @@ class RustValidationTests(unittest.TestCase):
         )
 
     @patch("rust_validation_steps.run_checked")
-    def test_build_smoke_and_simulation_cover_work_and_skill_binaries(self, run_checked):
+    def test_build_and_simulation_deliver_only_the_tested_binaries(self, run_checked):
         build_release_binaries()
-        self.assertEqual([call.args[-1] for call in run_checked.call_args_list], ["work-cli", "skill-cli"])
+        self.assertEqual([call.args for call in run_checked.call_args_list], [
+            ("cargo", "build", "--release", "--locked", "-p", "work-cli", "-p", "skill-cli")])
         for platform, suffix in (("darwin", ""), ("win32", ".exe")):
-            with self.subTest(platform=platform), patch("rust_validation_steps.sys.platform", platform):
-                run_checked.reset_mock()
-                smoke_test_binaries()
-                self.assertEqual(
-                    [Path(call.args[0]).name for call in run_checked.call_args_list],
-                    [f"work{suffix}", f"skill{suffix}"],
-                )
-                run_checked.reset_mock()
-                simulate_host()
-                command = run_checked.call_args.args
-                self.assertIn(f"target/release/work{suffix}", command)
-                self.assertIn(f"target/release/skill{suffix}", command)
-                self.assertIn("../skills", command)
-                self.assertIn(".ci-results/binary-host-simulation.json", command)
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                previous = Path.cwd()
+                try:
+                    os.chdir(directory)
+                    Path("target/release").mkdir(parents=True)
+                    Path(".ci-results").mkdir()
+                    for name in ("work", "skill"):
+                        Path(f"target/release/{name}{suffix}").write_bytes(name.encode())
+                    label = "windows-x64-msvc" if suffix else "macos-arm64"
+                    environment = {"checkout_commit": "a" * 40, "platform": label, "target": TARGETS[label],
+                                   "rustc": "rustc test", "cargo": "cargo test", "runner_os": platform,
+                                   "runner_arch": "test", "runner_image": "test"}
+                    Path(".ci-results/environment.json").write_text(json.dumps(environment), encoding="utf-8")
+                    simulation = {key: True for key in REQUIRED_EVIDENCE}
+                    simulation.update(independent_skills=["work", "tooling"], work_contracts=1, skill_contracts=1,
+                                      on_demand_sources=1, discussion_versions=1,
+                                      host_capability_scenarios={name: {"status": "passed", "scripted_turns": ["input"],
+                                         "observed_cli": ["work status: exit 0"], "assertions": ["assertion"]}
+                                         for name in required_scenario_names("binary")},
+                                      host_record_repair={"status": "passed", "observed_cli": ["work record validate: exit 0"], "assertions": ["unchanged"]})
+                    def simulate(*command):
+                        self.assertIn(f"target/release/work{suffix}", command)
+                        self.assertIn(f"target/release/skill{suffix}", command)
+                        Path(".ci-results/binary-host-simulation.json").write_text(json.dumps(simulation), encoding="utf-8")
+                    run_checked.side_effect = simulate
+                    with patch("rust_validation_steps.sys.platform", platform), patch.dict(os.environ, {
+                        "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}):
+                        simulate_host()
+                    identity = consume_binaries(Path(".ci-binaries"), label, "a" * 40, "123", "1")
+                    self.assertEqual(set(Path(".ci-binaries").iterdir()),
+                                     {Path(f".ci-binaries/{name}{suffix}") for name in ("work", "skill")} | {Path(".ci-binaries/binary-identity.json")})
+                    for field, value in (("attempt", "2"), ("run", "124"), ("commit", "b" * 40)):
+                        with self.subTest(field=field), self.assertRaises(ValueError):
+                            consume_binaries(Path(".ci-binaries"), label, value if field == "commit" else "a" * 40,
+                                             value if field == "run" else "123", value if field == "attempt" else "1")
+                    Path(f".ci-binaries/work{suffix}").write_bytes(b"tampered")
+                    with self.assertRaises(ValueError):
+                        consume_binaries(Path(".ci-binaries"), label, "a" * 40, "123", "1")
+                finally:
+                    os.chdir(previous)
 
-    def test_platform_jobs_have_the_same_steps_and_doc_test_gate(self):
+    def test_platform_jobs_preserve_scope_and_gate_dependencies(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/rust-validation.yml").read_text(encoding="utf-8"))
         mac = workflow["jobs"]["validate-and-build-rust-macos"]["steps"]
         windows = workflow["jobs"]["validate-and-build-rust-windows"]["steps"]
-        self.assertEqual(
-            [step.get("name", step.get("uses")) for step in mac],
-            [step.get("name", step.get("uses")) for step in windows],
-        )
-        for name in ("Check out source for Rust validation", "Install cargo-nextest"):
-            self.assertEqual(
-                next(step for step in mac if step.get("name") == name),
-                next(step for step in windows if step.get("name") == name),
-            )
+        required = {"formatting", "clippy", "workspace-tests", "doc-tests", "test-results-report", "test-results-gate", "release-build", "binary-simulation"}
         for steps in (mac, windows):
-            setup = next(step for step in steps if step.get("name") == "Set up Python for CI tests")
-            self.assertEqual(setup["uses"], "./.github/actions/setup-rust-validation-python")
-            for name in ("Collect Rust test results", "Enforce Rust test results"):
-                step = next(step for step in steps if step.get("name") == name)
-                self.assertIn("--min-doc-tests 1", step["run"])
-
-        setup_action = yaml.safe_load(
-            (ROOT / ".github/actions/setup-rust-validation-python/action.yml").read_text(encoding="utf-8")
-        )
-        setup_steps = setup_action["runs"]["steps"]
-        self.assertEqual(setup_steps[0]["uses"], "actions/setup-python@v7")
-        self.assertEqual(setup_steps[0]["with"]["python-version"], "3.15")
-        self.assertIn("PYYAML_FORCE_LIBYAML=0 python -m pip install PyYAML==6.0.3", setup_steps[1]["run"])
-        self.assertIn("import yaml", setup_steps[1]["run"])
+            by_role = {step["id"]: step for step in steps if "id" in step}
+            self.assertLessEqual(required, set(by_role))
+            positions = {step["id"]: index for index, step in enumerate(steps) if "id" in step}
+            for phase in ("workspace-tests", "doc-tests"):
+                self.assertLess(positions[phase], positions["test-results-report"])
+            self.assertLess(positions["test-results-report"], positions["test-results-gate"])
+            self.assertLess(positions["test-results-gate"], positions["release-build"])
+            self.assertLess(positions["release-build"], positions["binary-simulation"])
+            commands = "\n".join(step.get("run", "") for step in steps)
+            self.assertNotIn("cargo check", commands)
+            self.assertNotIn("--no-run", commands)
+            self.assertIn("nextest run --workspace --all-targets --all-features --ignore-default-filter", commands)
+            self.assertNotIn("unittest discover", commands)
+            upload = next(step for step in steps if step.get("with", {}).get("path") == "rust/.ci-binaries/*")
+            self.assertGreater(steps.index(upload), positions["binary-simulation"])
+            self.assertTrue(upload["with"]["include-hidden-files"])
+            self.assertEqual(upload["with"]["if-no-files-found"], "error")
+            checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+            self.assertFalse(checkout["with"]["persist-credentials"])
+            for role in ("test-results-report", "test-results-gate"):
+                self.assertIn("--min-doc-tests 1", by_role[role]["run"])
+        for source in ("actions/checkout@", "taiki-e/install-action@"):
+            self.assertEqual(next(step for step in mac if step.get("uses", "").startswith(source)),
+                             next(step for step in windows if step.get("uses", "").startswith(source)))
 
 
 if __name__ == "__main__":

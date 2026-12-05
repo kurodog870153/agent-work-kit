@@ -139,16 +139,21 @@ fn completion_requires_all_criteria_to_pass() {
 
     let failed = accepted(&task, vec![conclusion("c1", Verdict::Failed)]);
     let current = criterion_states(std::slice::from_ref(&task), Some(&failed));
-    assert!(complete_task(&task, 1, &current).is_err());
+    assert_eq!(
+        complete_task(&task, 1, &current).unwrap_err().reason,
+        Reason::RuleViolation
+    );
 
     let only_first = accepted(&task, vec![conclusion("c1", Verdict::Passed)]);
-    assert!(
+    assert_eq!(
         complete_task(
             &task,
             1,
             &criterion_states(std::slice::from_ref(&task), Some(&only_first))
         )
-        .is_err()
+        .unwrap_err()
+        .reason,
+        Reason::RuleViolation
     );
     let passed = accepted(
         &task,
@@ -160,7 +165,10 @@ fn completion_requires_all_criteria_to_pass() {
     let current = criterion_states(std::slice::from_ref(&task), Some(&passed));
     let done = complete_task(&task, 1, &current).unwrap();
     assert_eq!((done.version, done.status), (2, TaskStatus::Completed));
-    assert!(complete_task(&done, 2, &current).is_err());
+    assert_eq!(
+        complete_task(&done, 2, &current).unwrap_err().reason,
+        Reason::RuleViolation
+    );
     assert_eq!(
         complete_task(&task, 5, &current).unwrap_err().reason,
         Reason::VersionConflict
@@ -327,7 +335,12 @@ fn attempts_accumulate_without_touching_earlier_ones() {
     assert_eq!(second.version, 2);
     assert_eq!(second.attempts[0], first.attempts[0]);
     assert_eq!(second.attempts[1].task_version, 2);
-    assert!(add_attempt(&second, execution_request("a2"), 2, 2).is_err());
+    assert_eq!(
+        add_attempt(&second, execution_request("a2"), 2, 2)
+            .unwrap_err()
+            .reason,
+        Reason::RuleViolation
+    );
     assert_eq!(
         add_attempt(&second, execution_request("a3"), 1, 2)
             .unwrap_err()
@@ -336,7 +349,10 @@ fn attempts_accumulate_without_touching_earlier_ones() {
     );
     let mut other = execution_request("a3");
     other.task_id = id("t2");
-    assert!(add_attempt(&second, other, 2, 2).is_err());
+    assert_eq!(
+        add_attempt(&second, other, 2, 2).unwrap_err().reason,
+        Reason::RuleViolation
+    );
     assert!(new_execution(execution_request(" "), 1).is_err());
 }
 

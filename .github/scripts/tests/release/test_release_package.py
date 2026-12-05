@@ -1,5 +1,6 @@
 """Tests for release package metadata."""
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -93,6 +94,10 @@ class ReleasePackageTests(unittest.TestCase):
             binary.write_bytes(b"binary")
             skill_binary = root / "skill"
             skill_binary.write_bytes(b"skill binary")
+            def binary_identity_for(platform):
+                return {"commit": "a" * 40, "platform": platform, "target": PLATFORMS[platform]["target"],
+                        "sha256": {"work": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                                   "skill": hashlib.sha256(skill_binary.read_bytes()).hexdigest()}}
             environment = {
                 "runner_label": "macos-latest",
                 "runner_os": "macOS",
@@ -121,7 +126,7 @@ class ReleasePackageTests(unittest.TestCase):
                     self.assertTrue(check)
                     Path(command[command.index("-o") + 1]).write_bytes(b"native lock helper")
                 run.side_effect = compile_helper
-                archive_path = build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, environment, "codex")
+                archive_path = build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, environment, "codex", binary_identity_for("macos-arm64"))
                 archives = {("macos-arm64", "codex"): archive_path}
                 for platform in PLATFORMS:
                     for host in ("codex", "claude"):
@@ -130,7 +135,7 @@ class ReleasePackageTests(unittest.TestCase):
                         platform_environment = {**environment, "runner_label": PLATFORMS[platform]["runner_label"]}
                         archives[(platform, host)] = build_package(
                             repository, output, platform, binary, skill_binary,
-                            "a" * 40, platform_environment, host)
+                            "a" * 40, platform_environment, host, binary_identity_for(platform))
             self.assertEqual({path.name for path in archives.values()}, {
                 f"agent-work-kit-v1.2.3-{host}-{platform}.zip"
                 for platform in PLATFORMS for host in ("codex", "claude")
@@ -170,11 +175,11 @@ class ReleasePackageTests(unittest.TestCase):
                 incomplete = environment.copy()
                 incomplete[field] = ""
                 with self.subTest(field=field), self.assertRaises(ValueError):
-                    build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, incomplete, "codex")
+                    build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, incomplete, "codex", binary_identity_for("macos-arm64"))
             wrong_label = environment.copy()
             wrong_label["runner_label"] = "windows-latest"
             with self.assertRaises(ValueError):
-                build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, wrong_label, "codex")
+                build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, wrong_label, "codex", binary_identity_for("macos-arm64"))
 
 
 if __name__ == "__main__":

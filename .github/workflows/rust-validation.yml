@@ -30,16 +30,15 @@ jobs:
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: core.autocrlf
           GIT_CONFIG_VALUE_0: "false"
-      - name: Set up Python for CI tests
-        uses: ./.github/actions/setup-rust-validation-python
+      - name: Set up validation Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
       - name: Select Rust toolchain
         run: echo "RUSTUP_TOOLCHAIN=$(python3 -B ../.github/scripts/release/rust_toolchain.py)" >> "$GITHUB_ENV"
       - name: Verify checkout preserves repository line endings
         working-directory: .
         run: python3 -B .github/scripts/ci/check_checkout_line_endings.py
-      - name: Test CI scripts
-        run: |
-          python3 -B -m unittest discover -s ../.github/scripts/tests/ci -p 'test_*.py'
       - name: Set up Rust toolchain
         run: python3 -B ../.github/scripts/ci/rust_validation_steps.py setup
       - &install_nextest
@@ -55,24 +54,21 @@ jobs:
         shell: bash
         run: echo "value=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Check Rust formatting
+        id: formatting
         run: cargo fmt --all -- --check
-      - name: Check all Rust targets
-        run: cargo check --workspace --all-targets --locked
       - name: Check Rust lints
+        id: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: Compile Rust tests
-        id: mac_test_compile
-        continue-on-error: true
-        run: python3 ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase compile -- cargo test --workspace --locked --no-run
       - name: Run Rust unit and integration tests
-        if: steps.mac_test_compile.outcome == 'success'
+        id: workspace-tests
         continue-on-error: true
-        run: python3 ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase test -- cargo nextest run --workspace --locked --profile ci --no-fail-fast
+        run: python3 ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase test -- cargo nextest run --workspace --all-targets --all-features --ignore-default-filter --locked --profile ci --no-fail-fast
       - name: Run Rust doc tests
-        if: steps.mac_test_compile.outcome == 'success'
+        id: doc-tests
         continue-on-error: true
         run: python3 ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase doc -- cargo test --workspace --locked --doc
       - name: Collect Rust test results
+        id: test-results-report
         if: always()
         run: python3 ../.github/scripts/ci/rust_test_results.py report --directory .ci-results --junit target/nextest/ci/junit.xml --output .ci-results/test-results.json --platform macos-arm64 --target native --min-doc-tests 1
       - name: Upload Rust test evidence
@@ -82,19 +78,21 @@ jobs:
           name: rust-test-results-macos-arm64-attempt-${{ github.run_attempt }}
           path: |
             rust/.ci-results/*.json
+            rust/.ci-results/test.log
             rust/.ci-results/doc.log
             rust/target/nextest/ci/junit.xml
           retention-days: 90
           if-no-files-found: warn
           include-hidden-files: true
       - name: Enforce Rust test results
+        id: test-results-gate
         if: always()
         run: python3 ../.github/scripts/ci/rust_test_results.py enforce --directory .ci-results --junit target/nextest/ci/junit.xml --min-doc-tests 1
       - name: Build Work and Skill release binaries
+        id: release-build
         run: python3 -B ../.github/scripts/ci/rust_validation_steps.py build
-      - name: Smoke test Rust binaries
-        run: python3 -B ../.github/scripts/ci/rust_validation_steps.py smoke
       - name: Simulate Host behaviour with the release binaries
+        id: binary-simulation
         run: python3 -B ../.github/scripts/ci/rust_validation_steps.py simulation
       - name: Upload Host simulation evidence
         if: always()
@@ -102,7 +100,16 @@ jobs:
         with:
           name: rust-binary-host-simulation-macos-arm64-attempt-${{ github.run_attempt }}
           path: rust/.ci-results/binary-host-simulation.json
+          include-hidden-files: true
           if-no-files-found: warn
+      - name: Upload validated release binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: validated-binaries-macos-arm64-attempt-${{ github.run_attempt }}
+          path: rust/.ci-binaries/*
+          include-hidden-files: true
+          if-no-files-found: error
+
 
   validate-and-build-rust-windows:
     name: validate and build rust (Windows)
@@ -119,8 +126,10 @@ jobs:
         working-directory: rust
     steps:
       - *rust_checkout
-      - name: Set up Python for CI tests
-        uses: ./.github/actions/setup-rust-validation-python
+      - name: Set up validation Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
       - name: Select Rust toolchain
         run: |
           $toolchain = python -B ../.github/scripts/release/rust_toolchain.py --target $env:WORK_RUST_TARGET
@@ -129,10 +138,6 @@ jobs:
       - name: Verify checkout preserves repository line endings
         working-directory: .
         run: python -B .github/scripts/ci/check_checkout_line_endings.py
-      - name: Test CI scripts
-        run: |
-          python -B -m unittest discover -s ../.github/scripts/tests/ci -p 'test_*.py'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Set up Rust toolchain
         run: python -B ../.github/scripts/ci/rust_validation_steps.py setup
       - *install_nextest
@@ -143,24 +148,21 @@ jobs:
         shell: bash
         run: echo "value=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Check Rust formatting
+        id: formatting
         run: cargo fmt --all -- --check
-      - name: Check all Rust targets
-        run: cargo check --workspace --all-targets --locked --target $env:WORK_RUST_TARGET
       - name: Check Rust lints
+        id: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked --target $env:WORK_RUST_TARGET -- -D warnings
-      - name: Compile Rust tests
-        id: windows_test_compile
-        continue-on-error: true
-        run: python ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase compile -- cargo test --workspace --locked --no-run --target $env:WORK_RUST_TARGET
       - name: Run Rust unit and integration tests
-        if: steps.windows_test_compile.outcome == 'success'
+        id: workspace-tests
         continue-on-error: true
-        run: python ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase test -- cargo nextest run --workspace --locked --profile ci --no-fail-fast --target $env:WORK_RUST_TARGET
+        run: python ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase test -- cargo nextest run --workspace --all-targets --all-features --ignore-default-filter --locked --profile ci --no-fail-fast --target $env:WORK_RUST_TARGET
       - name: Run Rust doc tests
-        if: steps.windows_test_compile.outcome == 'success'
+        id: doc-tests
         continue-on-error: true
         run: python ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase doc -- cargo test --workspace --locked --doc --target $env:WORK_RUST_TARGET
       - name: Collect Rust test results
+        id: test-results-report
         if: always()
         run: python ../.github/scripts/ci/rust_test_results.py report --directory .ci-results --junit target/nextest/ci/junit.xml --output .ci-results/test-results.json --platform windows-x64-msvc --target $env:WORK_RUST_TARGET --min-doc-tests 1
       - name: Upload Rust test evidence
@@ -170,19 +172,21 @@ jobs:
           name: rust-test-results-windows-x64-msvc-attempt-${{ github.run_attempt }}
           path: |
             rust/.ci-results/*.json
+            rust/.ci-results/test.log
             rust/.ci-results/doc.log
             rust/target/nextest/ci/junit.xml
           retention-days: 90
           if-no-files-found: warn
           include-hidden-files: true
       - name: Enforce Rust test results
+        id: test-results-gate
         if: always()
         run: python ../.github/scripts/ci/rust_test_results.py enforce --directory .ci-results --junit target/nextest/ci/junit.xml --min-doc-tests 1
       - name: Build Work and Skill release binaries
+        id: release-build
         run: python -B ../.github/scripts/ci/rust_validation_steps.py build
-      - name: Smoke test Rust binaries
-        run: python -B ../.github/scripts/ci/rust_validation_steps.py smoke
       - name: Simulate Host behaviour with the release binaries
+        id: binary-simulation
         run: python -B ../.github/scripts/ci/rust_validation_steps.py simulation
       - name: Upload Host simulation evidence
         if: always()
@@ -190,4 +194,12 @@ jobs:
         with:
           name: rust-binary-host-simulation-windows-x64-msvc-attempt-${{ github.run_attempt }}
           path: rust/.ci-results/binary-host-simulation.json
+          include-hidden-files: true
           if-no-files-found: warn
+      - name: Upload validated release binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: validated-binaries-windows-x64-msvc-attempt-${{ github.run_attempt }}
+          path: rust/.ci-binaries/*
+          include-hidden-files: true
+          if-no-files-found: error

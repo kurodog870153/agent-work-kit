@@ -45,3 +45,10 @@ metadata:
 2. 確認待發布 Metadata 存在，檔名、Title 及 Release Version 一致，Title 與 Description 均具有實質內容且符合契約。
 3. 逐項對照實際發布範圍的主要有效變更，確認摘要完整、無重複或未納入變更的發布聲明；自動生成的變更紀錄不能替代摘要驗證。
 4. 確認歷史 Metadata 與正式發布紀錄一致，未發布舊版已依保留規則整理，且已發布 Metadata 未被移除。
+
+## 6. 候選與正式發布
+
+1. Branch Base Validation 不要求升版或 Metadata；Release Candidate 才依現行 VERSION／Workspace／Lock 與 Metadata 唯一來源規則驗證。PR 以事件的 Main Base Commit、Release 以 Main Push 的 before Commit 比較；缺失、零 SHA、錯誤 Commit、非祖先或與 Candidate 相同的 Baseline 均拒絕，不假造 PR 或以合併後自身 origin/main 取代 Baseline。
+2. PR／Commit 只作變更範圍及來源證據，不能提供 Title／Description fallback。初次版本占用與同 Run 合法 Re-run 分離；已發布、其他 Run、錯誤 Tag／Commit 或不明歷史皆拒絕。
+3. 完整候選驗收通過後才能建立 Tag；正式發布只使用同 Run 已驗證 Package／Checksum，不重新建置或封裝。保留內容、資產、Attestation、Tag／Commit、發布狀態及發布後完整性驗證，不因共用 Workflow 放寬安全要求。
+4. L01／L02／L03 的執行編排、權限、Artifact／Attempt 傳遞與 Strict Evidence Gate 依 [Actions 驗證規範](../github/actions/validation.md)。發布證據的 Summary 呈現依 [Summary 規範](../github/actions/summary.md)。版本與內容政策由本文件定義。

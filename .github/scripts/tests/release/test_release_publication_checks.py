@@ -166,7 +166,7 @@ class ReleaseGateTests(unittest.TestCase):
                 {"tag_name": "v-failed-two", "draft": True, "prerelease": False, "published_at": None},
             ]
             with patch("release_publication_checks.api", return_value=[releases]):
-                baseline, label, included, notes = release_notes(root, "owner/repo", "v-current", commits[-1])
+                baseline, label, included, notes = release_notes(root, "owner/repo", commits[-1])
             self.assertEqual(baseline, "v-published")
             self.assertIn(commits[1], label)
             self.assertEqual(len(included), 3)
@@ -181,7 +181,7 @@ class ReleaseGateTests(unittest.TestCase):
                     {"tag_name": previous_tag, "draft": False, "prerelease": False, "published_at": "2026-02-01T00:00:00Z"},
                     releases[0],
                 ]]):
-                    baseline, _, included, scenario_notes = release_notes(root, "owner/repo", "v-current", commits[-1])
+                    baseline, _, included, scenario_notes = release_notes(root, "owner/repo", commits[-1])
                 self.assertEqual(baseline, previous_tag)
                 self.assertEqual(len(included), len(expected))
                 for item in expected:
@@ -189,13 +189,13 @@ class ReleaseGateTests(unittest.TestCase):
                 for item in excluded:
                     self.assertNotIn(f" {item}\n", scenario_notes)
             with patch("release_publication_checks.api", return_value=[[]]):
-                baseline, label, included, notes = release_notes(root, "owner/repo", "v-current", commits[-1])
+                baseline, label, included, notes = release_notes(root, "owner/repo", commits[-1])
             self.assertIsNone(baseline)
             self.assertEqual(label, "initial repository history")
             self.assertEqual(len(included), 5)
             self.assertIn("first", notes)
             with patch("release_publication_checks.api", return_value=[releases]):
-                self.assertEqual(release_notes(root, "owner/repo", "v-failed-one", commits[-1])[0], "v-published")
+                self.assertEqual(release_notes(root, "owner/repo", commits[-1])[0], "v-published")
                 self.assertEqual(published_baseline(root, "owner/repo", commits[1])[0], "v-published")
 
     def test_immutable_must_be_explicitly_enabled(self):

@@ -2,7 +2,6 @@
 
 import argparse
 import functools
-import hashlib
 import http.server
 import json
 import os
@@ -24,7 +23,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def exercise_public_crash(entry, home, environment, platform, info, install_dir, global_dir=None):
+def exercise_public_crash(entry, home, environment, platform, info, install_dir):
     """An interrupted public install leaves a recoverable transaction; the next run restores service."""
     options = ["--host", info["host"], "--non-interactive", "--global-instructions", "no", "--install-dir", str(install_dir)]
     command = (["cmd.exe", "/D", "/C", str(entry)] if platform == "windows-x64-msvc"

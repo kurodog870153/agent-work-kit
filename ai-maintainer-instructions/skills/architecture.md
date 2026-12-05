@@ -352,3 +352,10 @@ Tooling 為獨立 Runtime Skill，可單獨啟用，不另設 Tooling Rust 領�
    1. 情境列明前置狀態、模擬輸入與決策、預期互動及允許／禁止操作；可確定的 CLI 結果、來源、授權／批准與正式狀態須有實際斷言及可追溯證據。
    2. 推薦或不重複確認等語意行為以適用 Runtime 規範與具名情境核對，不將腳本指定決策宣稱為真實 AI 判斷，也不新增語意引擎、固定 Runtime Workflow 或持久化選取權威。整體 CI 成功不能替代缺失的必要情境。
 5. 文件更新不代表 Runtime 已重構或驗證通過；未執行或證據不足不得宣告通過。
+
+### 7.1 Host 模擬的分層
+
+1. Binary Host Simulation 驗證真 subprocess 啟動、代表性公開契約／Wire、按需載入、獨立 Skill、來源隔離、授權／批准、Discussion 恢復、Task／Execution／Acceptance 及必要離線 Repair 協作。完整純業務／Schema 矩陣由 Rust 適當 Owner 承接，不在 Host 重跑。
+2. Installed Host Smoke 驗證各實體 Host 的 SKILL.md、同組 Shared／Root／CLI／State 路徑、非安裝 CWD、獨立 Work／Tooling Discovery／Resolve 及代表性正式讀寫。只有 Actions 規範的 Producer／ZIP／Installed Binary 身分鏈成立，才可用 Smoke 取代完整 Installed Simulation；身分未成立不得精簡。
+3. 具名情境必須在實際執行處定義前置、模擬輸入與決策、實際 CLI、Assertion 及結果。必要情境取自受驗版本的現行執行定義，不固定歷史案例編號／數量、不讓 Evidence 自述清單自證。沒有 CLI 的禁止操作情境須實際斷言無操作／無寫入。
+4. 腳本的固定決策僅為可重現模擬，不是真實 AI 語意判斷；不因此新增 Runtime 語意引擎、Workflow、Registry 或持久化選取權威。CI 執行次數、Artifact 及 Gate 由 Actions 規範定義。

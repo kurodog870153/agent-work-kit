@@ -30,20 +30,12 @@ installer_cli_parse --host codex --global-instructions no </dev/null
 [[ "$installer_cli_global_instructions" == no ]] || fail 'global override'
 
 expect_invalid 'duplicate option --help' --help -h
-expect_invalid 'unknown option --skills' --skills
-expect_invalid 'unknown option --skills' --skills general
-expect_invalid 'unknown option --list-skills' --list-skills
-expect_invalid 'unknown option --work-install-dir' --work-install-dir
-expect_invalid 'unknown option --global-agents' --global-agents
-expect_invalid 'unknown option --no-global-agents' --no-global-agents
-expect_invalid 'unknown option --skill-install-dir' --skill-install-dir old/work
-expect_invalid 'unknown option --global-agents-install-dir' --global-agents-install-dir old/global
-expect_invalid 'unknown option --skills-dir' --skills-dir
-expect_invalid 'unknown option --skills-dir' --skills-dir ''
 expect_invalid 'missing value for --instructions-dir' --instructions-dir --dry-run
 expect_invalid 'missing value for --install-dir' --install-dir
 expect_invalid 'missing value for --install-dir' --install-dir ''
 expect_invalid 'unknown option --global-agent' --global-agent --no-global-agent
+expect_invalid 'duplicate option --global-instructions' --global-instructions yes --global-instructions no
+expect_invalid 'missing value for --instructions-dir' --instructions-dir
 expect_invalid 'invalid Host' --host other
 expect_invalid 'invalid Global Instructions choice' --host codex --global-instructions maybe
 expect_invalid 'conflicting Global Instructions options' --host codex --global-instructions no --instructions-dir /tmp/global

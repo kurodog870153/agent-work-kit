@@ -1,9 +1,6 @@
 """Adversarial fixtures for the release integrity checks."""
 
 import importlib.util
-import os
-import subprocess
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -66,23 +63,6 @@ class ReleaseIntegrityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 integrity.verify_zip(archive_path)
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell verifier")
-    def test_windows_native_verifier(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            item = root / "work.txt"
-            item.write_bytes(b"work")
-            integrity.create_manifest(root)
-            script = Path(__file__).resolve().parents[4] / "os-scripts/windows/installer/package/verify-integrity.ps1"
-            command = ["powershell.exe", "-NoProfile", "-File", str(script), "-PackageRoot", str(root)]
-            environment = os.environ.copy()
-            system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
-            environment["PATH"] = os.pathsep.join((str(system_root / "System32"), str(system_root / "System32/WindowsPowerShell/v1.0")))
-            result = subprocess.run(command, capture_output=True, text=True, env=environment)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            item.write_bytes(b"tampered")
-            result = subprocess.run(command, capture_output=True, text=True, env=environment)
-            self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

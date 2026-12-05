@@ -36,6 +36,36 @@ runs:
       with:
         name: installed-host-simulation-windows-x64-msvc-attempt-${{ inputs.windows-artifact-attempt }}
         path: evidence/installed-host-windows
+    - name: Download macos validated binary producer
+      uses: actions/download-artifact@v8
+      with:
+        name: validated-binaries-macos-arm64-attempt-${{ inputs.macos-rust-attempt }}
+        path: evidence/binary-macos
+    - name: Download windows validated binary producer
+      uses: actions/download-artifact@v8
+      with:
+        name: validated-binaries-windows-x64-msvc-attempt-${{ inputs.windows-rust-attempt }}
+        path: evidence/binary-windows
+    - name: Download macos validated packages
+      uses: actions/download-artifact@v8
+      with:
+        name: validated-packages-macos-arm64-attempt-${{ inputs.macos-artifact-attempt }}
+        path: evidence/packages-macos
+    - name: Download windows validated packages
+      uses: actions/download-artifact@v8
+      with:
+        name: validated-packages-windows-x64-msvc-attempt-${{ inputs.windows-artifact-attempt }}
+        path: evidence/packages-windows
+    - name: Download macOS package validation results
+      uses: actions/download-artifact@v8
+      with:
+        name: package-validation-macos-arm64-attempt-${{ inputs.macos-artifact-attempt }}
+        path: evidence/package-results-macos
+    - name: Download Windows package validation results
+      uses: actions/download-artifact@v8
+      with:
+        name: package-validation-windows-x64-msvc-attempt-${{ inputs.windows-artifact-attempt }}
+        path: evidence/package-results-windows
     - name: Validate Rust and installed Host evidence
       shell: bash
       env:
@@ -45,6 +75,12 @@ runs:
         WINDOWS_HOST_ATTEMPT: ${{ inputs.windows-artifact-attempt }}
       run: |
         python3 -B .github/scripts/ci/rust_validation_evidence.py \
+          --package-results-macos-arm64 evidence/package-results-macos \
+          --package-results-windows-x64-msvc evidence/package-results-windows \
+          --package-macos-arm64 evidence/packages-macos \
+          --package-windows-x64-msvc evidence/packages-windows \
+          --binary-macos-arm64 evidence/binary-macos \
+          --binary-windows-x64-msvc evidence/binary-windows \
           --rust-macos-arm64 evidence/rust-macos \
           --rust-windows-x64-msvc evidence/rust-windows \
           --installed-host-macos-arm64 evidence/installed-host-macos \

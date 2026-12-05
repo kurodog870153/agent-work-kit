@@ -1,0 +1,70 @@
+name: release candidate validation
+
+on:
+  workflow_call:
+    outputs:
+      macos-artifact-attempt:
+        value: ${{ jobs.confirm-candidate-validation.outputs.macos-artifact-attempt }}
+      windows-artifact-attempt:
+        value: ${{ jobs.confirm-candidate-validation.outputs.windows-artifact-attempt }}
+      macos-rust-attempt:
+        value: ${{ jobs.confirm-candidate-validation.outputs.macos-rust-attempt }}
+      windows-rust-attempt:
+        value: ${{ jobs.confirm-candidate-validation.outputs.windows-rust-attempt }}
+      tag:
+        value: ${{ jobs.confirm-candidate-validation.outputs.tag }}
+      version:
+        value: ${{ jobs.confirm-candidate-validation.outputs.version }}
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  base-validation:
+    name: base validation
+    uses: ./.github/workflows/validation.yml
+    permissions:
+      contents: read
+      actions: read
+
+  validate-candidate:
+    name: validate release candidate
+    needs: base-validation
+    runs-on: ubuntu-latest
+    outputs:
+      macos-artifact-attempt: ${{ needs.base-validation.outputs.macos-artifact-attempt }}
+      windows-artifact-attempt: ${{ needs.base-validation.outputs.windows-artifact-attempt }}
+      macos-rust-attempt: ${{ needs.base-validation.outputs.macos-rust-attempt }}
+      windows-rust-attempt: ${{ needs.base-validation.outputs.windows-rust-attempt }}
+      tag: ${{ needs.base-validation.outputs.tag }}
+      version: ${{ needs.base-validation.outputs.version }}
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate candidate version, availability and metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/release/release_publication_checks.py candidate --repository "$GITHUB_REPOSITORY" --expected-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+
+  confirm-candidate-validation:
+    name: confirm candidate validation
+    if: always()
+    needs: validate-candidate
+    runs-on: ubuntu-latest
+    outputs:
+      macos-artifact-attempt: ${{ needs.validate-candidate.outputs.macos-artifact-attempt }}
+      windows-artifact-attempt: ${{ needs.validate-candidate.outputs.windows-artifact-attempt }}
+      macos-rust-attempt: ${{ needs.validate-candidate.outputs.macos-rust-attempt }}
+      windows-rust-attempt: ${{ needs.validate-candidate.outputs.windows-rust-attempt }}
+      tag: ${{ needs.validate-candidate.outputs.tag }}
+      version: ${{ needs.validate-candidate.outputs.version }}
+    steps:
+      - name: Require candidate validation
+        env:
+          CANDIDATE_RESULT: ${{ needs.validate-candidate.result }}
+        run: test "$CANDIDATE_RESULT" = success

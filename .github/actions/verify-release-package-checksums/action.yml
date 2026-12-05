@@ -33,6 +33,6 @@ runs:
           zip="agent-work-kit-v${version}-${host}-${PLATFORM}.zip"
           python3 -B .github/scripts/release/release_package_integrity.py verify-zip "dist/$zip"
         done
-        test "$(cat dist/SHA256SUMS.txt)" = "$(cd dist && sha256sum "agent-work-kit-v${version}-codex-${PLATFORM}.zip" "agent-work-kit-v${version}-claude-${PLATFORM}.zip")"
+        test "$(cat dist/SHA256SUMS.txt)" = "$(cd dist && sha256sum --text "agent-work-kit-v${version}-codex-${PLATFORM}.zip" "agent-work-kit-v${version}-claude-${PLATFORM}.zip")"
         cd dist
         sha256sum --check --strict SHA256SUMS.txt

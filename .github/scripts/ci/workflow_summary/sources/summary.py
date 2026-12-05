@@ -1,0 +1,199 @@
+"""Collect the repository Summary inputs without running formal validators."""
+from dataclasses import replace
+import re
+
+from ..models.context import WorkflowKind
+from . import validation
+from .api import release_state, run_attempt
+from .artifacts import Artifacts, package_checksums
+from .jobs import collect_jobs, find_step, observed_artifact_producer, producer_source, validation_producer
+from .publication import observed_release_verification, release_content, signed_checksums
+from .records import Record
+from .repository import read_commit_text
+
+BASE_JOBS = {
+    "validation": ("preflight", "rust-validation-evidence", "confirm-base-validation"),
+    "rust-validation": ("validate-and-build-rust-macos", "validate-and-build-rust-windows"),
+    "build-and-validate-packages": (
+        "build-and-verify-macos-package", "build-and-verify-windows-package",
+        "verify-macos-release-package-checksums", "verify-windows-release-package-checksums",
+    ),
+}
+CANDIDATE_JOBS = ("validate-candidate", "confirm-candidate-validation")
+PUBLISH_JOBS = (
+    "prepare-release-content", "create-release-tag", "validate-release-publication",
+    "verify-and-attest-release-assets", "prepare-and-publish-release", "verify-published-release",
+)
+
+
+def _observed_jobs(context):
+    records = collect_jobs(context)
+    workflows = dict(BASE_JOBS)
+    if context.kind in (WorkflowKind.PR, WorkflowKind.PUBLISH):
+        workflows["release-candidate-validation"] = CANDIDATE_JOBS
+    if context.kind is WorkflowKind.PUBLISH:
+        workflows["publish-release"] = PUBLISH_JOBS
+    selected = {}
+    if not records:
+        return selected
+    for filename, roles in workflows.items():
+        workflow = read_commit_text(context, f".github/workflows/{filename}.yml").data
+        if not isinstance(workflow, str):
+            continue
+        for role in roles:
+            match = re.search(rf"^  {role}:\s*\n    name: ([^\r\n]+)", workflow, re.MULTILINE)
+            if match:
+                name = match[1]
+                results = [job for label, job in records.items() if label.split(" / ")[-1] == name]
+                if len(results) == 1:
+                    selected[role] = results[0]
+    return selected
+
+
+def _versions(context):
+    raw = read_commit_text(context, "VERSION").data
+    version = raw.strip() if isinstance(raw, str) else None
+    if not version or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?", version):
+        version = None
+    files = {}
+    if context.kind is WorkflowKind.BRANCH:
+        return files, version
+    files["candidate", "VERSION"] = raw
+    files["candidate", "rust/Cargo.toml"] = read_commit_text(context, "rust/Cargo.toml").data
+    for path in ("VERSION", "rust/Cargo.toml"):
+        files["baseline", path] = read_commit_text(context, path, baseline=True).data
+    if version is None:
+        return files, None
+    path = f".github/release-metadata/v{version}.md"
+    files["candidate", path] = read_commit_text(context, path).data
+    return files, version
+
+
+def _platform_evidence(artifacts, needs, jobs, platform, version, store):
+    context = artifacts.context
+    role = platform.split("-", 1)[0]
+    rust_job = jobs.get(f"validate-and-build-rust-{role}")
+    package_job = jobs.get(f"build-and-verify-{role}-package")
+    rust = validation_producer(context, needs, rust_job, platform, rust=True).value
+    package = validation_producer(context, needs, package_job, platform, rust=False).value
+    unresolved = Record(issue="Unresolved Producer Attempt")
+
+    def save(key, record):
+        store((platform, key), record)
+
+    os_name = "macOS" if role == "macos" else "Windows"
+
+    def selected(producer, job, upload, *, is_rust, performed=None):
+        if producer is not None:
+            return producer
+        actual = find_step(job, performed) if performed else None
+        if actual and actual.get("outcome", actual.get("conclusion")) == "skipped":
+            return None
+        return observed_artifact_producer(context, needs, job, platform, upload, rust=is_rust)
+
+    rust_report = selected(rust, rust_job, "Upload Rust test evidence", is_rust=True)
+    binary_producer = selected(rust, rust_job, "Upload validated release binaries", is_rust=True)
+    simulation_producer = selected(rust, rust_job, "Upload Host simulation evidence", is_rust=True,
+                                   performed="Simulate Host behaviour with the release binaries")
+    phase_producer = selected(package, package_job, f"Upload {os_name} package validation results", is_rust=False,
+                              performed=f"Package and verify {os_name} ZIP")
+    zip_producer = selected(package, package_job, f"Upload {os_name} release ZIPs", is_rust=False)
+    checksum_producer = selected(package, package_job, f"Upload {os_name} ZIP checksums", is_rust=False)
+    installed_producer = selected(package, package_job, f"Upload {os_name} Host simulation evidence", is_rust=False,
+                                  performed=f"Verify {os_name} release installation")
+
+    identity = validation.binary_identity(artifacts, binary_producer) if binary_producer else unresolved
+    save("binary-identity", identity)
+    save("binary-simulation", validation.binary_simulation(artifacts, simulation_producer, identity)
+         if simulation_producer or identity.data is not None else unresolved)
+    save("rust-tests", validation.rust_tests(artifacts, rust_report) if rust_report else unresolved)
+    save("installer-core", validation.package_phase(artifacts, phase_producer, "installer-core")
+         if phase_producer else unresolved)
+    save("package-checksums", package_checksums(
+        artifacts, checksum_producer,
+        {validation.package_filename(version, host, platform) for host in ("codex", "claude")},
+    ) if checksum_producer and version else unresolved)
+    for host in ("codex", "claude"):
+        for phase in ("package-build", "package-integrity", "downloader"):
+            key = f"{phase}-{host}"
+            save(key, validation.package_phase(artifacts, phase_producer, key) if phase_producer else unresolved)
+        package_host = replace(zip_producer, host=host) if zip_producer else None
+        save(f"package-metadata-{host}", validation.package_metadata(artifacts, package_host, version)
+             if package_host else unresolved)
+        installed_host = replace(installed_producer, host=host) if installed_producer else None
+        # A credible failed or partial smoke record remains observable even
+        # when the original binary was not consumed by the terminal Gate.
+        save(f"installed-host-{host}", validation.installed_host(artifacts, installed_host, binary_producer, identity, version)
+             if installed_host else unresolved)
+
+
+def _publication_evidence(artifacts, needs, jobs, version, store):
+    if not version:
+        return ()
+    from release_publication_checks import expected_assets
+
+    context = artifacts.context
+    tag = f"v{version}"
+    expected = expected_assets(version)
+    terminal = needs.get("verify-published-release")
+    outputs = terminal.get("outputs") if isinstance(terminal, dict) else None
+    outputs = outputs if isinstance(outputs, dict) else {}
+    job = jobs.get("prepare-release-content")
+    # Prefer the consumed release-content attempt. Before any content is
+    # consumed, a confirmed upload is still valid observed producer evidence.
+    # Never replace a supplied invalid attempt.
+    content = Record(issue="Unresolved Producer Attempt")
+    content_attempt = outputs.get("release-content-artifact-attempt")
+    if content_attempt not in (None, ""):
+        if outputs.get("tag") == tag and outputs.get("version") == version:
+            content = release_content(artifacts, job, outputs)
+        else:
+            content = Record(issue="Identity Mismatch")
+    elif (not outputs.get("artifact-attempt") and isinstance(terminal, dict)
+          and terminal.get("result") in ("failure", "cancelled", "skipped", "timed_out")):
+        uploaded = find_step(job, "Upload validated release content")
+        producer = producer_source(context, job).value
+        if producer and uploaded and uploaded.get("outcome", uploaded.get("conclusion")) == "success":
+            content = release_content(artifacts, job, {
+                "version": version, "tag": tag, "release-content-artifact-attempt": producer.attempt,
+            })
+            if content.source:
+                content = replace(content, source=replace(content.source, observed_only=True))
+    store("release-content", content)
+    signed = signed_checksums(artifacts, jobs.get("verify-and-attest-release-assets"), outputs, version, expected)
+    store("signed-assets", signed)
+    verification = observed_release_verification(artifacts, needs, jobs.get("verify-published-release"),
+                                                 version, signed=signed)
+    store("release-verification", verification)
+    # The candidate is pinned to the checkout VERSION even when publication
+    # stopped before creating any artifact. Always distinguish absence from
+    # a failed or ambiguous API observation.
+    store("release-state", release_state(context, tag))
+    return expected
+
+
+def collect_summary(context, needs):
+    jobs = _observed_jobs(context)
+    job_sources = {role: source for role, job in jobs.items()
+                   if (source := producer_source(context, job).value) is not None}
+    version_files, version = _versions(context)
+    evidence, evidence_sources, issues = {}, {}, {}
+
+    def store(key, record):
+        if record.data is not None:
+            evidence[key] = record.data
+        if record.source is not None:
+            evidence_sources[key] = record.source
+        if record.issue:
+            issues[key] = record.issue
+
+    expected = ()
+    with Artifacts(context) as artifacts:
+        for platform in validation.PACKAGE_TARGETS:
+            _platform_evidence(artifacts, needs, jobs, platform, version, store)
+        if context.kind is WorkflowKind.PUBLISH:
+            expected = _publication_evidence(artifacts, needs, jobs, version, store)
+    return (jobs, job_sources, evidence, evidence_sources), {
+        "attempt_record": run_attempt(context), "evidence_issues": issues,
+        "version_files": version_files, "expected_assets": expected,
+    }

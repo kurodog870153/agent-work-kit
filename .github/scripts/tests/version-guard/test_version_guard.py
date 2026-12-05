@@ -19,6 +19,23 @@ class VersionGuardTests(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ["git", "show", "main:VERSION"])
 
+    def test_candidate_context_uses_explicit_event_baselines(self):
+        sha, base, head = "a" * 40, "b" * 40, "c" * 40
+        pull = {"pull_request": {"number": 3, "base": {"ref": "main", "sha": base}, "head": {"sha": head}}}
+        push = {"ref": "refs/heads/main", "before": base, "after": sha}
+        with patch.object(guard.subprocess, "run", return_value=Mock(stdout=sha)) as run:
+            self.assertEqual(guard.candidate_context(Path("."), "pull_request", pull, sha), base)
+            self.assertEqual(guard.candidate_context(Path("."), "push", push, sha), base)
+            self.assertIn(["git", "merge-base", "--is-ancestor", head, sha], [c.args[0] for c in run.call_args_list])
+            for name, event in (("workflow_dispatch", push), ("push", {**push, "before": "0" * 40}),
+                                ("push", {**push, "after": base}), ("push", {**push, "before": sha}),
+                                ("push", {**push, "ref": "refs/heads/feature"}),
+                                ("pull_request", {"pull_request": {**pull["pull_request"], "base": {"ref": "other", "sha": base}}})):
+                with self.subTest(name=name, event=event), self.assertRaises(ValueError):
+                    guard.candidate_context(Path("."), name, event, sha)
+        with patch.object(guard.subprocess, "run", return_value=Mock(stdout=base)), self.assertRaises(ValueError):
+            guard.candidate_context(Path("."), "push", push, sha)
+
     def test_semver_ordering(self):
         for newer, older in [
             ("0.10.0", "0.9.9"),

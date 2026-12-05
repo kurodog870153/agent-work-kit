@@ -100,3 +100,18 @@ Global Instructions 未啟用時，不參與其目標檢查或安裝交易；啟
 3. 保留套件及下載資源的完整性驗證（含既有外部 SHA-256）、使用者層級互斥、邏輯原子性、狀態提交及安全復原。Skill／Work 不強制 Fingerprint 的設計不適用於此套件完整性契約。
 4. 安裝鎖驗收限於同一使用者並行拒絕、正常退出後再次取得、異常退出後再次取得，以及實際 SID／UID 的輕量識別檢查；不新增跨使用者完整並行安裝 E2E、共用目標鎖或帳號隔離測試。保留既有安裝交易、路徑安全、跨磁碟安裝及復原驗收。
 5. 一般 CI 驗證三入口、雙 Host、安裝鎖、交易復原、自訂／跨本機磁碟、含空白及合法非 ASCII 路徑、安全邊界及既有 Release E2E 網路隔離。模擬 Host 從非安裝 CWD 實際使用生成入口的路徑讀取 Bootstrap、Root、State 並執行 CLI；不要求真實 Host 或非管理員專項驗收。
+
+### 6.1 驗證責任
+
+| 層級 | 責任 |
+| --- | --- |
+| Native Module | Parser／Policy／Lock／Integrity 的完整原生正反規則。 |
+| Native Core | 安全預檢、State、各必要交易階段、首次／更新失敗、Crash／Recovery 的實際 Bytes 與清理。 |
+| Entry | 三入口的 argv、Help／Dry Run／Verbose、Exit、互動／取消及下層委派。 |
+| Package／Downloader E2E | 真實 ZIP／Checksum／傳輸、各 Host 實際安裝、代表性 rollback/crash、共存與 Network Isolation。 |
+| Installed Host Smoke | 部署後入口及 Runtime 使用，責任遵循 Skill 架構；Binary 身分遵循 Actions 規範。 |
+
+1. Host-independent 完整規則歸屬 Native Module／Core，不因入口或 Host 重跑；各 Host 仍必須驗證其實體入口、資源、Global Instructions、安全與獨立啟用。精簡上層之前先補足下層相同語意及原因／Exit Assertion。
+2. Transaction 驗證保留所有必要 Failure／Crash 階段，包含 commit failure；恢復須比對原有／新內容與 State 的確切 Snapshot，不能只驗程序成功或 Transaction 目錄消失。Windows/macOS 依相同語意命名，技術 Helper 可不同。
+3. 跨 Volume／Drive 必須以真實不同檔案系統驗證 Host Entry、Global Instructions Backup／新 Source Bytes、Recovery 及 Temporary 清理。僅當 Runner 沒有獨立 Home Volume／Drive（實際裝置／磁碟根判斷）時，允許明確 `[SKIP] Cross-volume recovery: No separate Home volume available.`；不建立或掛載額外磁碟、不使用 Mock、不宣告該案例通過。實際具備環境時必須執行完整驗證；其他失敗、未明示的跳過、探測或建立測試目錄錯誤均不得視為成功。Windows/macOS 採相同語意；此例外不適用 Rust Workspace／Doc Tests 或其他必要 Native 測試。
+4. Source Installer 的原生 Build 與正式 CI 封裝輸入必須隔離；Source／Package 每個 Root 的完整 Skill Validate 一次，各 Skill 仍各自 Discover／Resolve。不用 Mock 取代原生 Lock、Process Tree／Job Object、Console、Firewall／Sandbox 或實際 ZIP 交付。

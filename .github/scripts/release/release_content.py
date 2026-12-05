@@ -1,4 +1,4 @@
-"""Resolve release prose from committed metadata and merged pull requests."""
+"""Resolve release prose from committed metadata and validate PR source history."""
 
 import re
 import argparse
@@ -70,35 +70,12 @@ def declarations(body, tag):
     return result
 
 
-def resolve(root, tag, pulls):
+def resolve(root, tag):
     chosen, path = metadata(root, tag)
     sources = {key: path for key in chosen}
     if path:
         return chosen, sources
-    explicit = {"title": [], "description": []}
-    for pull in pulls:
-        for key, value in declarations(pull.get("body"), tag).items():
-            explicit[key].append((value, f"PR #{pull['number']}"))
-    for key in ("title", "description"):
-        if key in chosen:
-            continue
-        values = explicit[key]
-        if values:
-            if len({value for value, _ in values}) != 1:
-                raise ValueError(f"conflicting PR Release {key} declarations: {', '.join(source for _, source in values)}")
-            chosen[key], sources[key] = values[0]
-            continue
-        if len(pulls) != 1:
-            raise ValueError(f"Release {key} needs metadata or an unambiguous merged PR; found {len(pulls)} PRs")
-        pull = pulls[0]
-        if key == "title":
-            summary = re.sub(r"^(feat|fix|refactor)(\([^)]+\))?:\s*", "", pull["title"], flags=re.I)
-            chosen[key] = valid_title(f"{tag} — {summary}", tag)
-        else:
-            body = HEADING.split(pull.get("body") or "", 1)[0].strip()
-            chosen[key] = valid_description(body if body else chosen.get("title", pull["title"]).removeprefix(f"{tag} — "))
-        sources[key] = f"PR #{pull['number']} fallback"
-    return chosen, sources
+    raise ValueError("Release Title and Description require committed metadata; PR fallback is not allowed")
 
 
 def preflight_sources(root, repository, tag, pull, base_ref):
@@ -111,10 +88,10 @@ def preflight_sources(root, repository, tag, pull, base_ref):
     check_metadata_alignment(root, tag, published)
     base_sha = checked_git(root, "rev-parse", base_ref)
     baseline_tag, _, _ = published_baseline(root, repository, base_sha)
-    pulls = related_pulls(root, repository, tag, base_sha, baseline_tag)
+    pulls = related_pulls(root, repository, base_sha, baseline_tag)
     if any(item["number"] == pull["number"] for item in pulls):
         raise ValueError("current PR is already included in the published release range")
-    return resolve(root, tag, [*pulls, pull])
+    return resolve(root, tag)
 
 
 def main():

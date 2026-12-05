@@ -572,25 +572,56 @@ fn preview_enumeration_validates_every_physical_entry_and_never_mixes_correction
 }
 
 #[cfg(unix)]
+fn link_file(target: &std::path::Path, link: &std::path::Path) {
+    std::os::unix::fs::symlink(target, link).expect("create required file symlink");
+}
+
+#[cfg(windows)]
+fn link_file(target: &std::path::Path, link: &std::path::Path) {
+    std::os::windows::fs::symlink_file(target, link)
+        .expect("required file symlink needs Developer Mode or symlink privilege");
+}
+
+#[cfg(unix)]
+fn link_dir(target: &std::path::Path, link: &std::path::Path) {
+    std::os::unix::fs::symlink(target, link).expect("create required directory symlink");
+}
+
+#[cfg(windows)]
+fn link_dir(target: &std::path::Path, link: &std::path::Path) {
+    let plain = |path: &std::path::Path| path.to_string_lossy().replace('/', "\\");
+    let output = std::process::Command::new("cmd")
+        .args(["/D", "/C", "mklink", "/J"])
+        .arg(plain(link))
+        .arg(plain(target))
+        .output()
+        .expect("launch junction creation");
+    assert!(output.status.success(), "required junction: {output:?}");
+}
+
 #[test]
 fn preview_enumeration_rejects_file_and_directory_symlinks() {
-    use std::os::unix::fs::symlink;
     let dir = Dir::new("preview-enumeration-links");
     let store = FsStore::open(&dir.0);
     store.save_preview(&preview("a"), None).unwrap();
     let tasks = dir.0.join("preview/task");
-    symlink(tasks.join("a.json"), tasks.join("link.json")).unwrap();
+    link_file(&tasks.join("a.json"), &tasks.join("link.json"));
     assert_eq!(
         store.preview_ids().unwrap_err().reason,
         Reason::InvalidRecord
     );
     fs::remove_file(tasks.join("link.json")).unwrap();
     fs::rename(&tasks, dir.0.join("real-tasks")).unwrap();
-    symlink(dir.0.join("real-tasks"), &tasks).unwrap();
+    link_dir(&dir.0.join("real-tasks"), &tasks);
     assert_eq!(
         store.preview_ids().unwrap_err().reason,
         Reason::InvalidRecord
     );
+    // Remove the alias explicitly before the temporary tree is removed.
+    #[cfg(unix)]
+    fs::remove_file(&tasks).unwrap();
+    #[cfg(windows)]
+    fs::remove_dir(&tasks).unwrap();
 }
 
 #[test]

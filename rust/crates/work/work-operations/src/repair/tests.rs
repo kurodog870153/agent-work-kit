@@ -85,6 +85,13 @@ fn all_formal_records_round_trip_with_the_normal_typed_reader() {
     macro_rules! round_trip {
         ($schema:expr, $record:ty) => {{
             let input = example($schema);
+            let invalid_version = input.replace("\"version\":1", "\"version\":0");
+            assert_ne!(invalid_version, input);
+            reject(
+                &invalid_version,
+                RecordErrorCode::RuleViolation,
+                Some("/record/version"),
+            );
             let sealed = seal_record(&input).unwrap();
             let text = encode(&sealed).unwrap();
             let record: $record = unseal(&text).unwrap();

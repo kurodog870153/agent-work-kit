@@ -57,7 +57,7 @@ class RustTestResultsTests(unittest.TestCase):
             self.assertEqual(report["doc_tests"]["passed"], 1)
             self.assertEqual(report["test_count"], 1)
             self.assertEqual(report["test_counts"], {"passed": 1, "failed": 0, "skipped": 0})
-            self.assertEqual(report["phases"]["compile"]["duration_seconds"], 2.5)
+            self.assertEqual(report["phases"]["test"]["duration_seconds"], 2.5)
 
     def test_skipped_workspace_and_ignored_doc_tests_cannot_pass(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -113,7 +113,7 @@ class RustTestResultsTests(unittest.TestCase):
     def test_report_preserves_failure_and_missing_doc_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for phase, code in (("compile", 0), ("test", 1), ("doc", 0)):
+            for phase, code in (("test", 1), ("doc", 0)):
                 (root / f"{phase}.json").write_text(json.dumps({"phase": phase, "duration_seconds": 2.5, "exit_code": code}), encoding="utf-8")
             (root / "junit.xml").write_text('<testsuites><testsuite name="binary"><testcase classname="suite" name="case" time="1.25"><failure /></testcase></testsuite></testsuites>', encoding="utf-8")
             report = rust_test_results.build_report(root, root / "junit.xml", {"platform": "macos", "commit": "abc", "toolchain": "1.85.0"})
@@ -129,10 +129,35 @@ class RustTestResultsTests(unittest.TestCase):
             self.assertEqual(tests, [])
             self.assertIn("invalid", error)
 
+    def test_invalid_identity_and_suite_statistics_fail_closed(self):
+        for xml in (
+            '<testsuites><testsuite name="binary"><testcase name="same"/><testcase name="same"/></testsuite></testsuites>',
+            '<testsuites><testsuite name="binary" tests="2"><testcase name="one"/></testsuite></testsuites>',
+            '<testsuites><testsuite name="binary" failures="1"><testcase name="one"/></testsuite></testsuites>',
+            '<testsuites><testsuite name="binary" errors="1"><testcase name="one"/></testsuite></testsuites>',
+            '<testsuites><testsuite name="binary" skipped="1"><testcase name="one"/></testsuite></testsuites>',
+            '<testsuites><testsuite name="binary"/></testsuites>',
+            '<testsuites><testsuite name="binary"><testcase/></testsuite></testsuites>',
+        ):
+            with self.subTest(xml=xml), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "junit.xml"
+                path.write_text(xml, encoding="utf-8")
+                tests, error = rust_test_results.parse_junit(path)
+                self.assertEqual(tests, [])
+                self.assertTrue(error)
+
+    def test_invalid_phase_measurements_are_not_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.json"
+            for duration, code in ((float("nan"), 0), (float("inf"), 0), (-1, 0), (True, 0), (1, False)):
+                path.write_text(json.dumps({"phase": "test", "duration_seconds": duration, "exit_code": code}), encoding="utf-8")
+                with self.subTest(duration=duration, code=code):
+                    self.assertEqual(rust_test_results.load_phase(path.parent, "test")["status"], "invalid")
+
     def test_enforcement_uses_test_evidence_not_uploaded_report(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for phase, code in (("compile", 0), ("test", 1), ("doc", 0)):
+            for phase, code in (("test", 1), ("doc", 0)):
                 (root / f"{phase}.json").write_text(json.dumps({"phase": phase, "duration_seconds": 1, "exit_code": code}), encoding="utf-8")
             (root / "doc.log").write_text("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n", encoding="utf-8")
             (root / "junit.xml").write_text('<testsuites><testsuite name="binary"><testcase name="case" time="1" /></testsuite></testsuites>', encoding="utf-8")
@@ -142,7 +167,7 @@ class RustTestResultsTests(unittest.TestCase):
     def test_enforcement_logs_failed_test_and_captured_stderr(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for phase, code in (("compile", 0), ("test", 100), ("doc", 0)):
+            for phase, code in (("test", 100), ("doc", 0)):
                 (root / f"{phase}.json").write_text(json.dumps({"phase": phase, "duration_seconds": 1, "exit_code": code}), encoding="utf-8")
             (root / "doc.log").write_text("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n", encoding="utf-8")
             (root / "junit.xml").write_text(

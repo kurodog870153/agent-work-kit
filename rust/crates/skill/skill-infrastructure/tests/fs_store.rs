@@ -100,7 +100,7 @@ fn link_dir(target: &Path, link: &Path) -> bool {
     }
 }
 
-/// Create a file symlink; `false` when the platform denies it (Windows without privilege).
+/// Create a required file symlink; failure must fail the calling test.
 fn link_file(target: &Path, link: &Path) -> bool {
     fs::create_dir_all(link.parent().expect("parent")).expect("dirs");
     #[cfg(unix)]
@@ -318,13 +318,13 @@ fn file_links_are_validated_like_directory_links() {
     base(&tree);
     tree.outside("outside/secret.md", "outside");
     let install = tree.install();
-    if !link_file(
-        &tree.root.join("outside/secret.md"),
-        &install.join("work/instructions/secret.md"),
-    ) {
-        eprintln!("file symlinks are unavailable here; directory links cover this boundary");
-        return;
-    }
+    assert!(
+        link_file(
+            &tree.root.join("outside/secret.md"),
+            &install.join("work/instructions/secret.md"),
+        ),
+        "required file symlink needs platform support and symlink privilege"
+    );
     let store = FsStore::open(&install).unwrap();
     assert_eq!(
         reason_of(&store, &SourceRef::skill("work", "instructions/secret.md")),
