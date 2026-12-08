@@ -7,16 +7,14 @@
 use std::collections::BTreeMap;
 
 use crate::error::{ContractError, ContractResult};
-use crate::model::{CommandNode, ContractRecord, Example};
+use crate::model::{CommandNode, ContractRecord};
 use crate::validation;
 
 /// Resources one domain supplies to build its own registry.
 #[derive(Debug, Clone)]
 pub struct DomainResources {
-    pub domain: String,
     pub root_commands: Vec<CommandNode>,
     pub contracts: Vec<ContractRecord>,
-    pub examples: BTreeMap<String, BTreeMap<String, Example>>,
 }
 
 /// Indexed command entry. `path` is the space-separated command path.
@@ -29,10 +27,8 @@ pub struct CommandEntry {
 /// Validated, immutable view of one domain's public contract surface.
 #[derive(Debug, Clone)]
 pub struct Registry {
-    domain: String,
     commands: BTreeMap<String, CommandEntry>,
     contracts: BTreeMap<String, ContractRecord>,
-    examples: BTreeMap<String, BTreeMap<String, Example>>,
 }
 
 impl Registry {
@@ -49,10 +45,8 @@ impl Registry {
             }
         }
         let mut registry = Self {
-            domain: resources.domain,
             commands: BTreeMap::new(),
             contracts,
-            examples: resources.examples,
         };
         for root in &resources.root_commands {
             registry.index_command(root, "")?;
@@ -89,22 +83,12 @@ impl Registry {
         Ok(())
     }
 
-    pub fn domain(&self) -> &str {
-        &self.domain
-    }
-
     pub fn command(&self, path: &str) -> Option<&CommandEntry> {
         self.commands.get(path)
     }
 
     pub fn commands(&self) -> impl Iterator<Item = &CommandEntry> {
         self.commands.values()
-    }
-
-    pub fn root_commands(&self) -> impl Iterator<Item = &CommandEntry> {
-        self.commands
-            .values()
-            .filter(|entry| !entry.path.contains(' '))
     }
 
     pub fn contract(&self, id: &str) -> Option<&ContractRecord> {
@@ -115,18 +99,29 @@ impl Registry {
         self.contracts.values()
     }
 
-    pub fn example(&self, id: &str, scenario: &str) -> Option<&Example> {
-        self.examples.get(id)?.get(scenario)
-    }
+    /// Rebuild the public discovery index using effective model schemas.
+    pub fn discovery(&self) -> ContractResult<crate::discovery::DiscoveryIndex> {
+        use crate::discovery::{DescriptionKind, DiscoveryIndex, DiscoverySource};
+        use crate::model::ContractKind;
+        use crate::payload::{CONTRACT_DESCRIPTION_RESPONSE, OBJECT_DESCRIPTION_RESPONSE};
 
-    pub fn scenarios(&self, id: &str) -> Vec<&str> {
-        self.examples
-            .get(id)
-            .map(|items| items.keys().map(String::as_str).collect())
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn examples_index(&self) -> &BTreeMap<String, BTreeMap<String, Example>> {
-        &self.examples
+        let mut sources = self
+            .contracts()
+            .map(|record| {
+                let kind = match record.description.kind {
+                    ContractKind::SemanticRequest | ContractKind::GeneratedRequest => {
+                        DescriptionKind::Request
+                    }
+                    ContractKind::Response | ContractKind::Envelope => DescriptionKind::Response,
+                    ContractKind::Artifact => DescriptionKind::Artifact,
+                };
+                DiscoverySource::new(&record.description.id, kind, record.schema.clone())
+            })
+            .collect::<Vec<_>>();
+        sources.extend(DiscoverySource::description_responses(
+            CONTRACT_DESCRIPTION_RESPONSE,
+            OBJECT_DESCRIPTION_RESPONSE,
+        )?);
+        DiscoveryIndex::build(sources)
     }
 }

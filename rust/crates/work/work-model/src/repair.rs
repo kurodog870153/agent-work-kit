@@ -1,10 +1,37 @@
 //! Current-record repair results; not a publication or approval.
 
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::{RecordEnvelope, StoredRecord};
 
 pub const RECORD_REPAIR_REQUEST: &str = "work-record-repair-request";
 pub const RECORD_VALIDATE_RESPONSE: &str = "work-record-validate-response";
-pub const RECORD_SEAL_RESPONSE: &str = "work-record-seal-response";
+
+/// Offline repair input with an optional integrity digest and a formal record.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordRepairInput<T> {
+    #[serde(
+        default,
+        deserialize_with = "optional_digest",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(default, with = "String")]
+    /// Existing integrity digest if available, supplied as a non-null string.
+    pub digest: Option<String>,
+    pub record: T,
+}
+
+fn optional_digest<'de, D: Deserializer<'de>>(decoder: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(decoder).map(Some)
+}
+
+impl RecordEnvelope<StoredRecord> {
+    /// Artifact contract for this sealed envelope.
+    pub fn artifact_id(&self) -> &str {
+        self.record.schema()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -44,10 +71,14 @@ impl RecordErrorCode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+/// Reason and location of a rejected repair record.
 pub struct RecordDiagnostic {
+    /// Stable identifier for the failed record validation rule.
     pub code: RecordErrorCode,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Property path where the failure was found.
     pub path: Option<String>,
+    /// Explanation of the validation failure.
     pub message: String,
 }
 
@@ -62,9 +93,13 @@ impl RecordDiagnostic {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+/// Single-record validation report for offline repair.
 pub struct RecordValidation {
+    /// Whether this single record passed current record validation.
     pub valid: bool,
+    /// Whether the digest was missing, matched, or differed.
     pub digest_status: DigestStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Failure detail when the supplied record is invalid.
     pub error: Option<RecordDiagnostic>,
 }

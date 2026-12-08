@@ -1,5 +1,6 @@
 param([Parameter(Mandatory = $true)][string] $PackageDirectory)
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Invoke-BatchEntry([string] $Entry, [string[]] $Tokens) {
     # Windows PowerShell 5.1 may turn native stderr into ErrorRecord objects.
@@ -79,13 +80,15 @@ try {
             $archive = Join-Path $output "agent-work-kit-v${version}-${installerHost}-windows-x64-msvc.zip"
             if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'expected Windows Host ZIP' }
             $package = Join-Path $scratch "p-$installerHost"
-            Expand-Archive -LiteralPath $archive -DestinationPath $package
+            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $package)
             $entry = Join-Path $package 'install-agent-work-kit-from-package.bat'
             if (-not (Test-Path -LiteralPath $entry)) { throw 'new Package entry is missing' }
-            $installDir = Join-Path $scratch "i-$installerHost/agent-work-kit"
+            $baseDir = Join-Path $scratch "i-$installerHost"
+            $hostDir = if ($installerHost -ceq "codex") { ".agents" } else { ".claude" }
+            $installDir = Join-Path $baseDir "$hostDir/agent-work-kit"
             $skillsParent = Join-Path $installDir "skills"
             $caseName = 'install formal ZIP'
-            $result = Invoke-BatchEntry $entry @('--host', $installerHost, '--non-interactive', '--global-instructions', 'no', '--install-dir', $installDir)
+            $result = Invoke-BatchEntry $entry @('--host', $installerHost, '--non-interactive', '--global-instructions', 'no', '--base-dir', $baseDir)
             Assert-EntrySuccess $installerHost $caseName $result
             $caseName = 'verify installed resources'
             $statePath = Join-Path $installDir 'install-state.json'
@@ -104,7 +107,7 @@ try {
             if ($state.host -cne $installerHost -or $releaseInfo.host -cne $installerHost -or
                 $state.status -ne 'installed' -or $state.version -ne $releaseInfo.version -or
                 $state.rust_workspace_version -ne $releaseInfo.rust_workspace_version -or
-                $state.install_dir -ne $installDir) { Fail-Entry $installerHost $caseName 'Windows Package state is invalid' $result }
+                $state.base_dir -ne $baseDir) { Fail-Entry $installerHost $caseName 'Windows Package state is invalid' $result }
         } catch {
             if ($_.Exception.Message.StartsWith('[FAIL] Windows Package entry:')) { throw }
             Fail-Entry $installerHost $caseName $_.Exception.Message $result

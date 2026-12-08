@@ -9,10 +9,12 @@ use std::io::Read;
 
 use clap::ArgMatches;
 use contract_core::clap_tree;
-use contract_core::query::{self, ListScope};
+use contract_core::model::PublicContract;
+use contract_core::query;
+use contract_core::schema::{TypedData, TypedEnvelope};
 use serde::Serialize;
 use skill_infrastructure::FsStore;
-use skill_model::{Envelope, ErrorData, Reason, RequestDto, SkillError};
+use skill_model::{ErrorData, Reason, RequestDto, SkillError};
 
 mod commands;
 
@@ -30,23 +32,9 @@ const OK: u8 = 0;
 const FAILED: u8 = 1;
 const USAGE: u8 = 2;
 
-fn emit<T: Serialize>(envelope: &Envelope<T>) -> Output {
-    let (code, text) = match serde_json::to_string_pretty(envelope) {
-        Ok(text) => (
-            if matches!(envelope, Envelope::Ok { .. }) {
-                OK
-            } else {
-                FAILED
-            },
-            text,
-        ),
-        Err(error) => (
-            FAILED,
-            format!(
-                "{{\"status\":\"error\",\"error\":{{\"reason\":\"serialize\",\"message\":{error:?}}}}}"
-            ),
-        ),
-    };
+fn emit<T: Serialize>(envelope: &TypedEnvelope<T, ErrorData>, pretty: bool) -> Output {
+    let (ok, text) = envelope.render(pretty);
+    let code = if ok { OK } else { FAILED };
     Output {
         code,
         stdout: format!("{text}\n"),
@@ -54,12 +42,22 @@ fn emit<T: Serialize>(envelope: &Envelope<T>) -> Output {
     }
 }
 
-fn success<T: Serialize>(data: T) -> Output {
-    emit(&Envelope::Ok { data })
+fn success<T: Serialize + PublicContract>(value: T) -> Output {
+    emit(
+        &TypedEnvelope::Ok {
+            data: TypedData::new(T::ID, value),
+        },
+        true,
+    )
 }
 
-fn failure(error: ErrorData) -> Output {
-    emit::<()>(&Envelope::Error { error })
+fn failure(value: ErrorData) -> Output {
+    emit::<()>(
+        &TypedEnvelope::Error {
+            error: TypedData::new(ErrorData::ID, value),
+        },
+        true,
+    )
 }
 
 fn skill_failure(error: &SkillError) -> Output {
@@ -198,35 +196,24 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
         ));
     };
     match name {
-        "list" => {
-            let scope = match text(sub, "scope") {
-                Some("commands") => ListScope::Commands,
-                Some("contracts") => ListScope::Contracts,
-                _ => ListScope::All,
-            };
-            success(query::list(&registry, scope, text(sub, "prefix")))
-        }
-        "describe" => match (text(sub, "command"), text(sub, "contract")) {
-            (Some(path), None) => query::describe_command(&registry, path)
+        "list" => success(query::list_commands(&registry)),
+        "describe" => match (
+            text(sub, "command"),
+            text(sub, "contract"),
+            text(sub, "object"),
+        ) {
+            (Some(path), None, None) => query::describe_leaf(&registry, path)
                 .map_or_else(|error| contract_failure(&error), success),
-            (None, Some(id)) => query::describe_contract(&registry, id)
+            (None, Some(id), None) => registry
+                .discovery()
+                .and_then(|index| index.contract(id).cloned())
                 .map_or_else(|error| contract_failure(&error), success),
-            _ => skill_failure(&SkillError::new(
-                Reason::InvalidRequest,
-                "describe needs exactly one of --command or --contract",
-            )),
+            (None, None, Some(id)) => registry
+                .discovery()
+                .and_then(|index| index.object(id).cloned())
+                .map_or_else(|error| contract_failure(&error), success),
+            _ => unreachable!("Clap requires exactly one discovery selector"),
         },
-        "scaffold" => {
-            let branches: Vec<String> = sub
-                .get_many::<String>("branch")
-                .map(|values| values.cloned().collect())
-                .unwrap_or_default();
-            match required(sub, "contract") {
-                Ok(id) => query::scaffold_query(&registry, id, &branches)
-                    .map_or_else(|error| contract_failure(&error), success),
-                Err(error) => skill_failure(&error),
-            }
-        }
         _ => run_runtime(name, sub, stdin),
     }
 }
@@ -238,7 +225,7 @@ fn run_runtime(name: &str, sub: &ArgMatches, stdin: &mut dyn FnMut() -> String) 
             "discover" => Ok(success(skill_flow::discover(
                 &store,
                 required(sub, "skill")?,
-                text(sub, "node").unwrap_or(""),
+                required(sub, "node")?,
             )?)),
             "resolve" => {
                 let request = read_request("--request", required(sub, "request")?, stdin)?;

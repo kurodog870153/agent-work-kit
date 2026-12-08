@@ -57,18 +57,6 @@ fn validate_command(registry: &Registry, path: &str) -> ContractResult<()> {
                 ));
             }
         }
-        if argument.action == ArgumentAction::SetTrue && argument.nargs_any {
-            return Err(fail(
-                "invalid_argument_action",
-                format!("Boolean flag cannot accept any number of values: {path}"),
-            ));
-        }
-        if argument.nargs_any && argument.action != ArgumentAction::Append {
-            return Err(fail(
-                "invalid_argument_action",
-                format!("Only append arguments accept any number of values: {path}"),
-            ));
-        }
     }
     for group in &node.exclusive_groups {
         if group.members.len() < 2 {
@@ -84,14 +72,6 @@ fn validate_command(registry: &Registry, path: &str) -> ContractResult<()> {
                     format!("Unknown exclusive group member {path}: {member}"),
                 ));
             }
-        }
-    }
-    for (flag, id) in &node.response_variants {
-        if !flags.contains(flag.as_str()) || registry.contract(id).is_none() {
-            return Err(fail(
-                "invalid_response_variant",
-                format!("Invalid response variant {path}: {flag}"),
-            ));
         }
     }
     for link in [&node.request_contract, &node.response_contract] {
@@ -126,27 +106,6 @@ pub fn validate(registry: &Registry) -> ContractResult<()> {
     }
     for entry in registry.commands() {
         validate_command(registry, &entry.path)?;
-    }
-    for (id, scenarios) in registry.examples_index() {
-        let record = registry.contract(id).ok_or_else(|| {
-            fail(
-                "example_unknown_contract",
-                format!("Unknown contract: {id}"),
-            )
-        })?;
-        for (scenario, example) in scenarios {
-            if scenario.is_empty() {
-                return Err(fail("empty_scenario", "Empty scenario name."));
-            }
-            if example.valid && !record.schema.matches(&example.example) {
-                return Err(fail(
-                    "invalid_contract_example",
-                    format!(
-                        "Declared valid example does not match its structural contract: {id}/{scenario}"
-                    ),
-                ));
-            }
-        }
     }
     Ok(())
 }

@@ -1,7 +1,72 @@
 use super::*;
 use crate::{encode, unseal};
+use work_model::{
+    CORRECTION_SCHEMA, DISCUSSION_SCHEMA, EXECUTION_SCHEMA, REQUIREMENT_ACCEPTANCE_SCHEMA,
+    TASK_ACCEPTANCE_SCHEMA, TASK_SCHEMA,
+};
+
+#[test]
+fn evidence_ref_preserves_formal_discussion_bytes_and_digest() {
+    // This canonical fragment uses the original internally tagged wire form.
+    let previous_evidence = r#"[
+    {
+      "target": {
+        "kind": "goal"
+      },
+      "confirmed_by": [
+        {
+          "kind": "request",
+          "id": "R01"
+        },
+        {
+          "kind": "answer",
+          "id": "q1"
+        }
+      ]
+    }
+  ]"#;
+    let mut record: work_model::RecordEnvelope<DiscussionRecord> =
+        crate::decode(&DISCUSSION.replacen('{', r#"{"digest":"unused","#, 1)).unwrap();
+    let baseline = crate::encode(&record.record).unwrap().replace(
+        r#""round_evidence": []"#,
+        &format!(r#""round_evidence": {previous_evidence}"#),
+    );
+    record.record = crate::decode(&baseline).unwrap();
+    assert_eq!(crate::encode(&record.record).unwrap(), baseline);
+    let expected_digest = crate::digest(baseline.as_bytes());
+    assert_eq!(
+        crate::record_digest(&record.record).unwrap(),
+        expected_digest
+    );
+    let sealed = crate::seal(&record.record).unwrap();
+    let restored: DiscussionRecord = crate::unseal(&sealed).unwrap();
+    assert_eq!(restored, record.record);
+    for invalid in [
+        r#"["request", "R01"]"#,
+        r#"{"kind":"request","id":"R01","extra":false}"#,
+        r#"{"kind":"request","id":"R01","id":"R02"}"#,
+        r#"{"kind":"unknown","id":"R01"}"#,
+    ] {
+        let invalid_record = baseline.replace(
+            r#"{
+          "kind": "request",
+          "id": "R01"
+        }"#,
+            invalid,
+        );
+        assert!(
+            crate::decode::<DiscussionRecord>(&invalid_record).is_err(),
+            "{invalid}"
+        );
+    }
+}
 
 const DISCUSSION: &str = r#"{"record":{"schema":"work-discussion","id":"d1","version":1,"status":"open","requests":[{"id":"R01","text":"  original\n"}],"current_state":{"goal":"","requirements":[],"constraints":[],"decisions":[]},"open_request_ids":["R01"],"questions":[],"pending":[],"round_evidence":[]}}"#;
+const CORRECTION: &str = r#"{"record":{"schema":"work-correction","id":"cor-1","version":1,"target":{"kind":"discussion","id":"disc-1","version":1},"statement":"Correct evidence.","reason":"Typo.","origin":{"source":"user"}}}"#;
+const TASK: &str = r#"{"record":{"schema":"work-task","id":"task-1","version":1,"specification":{"title":"Report","goal":"Export report","discussion_refs":[{"id":"disc-1","version":1,"requirements":[],"constraints":[],"decisions":[]}],"deliverables":[{"id":"d1","text":"PDF"}],"constraints":[],"decisions":[],"dependencies":[],"criteria":[{"id":"c1","text":"PDF opens","deliverable_ids":["d1"]}]},"status":"open"}}"#;
+const EXECUTION: &str = r#"{"record":{"schema":"work-execution","id":"exec-1","version":1,"task_id":"task-1","attempts":[{"anomalies":[],"changes":[],"evidence":[],"id":"a1","result":"succeeded","task_version":1,"verification":[]}]}}"#;
+const TASK_ACCEPTANCE: &str = r#"{"record":{"schema":"work-task-acceptance","id":"ta-1","version":1,"task_id":"task-1","conclusions":[{"correction_refs":[],"criterion_id":"c1","evidence":"PDF opens.","origin":{"source":"user"},"task_version":1,"verdict":"passed"}]}}"#;
+const REQUIREMENT_ACCEPTANCE: &str = r#"{"record":{"schema":"work-requirement-acceptance","id":"ra-1","version":1,"discussion_id":"disc-1","conclusions":[{"correction_refs":[],"discussion_version":1,"evidence":"Verified.","origin":{"source":"user"},"scope":{"kind":"discussion"},"task_refs":[],"verdict":"passed"}]}}"#;
 
 #[test]
 fn digest_status_and_round_trip_preserve_request_text() {
@@ -53,8 +118,16 @@ fn malformed_unknown_and_nested_invalid_input_is_rejected() {
 }
 
 fn example(schema: &str) -> String {
-    let examples = work_model::contract_examples();
-    serde_json::to_string(&examples[schema]["default"].example).unwrap()
+    match schema {
+        DISCUSSION_SCHEMA => DISCUSSION,
+        CORRECTION_SCHEMA => CORRECTION,
+        TASK_SCHEMA => TASK,
+        EXECUTION_SCHEMA => EXECUTION,
+        TASK_ACCEPTANCE_SCHEMA => TASK_ACCEPTANCE,
+        REQUIREMENT_ACCEPTANCE_SCHEMA => REQUIREMENT_ACCEPTANCE,
+        other => panic!("unknown artifact contract {other}"),
+    }
+    .to_owned()
 }
 
 fn reject(text: &str, code: RecordErrorCode, path: Option<&str>) {
@@ -93,7 +166,15 @@ fn all_formal_records_round_trip_with_the_normal_typed_reader() {
                 Some("/record/version"),
             );
             let sealed = seal_record(&input).unwrap();
+            assert_eq!(sealed.artifact_id(), $schema);
             let text = encode(&sealed).unwrap();
+            let contract = StoredRecordSchema::contracts()
+                .unwrap()
+                .into_iter()
+                .find(|contract| contract.description.id == sealed.artifact_id())
+                .unwrap();
+            let value = serde_json::from_str(&text).unwrap();
+            assert!(contract.schema.matches(&value));
             let record: $record = unseal(&text).unwrap();
             assert_eq!(crate::seal(&record).unwrap(), text);
             assert_eq!(validate_record(&text).digest_status, DigestStatus::Valid);
@@ -129,7 +210,8 @@ fn invalid_domains_for_each_formal_kind_and_valid_repeated_history() {
         value.version = 2;
         value.round_evidence.push(work_model::RoundEvidence {
             target: work_model::StateTarget::Requirement { id: String::new() },
-            confirmed_by: vec![work_model::EvidenceRef::Request {
+            confirmed_by: vec![work_model::EvidenceRef {
+                kind: work_model::EvidenceKind::Request,
                 id: value.requests[0].id.clone(),
             }],
         });
@@ -531,4 +613,35 @@ fn tagged_enum_diagnostics_never_mistake_the_parent_for_an_inner_key() {
         RecordErrorCode::UnknownField,
         Some("/record/target/target"),
     );
+}
+
+#[test]
+fn evidence_ref_errors_point_to_the_actual_child_field() {
+    for (evidence, code, child) in [
+        (
+            r#"{"kind":"request","id":"R01","extra":false}"#,
+            RecordErrorCode::UnknownField,
+            "extra",
+        ),
+        (
+            r#"{"kind":"request","id":"R01","id":"R02"}"#,
+            RecordErrorCode::DuplicateField,
+            "id",
+        ),
+        (r#"{"kind":"request"}"#, RecordErrorCode::MissingField, "id"),
+        (
+            r#"{"kind":"unknown","id":"R01"}"#,
+            RecordErrorCode::InvalidType,
+            "kind",
+        ),
+    ] {
+        let input = DISCUSSION.replace(
+            r#""round_evidence":[]"#,
+            &format!(
+                r#""round_evidence":[{{"target":{{"kind":"goal"}},"confirmed_by":[{evidence}]}}]"#
+            ),
+        );
+        let path = format!("/record/round_evidence/0/confirmed_by/0/{child}");
+        reject(&input, code, Some(&path));
+    }
 }

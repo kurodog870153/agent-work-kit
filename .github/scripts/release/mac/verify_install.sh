@@ -2,17 +2,11 @@
 set -euo pipefail
 
 version=$(cat VERSION)
-for host in codex claude; do
-  zip="dist/agent-work-kit-v${version}-${host}-macos-arm64.zip"
-  echo "Verifying macOS release installation: ${zip}"
-  sandbox-exec -p '(version 1)(allow default)(deny network*)' \
-    python3 -B .github/scripts/release/release_install_e2e.py \
-    --zip "$zip" --checksums dist/SHA256SUMS.txt --platform macos-arm64 --source-install \
-    --installed-host-evidence dist/installed-host-simulation
-done
-echo "Verifying macOS dual Host coexistence"
+release_scripts="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+echo "Verifying both macOS release installations"
 sandbox-exec -p '(version 1)(allow default)(deny network*)' \
-  python3 -B .github/scripts/release/release_install_e2e.py \
-  --zip "dist/agent-work-kit-v${version}-codex-macos-arm64.zip" \
-  --peer-zip "dist/agent-work-kit-v${version}-claude-macos-arm64.zip" \
+  /usr/bin/env PYTHONPATH="$release_scripts" python3 -B -m release_install_e2e \
+  --codex-zip "dist/agent-work-kit-v${version}-codex-macos-arm64.zip" \
+  --claude-zip "dist/agent-work-kit-v${version}-claude-macos-arm64.zip" \
+  --installed-host-evidence dist/installed-host-simulation \
   --checksums dist/SHA256SUMS.txt --platform macos-arm64

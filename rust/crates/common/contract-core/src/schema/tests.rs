@@ -132,14 +132,13 @@ fn recursive_schema_discovery_terminates() {
 }
 
 #[test]
-fn projected_response_schema_requires_identity_but_accepts_partial_variant_fields() {
+fn projected_response_schema_omits_only_root_requirements() {
     use crate::model::ContractValue;
 
     let schema = SchemaDocument::for_projected_array::<DomainRecord>(&["id"]).unwrap();
     schema.validate_structure().unwrap();
     for json in [
         r#"[{"id":"T01"}]"#,
-        r#"[{"id":"T01","items":[{}, {"count":2}]}]"#,
         r#"[{"id":"T01","title":null,"items":[]}]"#,
     ] {
         let value: ContractValue = serde_json::from_str(json).unwrap();
@@ -148,6 +147,7 @@ fn projected_response_schema_requires_identity_but_accepts_partial_variant_field
     for json in [
         r#"[{}]"#,
         r#"[{"id":2}]"#,
+        r#"[{"id":"T01","items":[{}]}]"#,
         r#"[{"id":"T01","items":[{"count":"bad"}]}]"#,
     ] {
         let value: ContractValue = serde_json::from_str(json).unwrap();

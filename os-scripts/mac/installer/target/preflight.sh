@@ -19,6 +19,23 @@ installer_absolute_path() {
     printf '%s\n' "${result:-/}"
 }
 
+installer_derive_install_dir() {
+    local base="$1" host="$2" host_dir
+    installer_path_valid "$base" && [[ "$(installer_absolute_path "$base")" == "$base" ]] || return 1
+    case "$host" in
+        codex) host_dir=.agents ;;
+        claude) host_dir=.claude ;;
+        *) return 1 ;;
+    esac
+    printf '%s/%s/agent-work-kit\n' "${base%/}" "$host_dir"
+}
+
+installer_state_matches_target() {
+    [[ "$installer_state_host" == "$selected_host" &&
+        "$installer_state_base_dir" == "$installer_base_dir" &&
+        "$(installer_derive_install_dir "$installer_state_base_dir" "$installer_state_host")" == "$installer_install_dir" ]]
+}
+
 # Every existing component of the path must be a real directory (no links, no files).
 installer_directory_path_safe() {
     local probe="$1"
@@ -64,7 +81,7 @@ installer_inspect_targets() {
     installer_state_clear
     if [[ -e "$install/install-state.json" || -L "$install/install-state.json" ]]; then
         installer_state_read "$install/install-state.json" || { installer_target_reason='install-state.json is invalid'; return; }
-        [[ "$installer_state_install_dir" == "$install" && "$installer_state_host" == "$selected_host" ]] ||
+        installer_state_matches_target ||
             { installer_target_reason='install state belongs to another Host or installation directory'; return; }
         installer_manifest_matches "$install" "${installer_state_files[@]}" ||
             { installer_target_reason='installed content differs from the recorded installation'; return; }

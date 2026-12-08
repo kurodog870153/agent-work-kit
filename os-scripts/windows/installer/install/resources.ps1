@@ -14,11 +14,11 @@ function Write-InstallerSkillEntry {
     $paths = @{
         SHARED_BOOTSTRAP = (Join-Path $script:InstallerSkillsDir 'shared/bootstrap.md')
         SKILL_ROOT = (Join-Path $script:InstallerSkillsDir "$Name/instructions/instructions.md")
-        SKILL_CLI = (Join-Path $script:InstallerCliDir 'bin/skill.exe')
+        SKILL_CLI = (Join-Path $script:InstallerInstallDir 'bin/skill.exe')
         SKILL_INSTALL = $script:InstallerSkillsDir
         INSTALL_STATE = (Join-Path $script:InstallerInstallDir 'install-state.json')
     }
-    if ($Name -ceq 'work') { $paths.WORK_CLI = Join-Path $script:InstallerCliDir 'bin/work.exe' }
+    if ($Name -ceq 'work') { $paths.WORK_CLI = Join-Path $script:InstallerInstallDir 'bin/work.exe' }
     $template = [IO.File]::ReadAllText((Join-Path $Root "skills/$Name/SKILL.md"))
     $matches = [regex]::Matches($template, '\{\{([A-Z_]+)\}\}')
     if ($matches.Count -ne $paths.Count) { throw "invalid Skill entry template: $Name" }
@@ -65,7 +65,7 @@ function Test-InstallerInstallation {
     param([string[]] $Entries, [string] $GlobalDir, [string] $GlobalTarget, [string] $GlobalSourceSha)
     if (-not (Test-InstallerManifestMatches -InstallDir $script:InstallerInstallDir -Entries $Entries)) { return $false }
     foreach ($name in 'work', 'skill') {
-        & (Join-Path $script:InstallerCliDir "bin/$name.exe") --help *> $null
+        & (Join-Path $script:InstallerInstallDir "bin/$name.exe") --help *> $null
         if ($LASTEXITCODE -ne 0) { return $false }
     }
     if (-not [string]::IsNullOrEmpty($GlobalDir)) {

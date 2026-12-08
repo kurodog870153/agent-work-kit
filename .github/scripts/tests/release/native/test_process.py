@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "release"))
-from release_install_e2e import run_installer_for_host, terminate_process_tree
+from release_install_e2e.process import run_installer_for_host, terminate_process_tree
 
 
 class NativeProcessTests(unittest.TestCase):

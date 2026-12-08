@@ -1,7 +1,5 @@
 //! Typed query parameters, bounded statistics and stored-record projections.
 
-use std::collections::BTreeMap;
-
 pub use contract_core::projection::FieldProjection;
 use contract_core::projection::comma_values;
 use contract_core::schema::{ContractSchema, ScalarLiteral, SchemaDocument, StandardSchema};
@@ -10,7 +8,6 @@ use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::*;
-pub use contract_core::schema::FieldCatalog;
 
 pub const RECORD_LIST_RESPONSE: &str = "work-record-list-response";
 
@@ -77,7 +74,6 @@ pub struct RecordGetRequest {
     pub ids: QueryIds,
     pub version: QueryVersion,
     pub projection: FieldProjection,
-    pub selections: BTreeMap<String, contract_core::selection::CollectionSelection>,
 }
 
 impl RecordGetRequest {
@@ -100,8 +96,9 @@ impl RecordGetRequest {
             ))
         })?;
         let schema = record_query_schema(kind)?;
-        let projection = FieldProjection::parse(&schema, fields, &["id", "version"], &["derived"])
-            .map_err(query_error)?;
+        let projection =
+            FieldProjection::parse_root(&schema, fields, &["id", "version"], &["derived"])
+                .map_err(query_error)?;
         if version == QueryVersion::All && projection.includes("derived") {
             return Err(WorkError::new(
                 Reason::InvalidRequest,
@@ -113,17 +110,7 @@ impl RecordGetRequest {
             ids,
             version,
             projection,
-            selections: BTreeMap::new(),
         })
-    }
-    pub fn with_selectors(mut self, args: &[String]) -> Result<Self, WorkError> {
-        self.selections = contract_core::selection::parse(
-            args,
-            crate::record_collection_rules(self.kind),
-            &self.projection,
-        )
-        .map_err(query_error)?;
-        Ok(self)
     }
 }
 
@@ -229,20 +216,26 @@ fn filter_ids(input: Option<&str>) -> Result<Vec<RecordId>, WorkError> {
     Ok(ids.into_iter().collect())
 }
 
-/// Each record kind always appears, with all applicable serialized enum values.
+/// Statistics for a record kind that has no status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RecordStatistics {
+    /// Whether at least one current record exists.
     pub exists: bool,
+    /// Number of current records of this kind.
     pub total: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub counts: Option<BTreeMap<String, u64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+/// Identifiers of records in the requested latest-state collection.
 pub struct RecordListData {
+    /// Matching record identifiers.
     pub ids: Vec<RecordId>,
-    #[serde(flatten)]
-    pub catalog: FieldCatalog,
+}
+
+impl contract_core::model::PublicContract for RecordListData {
+    const ID: &'static str = RECORD_LIST_RESPONSE;
+    const KIND: contract_core::model::ContractKind = contract_core::model::ContractKind::Response;
 }
 
 impl ContractSchema for RecordListData {}
@@ -264,21 +257,33 @@ impl Serialize for RecordGetData {
 }
 
 pub fn record_query_schema(kind: RecordKind) -> Result<SchemaDocument, WorkError> {
-    match kind {
-        RecordKind::Discussion => {
-            SchemaDocument::for_type::<RecordWithDerived<DiscussionRecord, DiscussionDerived>>()
-        }
-        RecordKind::Correction => SchemaDocument::for_type::<CorrectionRecord>(),
-        RecordKind::Task => {
-            SchemaDocument::for_type::<RecordWithDerived<TaskRecord, TaskDerived>>()
-        }
-        RecordKind::Execution => SchemaDocument::for_type::<ExecutionRecord>(),
-        RecordKind::TaskAcceptance => SchemaDocument::for_type::<TaskAcceptanceRecord>(),
-        RecordKind::RequirementAcceptance => {
-            SchemaDocument::for_type::<RequirementAcceptanceRecord>()
+    query_schema(kind, false).map_err(query_error)
+}
+
+fn query_schema(
+    kind: RecordKind,
+    projected: bool,
+) -> contract_core::ContractResult<SchemaDocument> {
+    fn schema<T: schemars::JsonSchema>(
+        projected: bool,
+    ) -> contract_core::ContractResult<SchemaDocument> {
+        if projected {
+            SchemaDocument::for_projected_array::<T>(&["id", "version"])
+        } else {
+            SchemaDocument::for_type::<T>()
         }
     }
-    .map_err(query_error)
+
+    match kind {
+        RecordKind::Discussion => {
+            schema::<RecordWithDerived<DiscussionRecord, DiscussionDerived>>(projected)
+        }
+        RecordKind::Correction => schema::<CorrectionRecord>(projected),
+        RecordKind::Task => schema::<RecordWithDerived<TaskRecord, TaskDerived>>(projected),
+        RecordKind::Execution => schema::<ExecutionRecord>(projected),
+        RecordKind::TaskAcceptance => schema::<TaskAcceptanceRecord>(projected),
+        RecordKind::RequirementAcceptance => schema::<RequirementAcceptanceRecord>(projected),
+    }
 }
 
 pub fn legal_statuses(kind: RecordKind) -> Result<Option<Vec<String>>, WorkError> {
@@ -339,33 +344,30 @@ pub fn stored_status(record: &StoredRecord) -> Result<Option<&'static str>, Work
     }))
 }
 
+pub const fn record_get_response_id(kind: RecordKind) -> &'static str {
+    match kind {
+        RecordKind::Discussion => "work-discussion-get-response",
+        RecordKind::Correction => "work-correction-get-response",
+        RecordKind::Task => "work-task-get-response",
+        RecordKind::Execution => "work-execution-get-response",
+        RecordKind::TaskAcceptance => "work-task-acceptance-get-response",
+        RecordKind::RequirementAcceptance => "work-requirement-acceptance-get-response",
+    }
+}
+
 pub fn record_query_contracts()
 -> contract_core::ContractResult<Vec<contract_core::model::ContractRecord>> {
-    use contract_core::model::{ContractKind, ContractRecord};
-    Ok(vec![
-        ContractRecord::for_type::<RecordListData>(RECORD_LIST_RESPONSE, ContractKind::Response)?,
-        ContractRecord::for_projected_array::<
-            RecordWithDerived<DiscussionRecord, DiscussionDerived>,
-        >("work-discussion-get-response", &["id", "version"])?,
-        ContractRecord::for_projected_array::<CorrectionRecord>(
-            "work-correction-get-response",
-            &["id", "version"],
-        )?,
-        ContractRecord::for_projected_array::<RecordWithDerived<TaskRecord, TaskDerived>>(
-            "work-task-get-response",
-            &["id", "version"],
-        )?,
-        ContractRecord::for_projected_array::<ExecutionRecord>(
-            "work-execution-get-response",
-            &["id", "version"],
-        )?,
-        ContractRecord::for_projected_array::<TaskAcceptanceRecord>(
-            "work-task-acceptance-get-response",
-            &["id", "version"],
-        )?,
-        ContractRecord::for_projected_array::<RequirementAcceptanceRecord>(
-            "work-requirement-acceptance-get-response",
-            &["id", "version"],
-        )?,
-    ])
+    use contract_core::model::{ContractDescription, ContractKind, ContractRecord, PublicContract};
+    let mut contracts = vec![RecordListData::contract()?];
+    for kind in RecordKind::ALL {
+        contracts.push(ContractRecord {
+            description: ContractDescription {
+                id: record_get_response_id(kind).to_owned(),
+                kind: ContractKind::Response,
+                caller_constructible: false,
+            },
+            schema: query_schema(kind, true)?,
+        });
+    }
+    Ok(contracts)
 }

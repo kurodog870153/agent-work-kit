@@ -85,14 +85,23 @@ def create_manifest(root):
     files = tree_files(root)
     if MANIFEST in files:
         raise ValueError("remove an existing SHA256SUMS before creating a new one")
-    lines = []
-    for name, path in sorted(files.items()):
+    return write_manifest(root, hash_files(files))
+
+
+def hash_files(files):
+    entries = {}
+    for name, path in files.items():
         with path.open("rb") as stream:
-            lines.append(f"{file_hash(stream)}  {name}\n")
-    if not lines:
+            entries[name] = file_hash(stream)
+    return entries
+
+
+def write_manifest(root, entries):
+    if not entries:
         raise ValueError("release package has no files")
-    data = "".join(lines).encode("utf-8")
-    (root / MANIFEST).write_bytes(data)
+    data = "".join(f"{digest}  {name}\n" for name, digest in sorted(entries.items())).encode("utf-8")
+    with (root / MANIFEST).open("xb") as stream:
+        stream.write(data)
     return data
 
 
@@ -139,13 +148,11 @@ def verify_zip(path):
 
 
 def verify_binary_identity(archive_path, identity):
-    verify_zip(archive_path)
+    entries = verify_zip(archive_path)
     suffix = ".exe" if identity["platform"] == "windows-x64-msvc" else ""
-    with zipfile.ZipFile(archive_path) as archive:
-        for name in ("work", "skill"):
-            with archive.open(f"bin/{name}{suffix}") as stream:
-                if file_hash(stream) != identity["sha256"][name]:
-                    raise ValueError(f"ZIP differs from validated {name} binary")
+    for name in ("work", "skill"):
+        if entries.get(f"bin/{name}{suffix}") != identity["sha256"][name]:
+            raise ValueError(f"ZIP differs from validated {name} binary")
 
 
 def main():

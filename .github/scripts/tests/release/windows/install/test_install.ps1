@@ -16,7 +16,7 @@ function Run([string[]] $Arguments, [hashtable] $Environment = @{}) {
     # Expected failures write to stderr; with 'Stop' the merged stderr would throw instead of returning the exit code.
     $ErrorActionPreference = 'Continue'
     try {
-        $output = & powershell.exe -NoProfile -File $core -Mode package -Root $root @Arguments --non-interactive --install-dir $cliDir 2>&1
+        $output = & powershell.exe -NoProfile -File $core -Mode package -Root $root @Arguments --non-interactive --base-dir $baseDir 2>&1
         return [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($output | Out-String) }
     } finally { foreach ($key in $Environment.Keys) { Remove-Item -Path "env:$key" -ErrorAction SilentlyContinue } }
 }
@@ -55,7 +55,6 @@ function Get-Snapshot {
     $bases = @(
         (Join-Path $scratch 't')
         $globalDir
-        $hostEntries
     )
     $lines = foreach ($base in $bases) {
         if (Test-Path -LiteralPath $base -ErrorAction Stop) {
@@ -111,9 +110,10 @@ try {
     $info = '{"host":"codex","version":"2.5.0","rust_workspace_version":"3.0.0","target":"x86_64-pc-windows-msvc"}'
     [IO.File]::WriteAllText((Join-Path $root 'release-info.json'), $info)
     $env:USERPROFILE = Join-Path $scratch 'home'
-    $cliDir = Join-Path $scratch 't\agent-work-kit'
-    $skills = Join-Path $cliDir 'skills'
-    $hostEntries = Join-Path $env:USERPROFILE '.agents/skills'
+    $baseDir = Join-Path $scratch 't'
+    $installDir = Join-Path $baseDir '.agents\agent-work-kit'
+    $skills = Join-Path $installDir 'skills'
+    $hostEntries = Join-Path $baseDir '.agents/skills'
     $globalDir = Join-Path $scratch 'g'
     $codex = @('--host', 'codex')
 
@@ -123,13 +123,14 @@ try {
     Pass 'Dry run'
     $result = Run ($codex + @('--global-instructions', 'no')) @{ INSTALLER_TEST_FAILURE = 'apply-host-work' }
     Assert-Rejected $result 'First-entry rollback' 'injected failure at apply-host-work'
-    if ((Test-Path -LiteralPath $cliDir) -or (Test-Path -LiteralPath (Join-Path $hostEntries 'work'))) {
+    if ((Test-Path -LiteralPath $installDir) -or (Test-Path -LiteralPath (Join-Path $hostEntries 'work'))) {
         Fail 'first Host entry failure was not rolled back'
     }
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0) { Fail "first install: $($result.Output)" }
-    foreach ($path in @('home\.agents\skills\work\SKILL.md', 'home\.agents\skills\tooling\SKILL.md', 't\agent-work-kit\skills\work\instructions\instructions.md', 't\agent-work-kit\skills\tooling\instructions\instructions.md', 't\agent-work-kit\skills\shared\bootstrap.md', 't\agent-work-kit\install-state.json',
-            't\agent-work-kit\bin\work.exe', 't\agent-work-kit\bin\skill.exe', 'g\AGENTS.md')) {
+    if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.agents/skills')) { Fail 'custom install created Home Skill entries' }
+    foreach ($path in @('t\.agents\skills\work\SKILL.md', 't\.agents\skills\tooling\SKILL.md', 't\.agents\agent-work-kit\skills\work\instructions\instructions.md', 't\.agents\agent-work-kit\skills\tooling\instructions\instructions.md', 't\.agents\agent-work-kit\skills\shared\bootstrap.md', 't\.agents\agent-work-kit\install-state.json',
+            't\.agents\agent-work-kit\bin\work.exe', 't\.agents\agent-work-kit\bin\skill.exe', 'g\AGENTS.md')) {
         if (-not (Test-Path -LiteralPath (Join-Path $scratch $path) -PathType Leaf)) { Fail "missing $path" }
     }
     foreach ($name in 'work', 'tooling') {
@@ -139,14 +140,14 @@ try {
             ((Get-Item -LiteralPath $entryDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
             @(Get-ChildItem -LiteralPath $entryDir -Force).Count -ne 1) { Fail 'invalid physical Host entry' }
     }
-    foreach ($path in @('t\agent-work-kit\skills\work\SKILL.md', 't\agent-work-kit\skills\tooling\SKILL.md', 't\agent-work-kit\skills\contract', 't\agent-work-kit\skills\shared\SKILL.md', 't\agent-work-kit\skills\work\scripts', 't\agent-work-kit\.agent-work-kit-txn')) {
+    foreach ($path in @('t\.agents\agent-work-kit\skills\work\SKILL.md', 't\.agents\agent-work-kit\skills\tooling\SKILL.md', 't\.agents\agent-work-kit\skills\contract', 't\.agents\agent-work-kit\skills\shared\SKILL.md', 't\.agents\agent-work-kit\skills\work\scripts', 't\.agents\agent-work-kit\.agent-work-kit-txn')) {
         if (Test-Path -LiteralPath (Join-Path $scratch $path)) { Fail "unexpected $path" }
     }
     # Prove the snapshot actually covers all three installed roots before using it
     # as evidence for rollback, tamper protection, or crash recovery.
     $snapshotLines = (Get-Snapshot) -split "`n"
     foreach ($path in @(
-        (Join-Path $cliDir 'install-state.json')
+        (Join-Path $installDir 'install-state.json')
         (Join-Path $globalDir 'AGENTS.md')
         (Join-Path $hostEntries 'work/SKILL.md')
         (Join-Path $hostEntries 'tooling/SKILL.md')
@@ -166,17 +167,23 @@ try {
         # State reader contract; the actual installer must also safely reject the old schema.
         . (Join-Path $repoRoot 'os-scripts/windows/installer/state/state.ps1')
         . (Join-Path $repoRoot 'os-scripts/windows/installer/target/preflight.ps1')
-        $statePath = Join-Path $cliDir 'install-state.json'
+        $statePath = Join-Path $installDir 'install-state.json'
         $originalState = [IO.File]::ReadAllText($statePath)
         $fixturePath = Join-Path $scratch 'state.fixture'
         $utf8 = [Text.UTF8Encoding]::new($false)
         $hash = '0' * 64
-        $fixture = '{"files":[{"sha256":"' + $hash + '","path":"host-skills/tooling/SKILL.md"},{"path":"host-skills/work/SKILL.md","sha256":"' + $hash + '"}],"status":"installed","global_instructions_dir":null,"install_dir":"C:\\state","rust_workspace_version":"1.2.3","version":"1.2.3","host":"codex"}'
+        $fixture = '{"files":[{"sha256":"' + $hash + '","path":"host-skills/tooling/SKILL.md"},{"path":"host-skills/work/SKILL.md","sha256":"' + $hash + '"}],"status":"installed","global_instructions_dir":null,"base_dir":"C:\\state","rust_workspace_version":"1.2.3","version":"1.2.3","host":"codex"}'
         [IO.File]::WriteAllText($fixturePath, $fixture, $utf8)
         if ($null -eq (Read-InstallerState -Path $fixturePath)) { Fail 'reordered compact State rejected' }
         [IO.File]::WriteAllText($fixturePath, $fixture.Replace('"host":', '"\u0068ost":'), $utf8)
         if ($null -eq (Read-InstallerState -Path $fixturePath)) { Fail 'valid escaped JSON key rejected' }
         $invalid = [ordered]@{
+            legacyBase = $fixture.Replace('"base_dir"', '"install_dir"')
+            bothBases = $fixture.Replace('"base_dir":', '"install_dir":"C:\\state","base_dir":')
+            relativeBase = $fixture.Replace('"C:\\state"', '"state"')
+            illegalBase = $fixture.Replace('"C:\\state"', '"C:\\bad?name"')
+            deviceBase = $fixture.Replace('"C:\\state"', '"C:\\NUL"')
+            nonNormalizedBase = $fixture.Replace('"C:\\state"', '"C:\\state\\..\\other"')
             duplicateRoot = $fixture.Replace('"host":"codex"', '"host":"codex","\u0068ost":"codex"')
             duplicateField = $fixture.Replace('"path":"host-skills/work/SKILL.md"', '"path":"host-skills/work/SKILL.md","\u0070ath":"host-skills/work/SKILL.md"')
             unknownField = $fixture.Replace('"status":"installed"', '"extra":"x","status":"installed"')
@@ -196,7 +203,7 @@ try {
         }
         foreach ($case in $invalid.GetEnumerator()) {
             [IO.File]::WriteAllText($fixturePath, $case.Value, $utf8)
-            $grammarRejected = $case.Key -in @('duplicateRoot', 'duplicateField', 'unknownField', 'unknownFileField', 'caseCollision', 'invalidJson')
+            $grammarRejected = $case.Key -in @('legacyBase', 'bothBases', 'duplicateRoot', 'duplicateField', 'unknownField', 'unknownFileField', 'caseCollision', 'invalidJson')
             $grammarValid = Test-InstallerStateJson ([IO.File]::ReadAllText($fixturePath, $utf8))
             if ($grammarRejected -eq $grammarValid) { Fail "State reader validation: $($case.Key); unexpected JSON grammar result: $grammarValid" }
             if ($null -ne (Read-InstallerState -Path $fixturePath)) { Fail "State reader validation: $($case.Key); expected rejected; actual accepted" }
@@ -217,13 +224,24 @@ try {
         if ((Get-Snapshot) -cne $before) { Fail 'legacy State was modified' }
         [IO.File]::WriteAllText($statePath, $originalState, $utf8)
         Pass 'State serialization'
+
+        # An older transaction is rejected even when it stopped before recording a plan.
+        $legacyTx = Join-Path $installDir '.agent-work-kit-txn'
+        New-Item -ItemType Directory -Path $legacyTx | Out-Null
+        $legacyFormat = Join-Path $legacyTx 'format'
+        [IO.File]::WriteAllText($legacyFormat, 'physical-entries-v1', $utf8)
+        $before = Get-Snapshot
+        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Legacy transaction' 'unsafe or unsupported installation transaction'
+        if ((Get-Snapshot) -cne $before) { Fail 'legacy transaction was modified' }
+        Remove-Item -LiteralPath $legacyFormat
+        Remove-Item -LiteralPath $legacyTx
     }
 
     $before = Get-Snapshot
     foreach ($stage in 'prepare', 'apply-work-moved', 'apply-work', 'apply-shared', 'apply-bin', 'apply-host-work-moved', 'apply-host-work', 'apply-host-tooling', 'verify', 'commit') {
         $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_FAILURE = $stage }
         Assert-Rejected $result "Rollback $stage" "injected failure at $stage"
-        if ((Get-Snapshot) -ne $before -or (Test-Path -LiteralPath (Join-Path $cliDir '.agent-work-kit-txn'))) { Fail "failure at $stage did not restore" }
+        if ((Get-Snapshot) -ne $before -or (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn'))) { Fail "failure at $stage did not restore" }
     }
     # apply-global is only reached when Global Instructions change: our own previous copy is replaceable.
     $globalSource = Join-Path $root 'instructions/global-instructions.md'
@@ -232,7 +250,7 @@ try {
     $beforeGlobal = Get-Snapshot
     $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_FAILURE = 'apply-global' }
     Assert-Rejected $result 'Rollback apply-global' 'injected failure at apply-global'
-    if ((Get-Snapshot) -ne $beforeGlobal -or (Test-Path -LiteralPath (Join-Path $cliDir '.agent-work-kit-txn'))) { Fail 'failure at apply-global did not restore' }
+    if ((Get-Snapshot) -ne $beforeGlobal -or (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn'))) { Fail 'failure at apply-global did not restore' }
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0) { Fail "replace own Global Instructions: $($result.Output)" }
     if ((Get-TestFileSha256 $globalSource) -ne (Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md'))) { Fail 'Global Instructions not replaced' }
@@ -246,7 +264,7 @@ try {
         if ($result.Code -ne 97) { Fail "crash injection $stage ($($result.Code))" }
         $result = Run ($codex + @('--instructions-dir', $globalDir))
         if ($result.Code -ne 0) { Fail "recovery after ${stage}: $($result.Output)" }
-        if (Test-Path -LiteralPath (Join-Path $cliDir '.agent-work-kit-txn')) { Fail "transaction left after $stage" }
+        if (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn')) { Fail "transaction left after $stage" }
         if ((Get-Snapshot) -cne $crashBefore) { Fail "recovery bytes changed after $stage" }
     }
 
@@ -321,18 +339,19 @@ try {
     if (Test-Path -LiteralPath (Join-Path $scratch 't')) { Fail 'Host mismatch changed target' }
     Pass 'Host mismatch rejection'
 
-    # Cross-drive discovery must work with a custom install root without relying
-    # on moving Skills or CLI binaries between volumes.
+    # A custom base keeps Host entries on the install volume while Global
+    # Instructions can participate in the transaction from another volume.
     if (-not [string]::IsNullOrWhiteSpace($originalProfile) -and
-        [IO.Path]::GetPathRoot($originalProfile) -ine [IO.Path]::GetPathRoot($cliDir)) {
+        [IO.Path]::GetPathRoot($originalProfile) -ine [IO.Path]::GetPathRoot($installDir)) {
         $crossHome = Join-Path $originalProfile ('.issue-134-cross-drive-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $crossHome -ErrorAction Stop | Out-Null
         $previousProfile = $env:USERPROFILE
         try {
             $env:USERPROFILE = $crossHome
-            $crossEntries = Join-Path $crossHome '.agents/skills'
+            $crossEntries = $hostEntries
             $result = Run ($codex + @('--global-instructions', 'no'))
             if ($result.Code -ne 0) { Fail "cross-drive first install: $($result.Output)" }
+            if (Test-Path -LiteralPath (Join-Path $crossHome '.agents/skills')) { Fail 'cross-drive custom install created Home Skill entries' }
             foreach ($name in 'work', 'tooling') {
                 $entry = Join-Path $crossEntries "$name/SKILL.md"
                 if (-not (Test-Path -LiteralPath $entry -PathType Leaf) -or
@@ -369,13 +388,13 @@ try {
             if ((Get-TestFileSha256 $crossGlobalTarget) -cne (Get-TestFileSha256 $globalSource)) {
                 Fail 'cross-drive Global replacement did not publish the new source'
             }
-            if (Test-Path -LiteralPath (Join-Path $cliDir '.agent-work-kit-txn')) { Fail 'cross-drive Recovery left a transaction' }
+            if (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn')) { Fail 'cross-drive Recovery left a transaction' }
             if (Test-Path -LiteralPath ($crossGlobalTarget + '.agent-work-kit-tmp')) { Fail 'cross-drive Global temporary file remains' }
             [IO.File]::WriteAllBytes($globalSource, $originalGlobal)
             Pass 'Cross-volume recovery'
         } finally {
             $env:USERPROFILE = $previousProfile
-            if (Test-Path -LiteralPath $cliDir) { Remove-Item -LiteralPath $cliDir -Recurse -Force }
+            if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
             if (Test-Path -LiteralPath $crossHome) { Remove-Item -LiteralPath $crossHome -Recurse -Force }
         }
     } else {

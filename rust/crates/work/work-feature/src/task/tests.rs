@@ -47,7 +47,7 @@ fn preview(
 fn preview_view(store: &MemoryStore) -> work_model::TaskPreviewQueryRecord {
     task_preview_get(
         store,
-        work_model::TaskPreviewGetRequest::parse("plan-1", "derived", &[]).unwrap(),
+        work_model::TaskPreviewGetRequest::parse("plan-1", "derived").unwrap(),
     )
     .unwrap()
     .records
@@ -227,6 +227,14 @@ fn requirement(
     }
 }
 
+fn keep_draft(name: &str, expected_version: u32) -> TaskDraft {
+    TaskDraft::Keep(work_model::TaskKeepRequest {
+        schema: work_model::TASK_KEEP_SCHEMA.to_owned(),
+        id: task_ref(name, expected_version).id,
+        expected_version,
+    })
+}
+
 fn task_ref(name: &str, version: u32) -> RecordRef {
     RecordRef {
         kind: RecordKind::Task,
@@ -302,9 +310,8 @@ fn can_complete(store: &MemoryStore, name: &str) -> bool {
 }
 
 fn statuses(store: &MemoryStore, name: &str) -> Vec<AcceptanceStatus> {
-    task_fields(store, name, "derived.criteria")
+    task_fields(store, name, "derived")
         .criteria
-        .unwrap()
         .into_iter()
         .map(|state| state.status)
         .collect()
@@ -410,15 +417,15 @@ fn execution_results_and_task_completion_never_pass_acceptance_by_themselves() {
     complete_task(&store, complete("t1", 1)).unwrap();
 
     // Completing every task does not create or pass a Requirement Acceptance.
-    assert!(status(&store).unwrap()[&RecordKind::RequirementAcceptance].total == 0);
+    assert!(status(&store).unwrap().requirement_acceptance.total == 0);
     record_requirement_acceptance(
         &store,
         requirement("r1", "d1", None, vec![task_ref("t1", 2)]),
     )
     .unwrap();
     assert_eq!(
-        discussion_fields(&store, "d1", "derived.overall").overall,
-        Some(AcceptanceStatus::Passed)
+        discussion_fields(&store, "d1", "derived").overall,
+        AcceptanceStatus::Passed
     );
 }
 
@@ -540,8 +547,8 @@ fn revising_a_task_reconfirms_only_what_it_affects_and_keeps_history() {
     assert_eq!((view.version, view.status), (3, TaskStatus::Open));
     assert!(!can_complete(&store, "t1"));
     assert_eq!(
-        discussion_fields(&store, "d1", "derived.overall").overall,
-        Some(AcceptanceStatus::NeedsReconfirm)
+        discussion_fields(&store, "d1", "derived").overall,
+        AcceptanceStatus::NeedsReconfirm
     );
 
     // Published versions stay readable exactly as they were.
@@ -572,8 +579,8 @@ fn revising_a_task_reconfirms_only_what_it_affects_and_keeps_history() {
     )
     .unwrap();
     assert_eq!(
-        discussion_fields(&store, "d1", "derived.overall").overall,
-        Some(AcceptanceStatus::Passed)
+        discussion_fields(&store, "d1", "derived").overall,
+        AcceptanceStatus::Passed
     );
 
     assert_eq!(
@@ -1006,16 +1013,7 @@ fn preview_query_preserves_candidate_and_reports_no_conflict() {
     )
     .unwrap();
     let context = preview_view(&store);
-    assert!(
-        context
-            .derived
-            .as_ref()
-            .unwrap()
-            .conflict
-            .as_ref()
-            .unwrap()
-            .is_none()
-    );
+    assert!(context.derived.as_ref().unwrap().conflict.is_none());
     assert_eq!(context.envelope, envelope);
     assert_eq!(
         context.envelope.preview.tasks[0]
@@ -1039,7 +1037,8 @@ fn add_requirement(store: &MemoryStore, name: &str, value: &str) {
         target: work_model::StateTarget::Requirement {
             id: "R01".to_owned(),
         },
-        confirmed_by: vec![work_model::EvidenceRef::Request {
+        confirmed_by: vec![work_model::EvidenceRef {
+            kind: work_model::EvidenceKind::Request,
             id: "request-1".to_owned(),
         }],
     });
@@ -1068,12 +1067,9 @@ fn overall_pass_cannot_hide_a_known_failed_requirement() {
     overall.discussion_version = 2;
     record_requirement_acceptance(&store, overall.clone()).unwrap();
     record_requirement_acceptance(&store, scoped_request("d1", Some(1), Verdict::Failed)).unwrap();
-    let view = discussion_fields(&store, "d1", "derived.overall,derived.requirements");
-    assert_eq!(view.overall, Some(AcceptanceStatus::NeedsReconfirm));
-    assert_eq!(
-        view.requirements.unwrap()[0].status,
-        AcceptanceStatus::Failed
-    );
+    let view = discussion_fields(&store, "d1", "derived");
+    assert_eq!(view.overall, AcceptanceStatus::NeedsReconfirm);
+    assert_eq!(view.requirements[0].status, AcceptanceStatus::Failed);
 
     overall.expected_version = Some(2);
     assert_eq!(
@@ -1084,8 +1080,8 @@ fn overall_pass_cannot_hide_a_known_failed_requirement() {
     overall.expected_version = Some(3);
     record_requirement_acceptance(&store, overall).unwrap();
     assert_eq!(
-        discussion_fields(&store, "d1", "derived.overall").overall,
-        Some(AcceptanceStatus::Passed)
+        discussion_fields(&store, "d1", "derived").overall,
+        AcceptanceStatus::Passed
     );
 }
 
@@ -1122,13 +1118,14 @@ fn multi_discussion_coverage_is_qualified_and_intermediate_changes_require_revis
             target: work_model::StateTarget::Requirement {
                 id: "R01".to_owned(),
             },
-            confirmed_by: vec![work_model::EvidenceRef::Request {
+            confirmed_by: vec![work_model::EvidenceRef {
+                kind: work_model::EvidenceKind::Request,
                 id: "request-1".to_owned(),
             }],
         });
         discussion_round(&store, change).unwrap();
     }
-    let mut keep = plan(vec![TaskDraft::Keep(task_ref("combined", 1))]);
+    let mut keep = plan(vec![keep_draft("combined", 1)]);
     keep.discussion_refs = vec![all_scope("d2", 2)];
     assert!(super::plan::build_preview(&store, keep.clone()).is_ok());
     keep.discussion_refs.push(all_scope("d1", 4));
@@ -1207,14 +1204,7 @@ fn apply_revalidates_canonical_candidates_and_required_dependency_sets() {
     };
     candidate.status = TaskStatus::Completed;
     let saved = store.save_preview(&invalid, None).unwrap();
-    assert!(
-        preview_view(&store)
-            .derived
-            .unwrap()
-            .conflict
-            .unwrap()
-            .is_some()
-    );
+    assert!(preview_view(&store).derived.unwrap().conflict.is_some());
     assert_eq!(
         reason(apply(&store, saved.digest.clone())),
         Reason::RuleViolation
@@ -1227,14 +1217,7 @@ fn apply_revalidates_canonical_candidates_and_required_dependency_sets() {
     };
     candidate.specification.discussion_refs.clear();
     let saved = store.save_preview(&unlinked, Some(&saved.digest)).unwrap();
-    assert!(
-        preview_view(&store)
-            .derived
-            .unwrap()
-            .conflict
-            .unwrap()
-            .is_some()
-    );
+    assert!(preview_view(&store).derived.unwrap().conflict.is_some());
     assert_eq!(
         reason(apply(&store, saved.digest.clone())),
         Reason::RuleViolation
@@ -1283,7 +1266,7 @@ fn new_related_correction_stales_approval_but_unrelated_correction_does_not() {
         .unwrap();
         let view = preview_view(&store);
         assert_eq!(
-            view.derived.unwrap().conflict.unwrap().is_none(),
+            view.derived.unwrap().conflict.is_none(),
             target == "d-other"
         );
     }
@@ -1364,9 +1347,8 @@ fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
     .unwrap();
     complete_task(&store, complete("upstream", 1)).unwrap();
     assert!(
-        task_fields(&store, "downstream", "derived.execution_blockers")
+        task_fields(&store, "downstream", "derived")
             .execution_blockers
-            .unwrap()
             .is_empty()
     );
     let draft = work_model::CorrectionDraftRequest {
@@ -1397,9 +1379,8 @@ fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
         TaskStatus::Completed
     );
     assert!(
-        task_fields(&store, "downstream", "derived.execution_blockers")
+        task_fields(&store, "downstream", "derived")
             .execution_blockers
-            .unwrap()
             .iter()
             .any(|item| {
                 item.id == id("upstream")
@@ -1420,6 +1401,34 @@ fn prerequisites_must_be_currently_accepted_even_after_historical_completion() {
 }
 
 #[test]
+fn keep_requires_a_current_task_and_preserves_the_approved_reference() {
+    let store = fixture_store();
+    assert_eq!(
+        super::plan::build_preview(&store, plan(vec![keep_draft("t1", 1)]))
+            .unwrap_err()
+            .reason,
+        Reason::NotFound
+    );
+    create_task(&store, task("t1", &[])).unwrap();
+    let mut change = revise("t1", 1);
+    change.changes.goal = Some("Revised goal".into());
+    revise_task(&store, change).unwrap();
+    assert_eq!(
+        super::plan::build_preview(&store, plan(vec![keep_draft("t1", 1)]))
+            .unwrap_err()
+            .reason,
+        Reason::VersionConflict
+    );
+    let saved = super::plan::build_preview(&store, plan(vec![keep_draft("t1", 2)])).unwrap();
+    assert_eq!(
+        saved.tasks,
+        [work_model::TaskPlanItem::Keep {
+            task_ref: task_ref("t1", 2)
+        }]
+    );
+}
+
+#[test]
 fn preview_changes_identify_exact_before_fields_and_keep_reference() {
     let store = fixture_store();
     create_task(&store, task("t1", &[])).unwrap();
@@ -1434,14 +1443,14 @@ fn preview_changes_identify_exact_before_fields_and_keep_reference() {
         &store,
         plan(vec![
             TaskDraft::Revise(Box::new(change)),
-            TaskDraft::Keep(task_ref("t2", 1)),
+            keep_draft("t2", 1),
         ]),
         None,
     )
     .unwrap();
     let view = preview_view(&store);
     assert_eq!(view.envelope, saved);
-    let changes = view.derived.unwrap().changes.unwrap();
+    let changes = view.derived.unwrap().changes;
     assert_eq!(changes[0].task_id, id("t1"));
     assert!(
         changes[0]
@@ -1492,9 +1501,9 @@ fn planning_queries_resolve_scope_coverage_and_discussion_corrections_without_ac
         },
     )
     .unwrap();
-    let derived = discussion_fields(&store, "d1", "derived.coverage,derived.overall");
-    assert_eq!(derived.overall, Some(AcceptanceStatus::Missing));
-    let coverage = derived.coverage.unwrap();
+    let derived = discussion_fields(&store, "d1", "derived");
+    assert_eq!(derived.overall, AcceptanceStatus::Missing);
+    let coverage = derived.coverage;
     assert_eq!(coverage[0].requirement_id, "R01");
     assert_eq!(coverage[0].task_ids, [id("t1")]);
     assert_eq!(
@@ -1577,9 +1586,7 @@ fn revised_prerequisite_reconfirms_only_conclusions_that_cite_its_result() {
         text: "changed CSV".to_owned(),
     });
     revise_task(&store, change).unwrap();
-    let blockers = task_fields(&store, "downstream", "derived.execution_blockers")
-        .execution_blockers
-        .unwrap();
+    let blockers = task_fields(&store, "downstream", "derived").execution_blockers;
     assert_eq!(
         statuses(&store, "downstream"),
         [AcceptanceStatus::NeedsReconfirm, AcceptanceStatus::Passed]
@@ -1598,9 +1605,7 @@ fn revised_prerequisite_reconfirms_only_conclusions_that_cite_its_result() {
     )
     .unwrap();
     complete_task(&store, complete("upstream", 3)).unwrap();
-    let blockers = task_fields(&store, "downstream", "derived.execution_blockers")
-        .execution_blockers
-        .unwrap();
+    let blockers = task_fields(&store, "downstream", "derived").execution_blockers;
     assert!(blockers.is_empty());
     assert!(!can_complete(&store, "downstream"));
     assert_eq!(
@@ -1659,7 +1664,8 @@ fn changed_referenced_constraint_blocks_current_execution_and_completion() {
         target: work_model::StateTarget::Constraint {
             id: "C01".to_owned(),
         },
-        confirmed_by: vec![work_model::EvidenceRef::Request {
+        confirmed_by: vec![work_model::EvidenceRef {
+            kind: work_model::EvidenceKind::Request,
             id: "request-1".to_owned(),
         }],
     });
@@ -1693,14 +1699,13 @@ fn changed_referenced_constraint_blocks_current_execution_and_completion() {
         target: work_model::StateTarget::Constraint {
             id: "C01".to_owned(),
         },
-        confirmed_by: vec![work_model::EvidenceRef::Request {
+        confirmed_by: vec![work_model::EvidenceRef {
+            kind: work_model::EvidenceKind::Request,
             id: "request-1".to_owned(),
         }],
     });
     discussion_round(&store, change).unwrap();
-    let blockers = task_fields(&store, "t1", "derived.execution_blockers")
-        .execution_blockers
-        .unwrap();
+    let blockers = task_fields(&store, "t1", "derived").execution_blockers;
     assert!(
         blockers
             .iter()

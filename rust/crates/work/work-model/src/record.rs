@@ -62,6 +62,7 @@ impl RecordKind {
 #[serde(deny_unknown_fields)]
 /// An exact published record reference. Use the actual kind, identifier and positive version.
 pub struct RecordRef {
+    /// Formal record kind of the referenced version.
     pub kind: RecordKind,
     /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
@@ -79,6 +80,7 @@ pub struct Precondition {
     /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
     #[serde(deserialize_with = "deserialize_latest")]
+    /// Latest version observed at review, or absence if no version existed.
     pub latest: Option<u32>,
 }
 
@@ -155,6 +157,7 @@ impl CollectionScope {
 #[serde(deny_unknown_fields)]
 pub struct CollectionPrecondition {
     pub scope: CollectionScope,
+    /// Exact collection membership observed during review.
     pub expected: Vec<RecordRef>,
 }
 
@@ -167,9 +170,11 @@ pub enum DiscussionStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// One proposed response to a discussion question.
 pub struct QuestionOption {
     /// Formal identifier within this collection.
     pub id: String,
+    /// Option shown to the user as a possible answer.
     pub text: String,
 }
 
@@ -180,6 +185,7 @@ pub struct QuestionOption {
 pub struct RequirementInput {
     /// Formal identifier within this collection.
     pub id: String,
+    /// Requested behavior or outcome for this requirement.
     pub text: String,
 }
 
@@ -189,6 +195,7 @@ pub struct RequirementInput {
 pub struct Item {
     /// Formal identifier within this collection.
     pub id: String,
+    /// Text of the identified item.
     pub text: String,
 }
 
@@ -199,17 +206,21 @@ pub struct Item {
 pub struct Question {
     /// Formal identifier within this collection.
     pub id: String,
+    /// Question presented to the user.
     pub text: String,
     #[serde(default)]
     #[serde(deserialize_with = "crate::serde_object::list")]
     /// Select by id; last is not supported.
     pub options: Vec<QuestionOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Recommended option and the reason for preferring it.
     pub recommendation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Why this question needs a decision.
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "crate::serde_object::optional")]
+    /// Stored user response when the question has been answered.
     pub answer: Option<Answer>,
 }
 
@@ -218,10 +229,13 @@ pub struct Question {
 #[serde(deny_unknown_fields)]
 pub struct Answer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Selected option from the referenced question.
     pub option_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Free-text answer to the question.
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Original request cited as the answer.
     pub request_id: Option<String>,
 }
 
@@ -231,14 +245,18 @@ pub struct Answer {
 pub struct Decision {
     /// Formal identifier within this collection.
     pub id: String,
+    /// Confirmed decision recorded in the discussion.
     pub text: String,
     #[serde(default)]
+    /// Requirements intentionally deferred by this decision.
     pub deferred_requirement_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Current goal and confirmed discussion content.
 pub struct CurrentState {
+    /// Current goal agreed in the discussion, when established.
     pub goal: String,
     #[serde(deserialize_with = "crate::serde_object::list")]
     /// Select by id; last is not supported.
@@ -258,18 +276,39 @@ pub struct CurrentState {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StateTarget {
     Goal,
-    Requirement { id: String },
-    Constraint { id: String },
-    Decision { id: String },
+    Requirement {
+        /// Identifier of the targeted discussion item.
+        id: String,
+    },
+    Constraint {
+        /// Identifier of the targeted discussion item.
+        id: String,
+    },
+    Decision {
+        /// Identifier of the targeted discussion item.
+        id: String,
+    },
 }
 
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EvidenceRef {
-    Request { id: String },
-    Answer { id: String },
+#[serde(deny_unknown_fields)]
+/// Reference to a discussion request or answer used as evidence.
+pub struct EvidenceRef {
+    /// Whether the evidence refers to an original request or a confirmed answer.
+    pub kind: EvidenceKind,
+    /// Identifier of the request or answer providing the evidence.
+    pub id: String,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    Request,
+    Answer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -285,11 +324,14 @@ pub struct RoundEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Discussion item tracked until it is resolved.
 pub struct Pending {
     /// Formal identifier within this collection.
     pub id: String,
+    /// Open point to resolve during the discussion.
     pub text: String,
     #[serde(default)]
+    /// Whether the pending item has been resolved.
     pub resolved: bool,
 }
 
@@ -305,6 +347,7 @@ pub struct DiscussionRecord {
     #[schemars(range(min = 1))]
     /// Immutable published version of this formal record.
     pub version: u32,
+    /// Current open or closed state of the discussion.
     pub status: DiscussionStatus,
     #[serde(deserialize_with = "crate::serde_object::list")]
     /// Original user requests preserved verbatim, in their stored order.
@@ -312,6 +355,7 @@ pub struct DiscussionRecord {
     pub requests: Vec<RequirementInput>,
     #[serde(deserialize_with = "crate::serde_object::one")]
     pub current_state: CurrentState,
+    /// Original requests that are still unresolved.
     pub open_request_ids: Vec<String>,
     #[serde(deserialize_with = "crate::serde_object::list")]
     /// Select by id; last uses stored order.
@@ -338,7 +382,9 @@ pub struct CorrectionRecord {
     pub version: u32,
     #[serde(deserialize_with = "crate::serde_object::one")]
     pub target: RecordRef,
+    /// Additive correction applied to the target record.
     pub statement: String,
+    /// Why the original published information requires correction.
     pub reason: String,
     #[serde(deserialize_with = "crate::serde_object::one")]
     /// Identify the actual source of the evidence or conclusion.

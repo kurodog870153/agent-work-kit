@@ -13,6 +13,7 @@ pub const APPLY_REQUEST_SCHEMA: &str = "work-correction-apply-request";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Create the first discussion version from original requests.
 pub struct DiscussionCreateRequest {
     #[schemars(schema_with = "crate::description::schema_discussion_create_request")]
     /// Current contract identifier; use the declared constant.
@@ -20,6 +21,7 @@ pub struct DiscussionCreateRequest {
     /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
     #[schemars(length(min = 1))]
+    /// Original requests supplied for this discussion.
     pub requests: Vec<RequirementInput>,
 }
 
@@ -32,8 +34,13 @@ pub struct DiscussionCreateRequest {
 )]
 #[schemars(bound = "T: schemars::JsonSchema + Serialize")]
 pub struct ItemChanges<T> {
+    #[serde(deserialize_with = "crate::serde_object::list")]
+    /// New items to add with previously unused identifiers.
     pub add: Vec<T>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
+    /// Replacement content for identified existing items.
     pub update: Vec<T>,
+    /// Identifiers of existing items to remove.
     pub remove: Vec<String>,
 }
 
@@ -49,7 +56,9 @@ impl<T> Default for ItemChanges<T> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+/// Changes to the confirmed content of a discussion.
 pub struct StateChanges {
+    /// Replacement goal value, if the round changes the current goal.
     pub goal: Option<String>,
     pub requirements: ItemChanges<Item>,
     pub constraints: ItemChanges<Item>,
@@ -62,20 +71,26 @@ pub struct StateChanges {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerRequest {
+    /// Identifier of the unanswered question.
     pub question_id: String,
     #[serde(default)]
+    /// Identifier of an offered answer option.
     pub option_id: Option<String>,
     #[serde(default)]
+    /// User-confirmed answer written as text.
     pub text: Option<String>,
     #[serde(default)]
+    /// Existing original request used as the answer.
     pub request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Pending item introduced during a discussion round.
 pub struct NewPending {
     /// Formal identifier within this collection.
     pub id: String,
+    /// Unresolved point to track as a pending item.
     pub text: String,
 }
 
@@ -92,29 +107,40 @@ pub struct DiscussionRoundRequest {
     /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: u32,
     #[serde(default)]
+    /// Original requests introduced during this round.
     pub add_requests: Vec<RequirementInput>,
     #[serde(default)]
+    /// Identifiers of original requests resolved in this round.
     pub resolve_requests: Vec<String>,
     #[serde(default)]
+    /// User-confirmed answer to an existing unanswered question.
     pub answer: Option<AnswerRequest>,
     #[serde(default)]
+    /// Changes to the current discussion goal and confirmed content.
     pub changes: StateChanges,
     #[serde(default)]
+    /// Evidence confirming the changes made in this round.
     pub round_evidence: Vec<RoundEvidence>,
     #[serde(default)]
+    /// Pending items introduced during this round.
     pub add_pending: Vec<NewPending>,
     #[serde(default)]
+    /// Identifiers of pending items resolved in this round.
     pub resolve_pending: Vec<String>,
     #[serde(default)]
+    /// Question to publish for a subsequent answer.
     pub ask: Option<Question>,
     #[serde(default)]
+    /// Reopen a closed discussion before further work.
     pub reopen: bool,
     #[serde(default)]
+    /// Close the discussion when all outstanding items are resolved.
     pub close: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Build a correction candidate against an existing published version.
 pub struct CorrectionDraftRequest {
     #[schemars(schema_with = "crate::description::schema_correction_draft_request")]
     /// Current contract identifier; use the declared constant.
@@ -122,7 +148,9 @@ pub struct CorrectionDraftRequest {
     /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
     pub target: RecordRef,
+    /// Proposed additive correction to the published target.
     pub statement: String,
+    /// Reason for requesting the correction.
     pub reason: String,
     /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
@@ -135,7 +163,9 @@ pub struct CorrectionApplyRequest {
     #[schemars(schema_with = "crate::description::schema_correction_apply_request")]
     /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Same correction draft used to produce the reviewed preview.
     pub draft: CorrectionDraftRequest,
+    /// Exact candidate returned during preview and independently approved.
     pub approved_candidate: String,
     #[schemars(range(min = 1))]
     /// Use the version returned by Correction Preview.

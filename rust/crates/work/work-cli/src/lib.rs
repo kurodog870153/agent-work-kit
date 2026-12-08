@@ -9,11 +9,13 @@ use std::io::Read;
 
 use clap::ArgMatches;
 use contract_core::clap_tree;
-use contract_core::query::{self, ListScope};
+use contract_core::model::PublicContract;
+use contract_core::query;
+use contract_core::schema::{TypedData, TypedEnvelope};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work_infrastructure::FsStore;
-use work_model::{Envelope, ErrorData, Reason, RecordDiagnostic, RecordKind, WorkError};
+use work_model::{ErrorData, Reason, RecordDiagnostic, RecordKind, WorkError};
 
 mod commands;
 
@@ -31,23 +33,9 @@ const OK: u8 = 0;
 const FAILED: u8 = 1;
 const USAGE: u8 = 2;
 
-fn emit<T: Serialize>(envelope: &Envelope<T>) -> Output {
-    let (code, text) = match serde_json::to_string_pretty(envelope) {
-        Ok(text) => (
-            if matches!(envelope, Envelope::Ok { .. }) {
-                OK
-            } else {
-                FAILED
-            },
-            text,
-        ),
-        Err(error) => (
-            FAILED,
-            format!(
-                "{{\"status\":\"error\",\"error\":{{\"reason\":\"serialize\",\"message\":{error:?}}}}}"
-            ),
-        ),
-    };
+fn emit<T: Serialize>(envelope: &TypedEnvelope<T, ErrorData>, pretty: bool) -> Output {
+    let (ok, text) = envelope.render(pretty);
+    let code = if ok { OK } else { FAILED };
     Output {
         code,
         stdout: format!("{text}\n"),
@@ -55,29 +43,44 @@ fn emit<T: Serialize>(envelope: &Envelope<T>) -> Output {
     }
 }
 
-fn success<T: Serialize>(data: T) -> Output {
-    emit(&Envelope::Ok { data })
-}
-
-fn compact<T: Serialize>(data: T) -> Output {
-    match serde_json::to_string(&Envelope::Ok { data }) {
-        Ok(text) => Output {
-            code: OK,
-            stdout: format!("{text}\n"),
-            stderr: String::new(),
+fn success<T: Serialize + PublicContract>(value: T) -> Output {
+    emit(
+        &TypedEnvelope::Ok {
+            data: TypedData::new(T::ID, value),
         },
-        Err(error) => failure(ErrorData {
-            common: contract_core::schema::ErrorFields {
-                reason: "serialize".to_owned(),
-                message: error.to_string(),
-            },
-            diagnostic: None,
-        }),
-    }
+        true,
+    )
 }
 
-fn failure(error: ErrorData) -> Output {
-    emit::<()>(&Envelope::Error { error })
+fn success_with_id<T: Serialize>(schema: &str, value: T) -> Output {
+    emit(
+        &TypedEnvelope::Ok {
+            data: TypedData::new(schema, value),
+        },
+        true,
+    )
+}
+
+fn compact<T: Serialize + PublicContract>(value: T) -> Output {
+    compact_with_id(T::ID, value)
+}
+
+fn compact_with_id<T: Serialize>(schema: &str, value: T) -> Output {
+    emit(
+        &TypedEnvelope::Ok {
+            data: TypedData::new(schema, value),
+        },
+        false,
+    )
+}
+
+fn failure(value: ErrorData) -> Output {
+    emit::<()>(
+        &TypedEnvelope::Error {
+            error: TypedData::new(ErrorData::ID, value),
+        },
+        true,
+    )
 }
 
 fn work_failure(error: &WorkError) -> Output {
@@ -219,35 +222,24 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
         ));
     };
     match name {
-        "list" => {
-            let scope = match text(sub, "scope") {
-                Some("commands") => ListScope::Commands,
-                Some("contracts") => ListScope::Contracts,
-                _ => ListScope::All,
-            };
-            success(query::list(&registry, scope, text(sub, "prefix")))
-        }
-        "describe" => match (text(sub, "command"), text(sub, "contract")) {
-            (Some(path), None) => query::describe_command(&registry, path)
+        "list" => success(query::list_commands(&registry)),
+        "describe" => match (
+            text(sub, "command"),
+            text(sub, "contract"),
+            text(sub, "object"),
+        ) {
+            (Some(path), None, None) => query::describe_leaf(&registry, path)
                 .map_or_else(|error| contract_failure(&error), success),
-            (None, Some(id)) => query::describe_contract(&registry, id)
+            (None, Some(id), None) => registry
+                .discovery()
+                .and_then(|index| index.contract(id).cloned())
                 .map_or_else(|error| contract_failure(&error), success),
-            _ => work_failure(&WorkError::new(
-                Reason::InvalidRequest,
-                "describe needs exactly one of --command or --contract",
-            )),
+            (None, None, Some(id)) => registry
+                .discovery()
+                .and_then(|index| index.object(id).cloned())
+                .map_or_else(|error| contract_failure(&error), success),
+            _ => unreachable!("Clap requires exactly one discovery selector"),
         },
-        "scaffold" => {
-            let branches: Vec<String> = sub
-                .get_many::<String>("branch")
-                .map(|values| values.cloned().collect())
-                .unwrap_or_default();
-            match required(sub, "contract") {
-                Ok(id) => query::scaffold_query(&registry, id, &branches)
-                    .map_or_else(|error| contract_failure(&error), success),
-                Err(error) => work_failure(&error),
-            }
-        }
         _ => run_record_command(name, sub, stdin).unwrap_or_else(|error| work_failure(&error)),
     }
 }
@@ -265,7 +257,11 @@ fn run_record_command(
             let body = request_text(required(args, "request")?, stdin)?;
             match leaf {
                 "validate" => Ok(success(work_flow::record_validate(&body))),
-                "seal" => Ok(work_flow::record_seal(&body).map_or_else(record_failure, success)),
+                "seal" => Ok(
+                    work_flow::record_seal(&body).map_or_else(record_failure, |value| {
+                        success_with_id(value.artifact_id(), &value)
+                    }),
+                ),
                 _ => Err(WorkError::new(
                     Reason::InvalidRequest,
                     "unknown record command",
@@ -335,18 +331,16 @@ fn run_record_command(
                         return Ok(compact(work_flow::record_list(&store, request)?));
                     }
                     "get" => {
-                        let selectors = leaf_matches
-                            .get_many::<String>("select")
-                            .map(|values| values.cloned().collect::<Vec<_>>())
-                            .unwrap_or_default();
                         let request = work_model::RecordGetRequest::parse(
                             kind,
                             required(leaf_matches, "ids")?,
-                            text(leaf_matches, "version").unwrap_or("latest"),
+                            required(leaf_matches, "version")?,
                             required(leaf_matches, "fields")?,
-                        )?
-                        .with_selectors(&selectors)?;
-                        return Ok(compact(work_flow::record_get(&store, request)?));
+                        )?;
+                        return Ok(compact_with_id(
+                            work_model::record_get_response_id(kind),
+                            work_flow::record_get(&store, request)?,
+                        ));
                     }
                     _ => {}
                 }
@@ -371,16 +365,14 @@ fn run_record_command(
                 )?),
                 ("task-preview", "list") => compact(work_flow::task_preview_list(&store)?),
                 ("task-preview", "get") => {
-                    let selectors = leaf_matches
-                        .get_many::<String>("select")
-                        .map(|v| v.cloned().collect::<Vec<_>>())
-                        .unwrap_or_default();
                     let request = work_model::TaskPreviewGetRequest::parse(
                         required(leaf_matches, "ids")?,
                         required(leaf_matches, "fields")?,
-                        &selectors,
                     )?;
-                    compact(work_flow::task_preview_get(&store, request)?)
+                    compact_with_id(
+                        work_model::TASK_PREVIEW_GET_RESPONSE,
+                        work_flow::task_preview_get(&store, request)?,
+                    )
                 }
                 ("task-preview", "save") => success(work_flow::task_preview_save(
                     &store,

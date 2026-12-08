@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / ".github/scripts/ci"))
 from rust_validation_steps import TARGETS, build_release_binaries, set_up_toolchain, simulate_host, consume_binaries
 from rust_validation_evidence import REQUIRED_EVIDENCE
-from host_simulation import required_scenario_names
+from host_simulation.simulation import required_scenario_names
 
 
 class RustValidationTests(unittest.TestCase):
@@ -50,13 +50,15 @@ class RustValidationTests(unittest.TestCase):
                                    "runner_arch": "test", "runner_image": "test"}
                     Path(".ci-results/environment.json").write_text(json.dumps(environment), encoding="utf-8")
                     simulation = {key: True for key in REQUIRED_EVIDENCE}
-                    simulation.update(independent_skills=["work", "tooling"], work_contracts=1, skill_contracts=1,
+                    simulation.update(independent_skills=["work", "tooling"], work_commands=1, skill_commands=1,
                                       on_demand_sources=1, discussion_versions=1,
                                       host_capability_scenarios={name: {"status": "passed", "scripted_turns": ["input"],
                                          "observed_cli": ["work status: exit 0"], "assertions": ["assertion"]}
                                          for name in required_scenario_names("binary")},
                                       host_record_repair={"status": "passed", "observed_cli": ["work record validate: exit 0"], "assertions": ["unchanged"]})
-                    def simulate(*command):
+                    def simulate(*command, env):
+                        self.assertEqual(command[1:4], ('-B', '-m', 'host_simulation'))
+                        self.assertEqual(Path(env['PYTHONPATH']).name, 'release')
                         self.assertIn(f"target/release/work{suffix}", command)
                         self.assertIn(f"target/release/skill{suffix}", command)
                         Path(".ci-results/binary-host-simulation.json").write_text(json.dumps(simulation), encoding="utf-8")

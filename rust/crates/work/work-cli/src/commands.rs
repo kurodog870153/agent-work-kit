@@ -1,19 +1,18 @@
 //! Work CLI command tree: names, arguments, Help text and the request and
 //! response contract each command references.
 
-use contract_core::model::{ArgumentAction, CommandArgument, CommandNode, ExclusiveGroup};
+use contract_core::model::{
+    ArgumentAction, CommandArgument, CommandNode, ContractLink, ExclusiveGroup,
+};
 use contract_core::payload::{
-    COMMAND_DESCRIPTION_RESPONSE, CONTRACT_DESCRIPTION_RESPONSE, LIST_RESPONSE, SCAFFOLD_RESPONSE,
-    query_contract_records,
+    ArgumentConstraint, ArgumentConstraintType, CommandList, LeafDescription,
 };
 use contract_core::{ContractResult, DomainResources, Registry};
 use work_model::{
-    APPLY_REQUEST_SCHEMA, CORRECTION_PREVIEW_RESPONSE, DISCUSSION_CREATE_SCHEMA,
-    DISCUSSION_ROUND_SCHEMA, DOMAIN, DRAFT_REQUEST_SCHEMA, EXECUTION_RECORD_SCHEMA,
-    REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, STATUS_RESPONSE, TASK_ACCEPTANCE_RECORD_SCHEMA,
-    TASK_COMPLETE_SCHEMA, TASK_PREVIEW_APPLY_RESPONSE, TASK_PREVIEW_APPLY_SCHEMA,
-    TASK_PREVIEW_SAVE_RESPONSE, TASK_PREVIEW_SAVE_SCHEMA, WRITE_RESPONSE, contract_examples,
-    contract_records,
+    APPLY_REQUEST_SCHEMA, DISCUSSION_CREATE_SCHEMA, DISCUSSION_ROUND_SCHEMA, DRAFT_REQUEST_SCHEMA,
+    EXECUTION_RECORD_SCHEMA, REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA, StoredRecord,
+    TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_COMPLETE_SCHEMA, TASK_PREVIEW_APPLY_SCHEMA,
+    TASK_PREVIEW_SAVE_SCHEMA,
 };
 
 fn argument(name: &str, required: bool, help: &str) -> CommandArgument {
@@ -23,21 +22,22 @@ fn argument(name: &str, required: bool, help: &str) -> CommandArgument {
         required,
         action: ArgumentAction::Set,
         choices: Vec::new(),
-        nargs_any: false,
+        default: None,
         help: help.to_owned(),
     }
 }
 
 fn command(name: &str, help: &str, arguments: Vec<CommandArgument>) -> CommandNode {
     CommandNode {
+        read_only: true,
         name: name.to_owned(),
         help: help.to_owned(),
         arguments,
         exclusive_groups: Vec::new(),
+        constraints: Vec::new(),
         children: Vec::new(),
         request_contract: None,
         response_contract: None,
-        response_variants: Default::default(),
         preconditions: Vec::new(),
         side_effects: "No formal data write.".to_owned(),
     }
@@ -64,7 +64,7 @@ fn leaf(
 ) -> CommandNode {
     let mut node = command(name, help, arguments);
     node.request_contract = request.map(str::to_owned);
-    node.response_contract = Some(response.to_owned());
+    node.response_contract = (!response.is_empty()).then(|| response.to_owned());
     let (preconditions, side_effects) = match request {
         Some(work_model::RECORD_REPAIR_REQUEST) => (
             "Use the current record schema and an envelope with optional old digest; single-record checks do not validate actual history or approval.",
@@ -116,6 +116,20 @@ fn leaf(
         ),
     };
     node.preconditions.push(preconditions.to_owned());
+    node.read_only = !matches!(
+        request,
+        Some(
+            DISCUSSION_CREATE_SCHEMA
+                | DISCUSSION_ROUND_SCHEMA
+                | APPLY_REQUEST_SCHEMA
+                | TASK_PREVIEW_SAVE_SCHEMA
+                | TASK_PREVIEW_APPLY_SCHEMA
+                | TASK_COMPLETE_SCHEMA
+                | EXECUTION_RECORD_SCHEMA
+                | TASK_ACCEPTANCE_RECORD_SCHEMA
+                | REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA
+        )
+    );
     node.side_effects = side_effects.to_owned();
     node
 }
@@ -126,11 +140,11 @@ fn group(name: &str, help: &str, children: Vec<CommandNode>) -> CommandNode {
     node
 }
 
-fn commands() -> ContractResult<CommandNode> {
-    let mut scope = argument("scope", false, "Entries to list; all when omitted.");
-    scope.choices = ["all", "commands", "contracts"].map(str::to_owned).into();
-    let mut branch = argument("branch", false, "Branch selection as <pointer>=<variant>.");
-    branch.action = ArgumentAction::Append;
+fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
+    let mut bind = |link: ContractLink| {
+        links.push(link);
+        link.id
+    };
 
     let mut root = command("work", "Work formal record manager.", Vec::new());
     root.children = vec![
@@ -142,15 +156,19 @@ fn commands() -> ContractResult<CommandNode> {
                     "validate",
                     "Check current record rules and report digest status.",
                     vec![request_argument()],
-                    Some(work_model::RECORD_REPAIR_REQUEST),
-                    work_model::RECORD_VALIDATE_RESPONSE,
+                    Some(bind(ContractLink::of::<
+                        work_model::RecordRepairInput<StoredRecord>,
+                    >())),
+                    bind(ContractLink::of::<work_model::RecordValidation>()),
                 ),
                 leaf(
                     "seal",
-                    "Validate and return a complete envelope with a regenerated integrity digest.",
+                    "Validate and seal the record. The response uses the actual Artifact contract ID and includes the regenerated integrity digest.",
                     vec![request_argument()],
-                    Some(work_model::RECORD_REPAIR_REQUEST),
-                    work_model::RECORD_SEAL_RESPONSE,
+                    Some(bind(ContractLink::of::<
+                        work_model::RecordRepairInput<StoredRecord>,
+                    >())),
+                    "",
                 ),
             ],
         ),
@@ -162,15 +180,19 @@ fn commands() -> ContractResult<CommandNode> {
                     "create",
                     "Open a Discussion from the original request.",
                     vec![root_argument(), request_argument()],
-                    Some(DISCUSSION_CREATE_SCHEMA),
-                    WRITE_RESPONSE,
+                    Some(bind(
+                        ContractLink::of::<work_model::DiscussionCreateRequest>(),
+                    )),
+                    bind(ContractLink::of::<work_model::WriteData>()),
                 ),
                 leaf(
                     "round",
                     "Record one round as a new Discussion version.",
                     vec![root_argument(), request_argument()],
-                    Some(DISCUSSION_ROUND_SCHEMA),
-                    WRITE_RESPONSE,
+                    Some(bind(
+                        ContractLink::of::<work_model::DiscussionRoundRequest>(),
+                    )),
+                    bind(ContractLink::of::<work_model::WriteData>()),
                 ),
             ],
         ),
@@ -182,15 +204,19 @@ fn commands() -> ContractResult<CommandNode> {
                     "preview",
                     "Build the candidate to review; writes nothing.",
                     vec![root_argument(), request_argument()],
-                    Some(DRAFT_REQUEST_SCHEMA),
-                    CORRECTION_PREVIEW_RESPONSE,
+                    Some(bind(
+                        ContractLink::of::<work_model::CorrectionDraftRequest>(),
+                    )),
+                    bind(ContractLink::of::<work_model::CorrectionPreviewData>()),
                 ),
                 leaf(
                     "apply",
                     "Save a Correction bound to the reviewed candidate.",
                     vec![root_argument(), request_argument()],
-                    Some(APPLY_REQUEST_SCHEMA),
-                    WRITE_RESPONSE,
+                    Some(bind(
+                        ContractLink::of::<work_model::CorrectionApplyRequest>(),
+                    )),
+                    bind(ContractLink::of::<work_model::WriteData>()),
                 ),
             ],
         ),
@@ -201,8 +227,8 @@ fn commands() -> ContractResult<CommandNode> {
                 "complete",
                 "Complete a TASK once every required criterion has a passing conclusion.",
                 vec![root_argument(), request_argument()],
-                Some(TASK_COMPLETE_SCHEMA),
-                WRITE_RESPONSE,
+                Some(bind(ContractLink::of::<work_model::TaskCompleteRequest>())),
+                bind(ContractLink::of::<work_model::WriteData>()),
             )],
         ),
         group(
@@ -211,7 +237,7 @@ fn commands() -> ContractResult<CommandNode> {
             vec![
                 leaf(
                     "list",
-                    "List working Preview IDs and available fields.",
+                    "List working Preview IDs.",
                     vec![root_argument()],
                     None,
                     work_model::RECORD_LIST_RESPONSE,
@@ -225,17 +251,8 @@ fn commands() -> ContractResult<CommandNode> {
                         argument(
                             "fields",
                             true,
-                            "Comma-separated Field Paths, all (stored only), or derived.",
+                            "Comma-separated root fields, or all for stored fields only.",
                         ),
-                        {
-                            let mut select = argument(
-                                "select",
-                                false,
-                                "Declared collection identity selection.",
-                            );
-                            select.action = ArgumentAction::Append;
-                            select
-                        },
                     ],
                     None,
                     work_model::TASK_PREVIEW_GET_RESPONSE,
@@ -244,15 +261,19 @@ fn commands() -> ContractResult<CommandNode> {
                     "save",
                     "Generate, validate and atomically save candidates from Drafts; no formal TASK write.",
                     vec![root_argument(), request_argument()],
-                    Some(TASK_PREVIEW_SAVE_SCHEMA),
-                    TASK_PREVIEW_SAVE_RESPONSE,
+                    Some(bind(
+                        ContractLink::of::<work_model::TaskPreviewSaveRequest>(),
+                    )),
+                    bind(ContractLink::of::<work_model::TaskPreviewSaveData>()),
                 ),
                 leaf(
                     "apply",
                     "Publish the independently approved exact Preview; retain it on incomplete publication.",
                     vec![root_argument(), request_argument()],
-                    Some(TASK_PREVIEW_APPLY_SCHEMA),
-                    TASK_PREVIEW_APPLY_RESPONSE,
+                    Some(bind(
+                        ContractLink::of::<work_model::TaskPreviewApplyRequest>(),
+                    )),
+                    bind(ContractLink::of::<work_model::TaskPreviewApplyData>()),
                 ),
             ],
         ),
@@ -263,29 +284,32 @@ fn commands() -> ContractResult<CommandNode> {
                 "record",
                 "Create an Execution or add an attempt to it.",
                 vec![root_argument(), request_argument()],
-                Some(EXECUTION_RECORD_SCHEMA),
-                WRITE_RESPONSE,
+                Some(bind(
+                    ContractLink::of::<work_model::ExecutionRecordRequest>(),
+                )),
+                bind(ContractLink::of::<work_model::WriteData>()),
             )],
         ),
         leaf(
             "status",
-            "List every record with its latest version.",
+            "Summarize the latest records with bounded counts, including zero statuses.",
             vec![root_argument()],
             None,
-            STATUS_RESPONSE,
+            bind(ContractLink::of::<work_model::StatusData>()),
         ),
-        command(
-            "list",
-            "List commands and contracts of this CLI.",
-            vec![
-                scope,
-                argument("prefix", false, "Keep entries starting with this text."),
-            ],
-        ),
+        {
+            let mut list = command(
+                "list",
+                "List the executable commands of this CLI.",
+                Vec::new(),
+            );
+            list.response_contract = Some(bind(ContractLink::of::<CommandList>()).to_owned());
+            list
+        },
         {
             let mut describe = command(
                 "describe",
-                "Describe one command or contract completely.",
+                "Describe a command, data contract or object by identifier.",
                 vec![
                     argument(
                         "command",
@@ -293,27 +317,32 @@ fn commands() -> ContractResult<CommandNode> {
                         "Command path, such as \"work discussion create\".",
                     ),
                     argument("contract", false, "Contract identifier."),
+                    argument("object", false, "Object identifier from discovery."),
                 ],
             );
             describe.exclusive_groups = vec![ExclusiveGroup {
-                members: vec!["command".to_owned(), "contract".to_owned()],
+                members: vec![
+                    "command".to_owned(),
+                    "contract".to_owned(),
+                    "object".to_owned(),
+                ],
                 required: true,
             }];
             describe
         },
-        command(
-            "scaffold",
-            "Derive the structural scaffold of a request contract.",
-            vec![argument("contract", true, "Contract identifier."), branch],
-        ),
     ];
     // Formal groups share only the query parameter shape; domain contracts
     // and write operations remain owned by their respective groups.
     for (name, request) in [
-        ("task-acceptance", TASK_ACCEPTANCE_RECORD_SCHEMA),
+        (
+            "task-acceptance",
+            bind(ContractLink::of::<work_model::TaskAcceptanceRecordRequest>()),
+        ),
         (
             "requirement-acceptance",
-            REQUIREMENT_ACCEPTANCE_RECORD_SCHEMA,
+            bind(ContractLink::of::<
+                work_model::RequirementAcceptanceRecordRequest,
+            >()),
         ),
     ] {
         root.children.push(group(
@@ -324,39 +353,18 @@ fn commands() -> ContractResult<CommandNode> {
                 "Record a formal acceptance conclusion.",
                 vec![root_argument(), request_argument()],
                 Some(request),
-                WRITE_RESPONSE,
+                bind(ContractLink::of::<work_model::WriteData>()),
             )],
         ));
     }
-    for (name, response, kind) in [
-        (
-            "discussion",
-            "work-discussion-get-response",
-            work_model::RecordKind::Discussion,
-        ),
-        (
-            "correction",
-            "work-correction-get-response",
-            work_model::RecordKind::Correction,
-        ),
-        (
-            "task",
-            "work-task-get-response",
-            work_model::RecordKind::Task,
-        ),
-        (
-            "execution",
-            "work-execution-get-response",
-            work_model::RecordKind::Execution,
-        ),
-        (
-            "task-acceptance",
-            "work-task-acceptance-get-response",
-            work_model::RecordKind::TaskAcceptance,
-        ),
+    for (name, kind) in [
+        ("discussion", work_model::RecordKind::Discussion),
+        ("correction", work_model::RecordKind::Correction),
+        ("task", work_model::RecordKind::Task),
+        ("execution", work_model::RecordKind::Execution),
+        ("task-acceptance", work_model::RecordKind::TaskAcceptance),
         (
             "requirement-acceptance",
-            "work-requirement-acceptance-get-response",
             work_model::RecordKind::RequirementAcceptance,
         ),
     ] {
@@ -443,13 +451,31 @@ fn commands() -> ContractResult<CommandNode> {
             filter.choices = values;
             list_args.push(filter);
         }
-        node.children.push(leaf(
+        let mut list = leaf(
             "list",
-            "List latest record IDs and discover available fields.",
+            "List latest record IDs.",
             list_args,
             None,
             work_model::RECORD_LIST_RESPONSE,
-        ));
+        );
+        if kind == work_model::RecordKind::Correction {
+            list.constraints.push(ArgumentConstraint {
+                arguments: ["--target-kind", "--target-ids"].map(str::to_owned).into(),
+                description: "Supply both correction target filters together or omit both."
+                    .to_owned(),
+                kind: Some(ArgumentConstraintType::AllOrNone),
+            });
+        }
+        if kind == work_model::RecordKind::Task {
+            list.constraints.push(ArgumentConstraint {
+                arguments: ["--transitive", "--dependency-ids", "--dependent-ids"]
+                    .map(str::to_owned)
+                    .into(),
+                description: "--transitive requires at least one dependency direction.".to_owned(),
+                kind: None,
+            });
+        }
+        node.children.push(list);
         node.children.push(leaf(
             "get",
             "Read requested fields from explicit records and versions.",
@@ -459,54 +485,39 @@ fn commands() -> ContractResult<CommandNode> {
                 argument(
                     "fields",
                     true,
-                    "Comma-separated dot paths, or all for stored fields only.",
+                    "Comma-separated root fields, or all for stored fields only.",
                 ),
-                argument(
-                    "version",
-                    false,
-                    "latest (default), a positive integer, or all.",
-                ),
-                { let mut select=argument("select",false,"Select a declared collection by identity or last; repeat for distinct selections."); select.action=ArgumentAction::Append; select },
+                {
+                    let mut version = argument(
+                        "version",
+                        false,
+                        "Select latest, all, or a positive integer version.",
+                    );
+                    version.default = Some("latest".to_owned());
+                    version
+                },
             ],
             None,
-            response,
+            work_model::record_get_response_id(kind),
         ));
-    }
-    if let Some(node) = root.children.iter_mut().find(|node| node.name == "status") {
-        node.help =
-            "Summarize the latest records with bounded counts, including zero statuses.".to_owned();
-    }
-    for child in &mut root.children {
-        match child.name.as_str() {
-            "list" => child.response_contract = Some(LIST_RESPONSE.to_owned()),
-            "describe" => {
-                child.response_contract = Some(COMMAND_DESCRIPTION_RESPONSE.to_owned());
-                child.response_variants.insert(
-                    "--contract".to_owned(),
-                    CONTRACT_DESCRIPTION_RESPONSE.to_owned(),
-                );
-            }
-            "scaffold" => {
-                child.response_contract = Some(SCAFFOLD_RESPONSE.to_owned());
-                child.preconditions.push("Use a caller-constructible contract; unresolved paths are not business values.".to_owned());
-            }
-            _ => {}
-        }
     }
     Ok(root)
 }
 
 /// Assemble and structurally validate the Work CLI registry.
 pub fn registry() -> ContractResult<Registry> {
+    let mut links = vec![
+        ContractLink::of::<work_model::ErrorData>(),
+        ContractLink::of::<LeafDescription>(),
+    ];
+    let root = commands(&mut links)?;
     Registry::build(DomainResources {
-        domain: DOMAIN.to_owned(),
-        root_commands: vec![commands()?],
-        contracts: contract_records()?
+        root_commands: vec![root],
+        contracts: ContractLink::collect(links)?
             .into_iter()
-            .chain(query_contract_records()?)
+            .chain(work_model::artifact_and_draft_contracts()?)
             .chain(work_model::record_query_contracts()?)
             .chain(work_model::preview_query_contracts()?)
             .collect(),
-        examples: contract_examples(),
     })
 }

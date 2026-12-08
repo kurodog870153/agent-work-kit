@@ -26,29 +26,61 @@ pub trait ContractSchema: JsonSchema {
     }
 }
 
-/// Shared closed error envelope; each domain supplies its own extended error.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ErrorEnvelope<E> {
-    pub status: ErrorStatus,
-    pub error: E,
+/// The actual contract identifier and value of one CLI payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypedData<T> {
+    pub schema: String,
+    pub value: T,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ErrorStatus {
-    Error,
+impl<T> TypedData<T> {
+    pub fn new(schema: impl Into<String>, value: T) -> Self {
+        Self {
+            schema: schema.into(),
+            value,
+        }
+    }
 }
 
-impl<E: JsonSchema> ContractSchema for ErrorEnvelope<E> {}
+/// Shared success and failure wire format for the CLI boundary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum TypedEnvelope<T, E> {
+    Ok { data: TypedData<T> },
+    Error { error: TypedData<E> },
+}
+
+impl<T: Serialize, E: Serialize + crate::model::PublicContract> TypedEnvelope<T, E> {
+    /// Render a CLI response, returning whether the operation succeeded.
+    pub fn render(&self, pretty: bool) -> (bool, String) {
+        let encoded = if pretty {
+            serde_json::to_string_pretty(self)
+        } else {
+            serde_json::to_string(self)
+        };
+        match encoded {
+            Ok(text) => (matches!(self, Self::Ok { .. }), text),
+            Err(_) => {
+                let fallback = TypedEnvelope::<(), _>::Error {
+                    error: TypedData::new(
+                        E::ID,
+                        ErrorFields {
+                            reason: "serialize".to_owned(),
+                            message: "Unable to serialize CLI output.".to_owned(),
+                        },
+                    ),
+                };
+                // This fallback consists entirely of strings and a fixed status tag.
+                (
+                    false,
+                    serde_json::to_string(&fallback).expect("string-only error is serializable"),
+                )
+            }
+        }
+    }
+}
 
 impl<T: JsonSchema> ContractSchema for Vec<T> {}
-
-/// Common field discovery payload, composed into domain list responses.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FieldCatalog {
-    pub fields: Vec<FieldInfo>,
-}
 
 /// Shared public error fields; domains compose these with their own details.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -76,13 +108,15 @@ impl SchemaDocument {
     pub fn for_projected_array<T: JsonSchema>(fixed: &[&str]) -> ContractResult<Self> {
         let original = Self::for_type::<Vec<T>>()?;
         let mut keywords = original.keywords.clone();
-        optional_projection(&mut keywords);
         let StandardSchema::Object(root) = &mut keywords else {
             return Err(ContractError::new(
                 "invalid_schema",
                 "Expected array response schema.",
             ));
         };
+        root.description = Some(
+            "Matching records with required identity and optional projected fields.".to_owned(),
+        );
         let reference = match root.items.as_ref() {
             Some(StandardSchema::Object(items)) => items.reference.clone(),
             _ => None,
@@ -105,6 +139,7 @@ impl SchemaDocument {
                 "Expected object response items.",
             ));
         };
+        item.required.clear();
         for field in fixed {
             if !item.properties.contains_key(*field) {
                 return Err(ContractError::new(
@@ -243,43 +278,6 @@ impl SchemaDocument {
     }
 }
 
-fn optional_projection(schema: &mut StandardSchema) {
-    let StandardSchema::Object(node) = schema else {
-        return;
-    };
-    node.required.clear();
-    node.min_properties = None;
-    node.min_items = None;
-    if node.contains.is_some() {
-        node.min_contains = Some(0);
-    }
-    // Projection can omit a tagged enum's discriminator, making its variants
-    // overlap. Keep the standard alternatives without requiring exclusivity.
-    if !node.one_of.is_empty() {
-        node.all_of
-            .push(StandardSchema::Object(Box::new(SchemaKeywords {
-                any_of: std::mem::take(&mut node.one_of),
-                ..SchemaKeywords::default()
-            })));
-    }
-    for child in node
-        .properties
-        .values_mut()
-        .chain(node.definitions.values_mut())
-        .chain(node.all_of.iter_mut())
-        .chain(node.any_of.iter_mut())
-        .chain(node.prefix_items.iter_mut())
-        .chain(node.items.iter_mut())
-        .chain(node.additional_properties.iter_mut())
-        .chain(node.contains.iter_mut())
-        .chain(node.condition.iter_mut())
-        .chain(node.consequence.iter_mut())
-        .chain(node.alternative.iter_mut())
-    {
-        optional_projection(child);
-    }
-}
-
 impl PartialEq for SchemaDocument {
     fn eq(&self, other: &Self) -> bool {
         self.generated == other.generated
@@ -361,6 +359,7 @@ pub enum ScalarLiteral {
     String(String),
     Boolean(bool),
     Integer(i64),
+    Unsigned(u64),
     Number(f64),
     Null,
 }
@@ -388,11 +387,10 @@ pub struct SchemaKeywords {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Annotations do not affect projection or structural validity. The complete
-    /// annotation values remain in the original generated schema for Describe.
-    #[serde(rename = "default")]
-    #[serde(skip_serializing)]
-    pub default_annotation: Option<serde::de::IgnoredAny>,
+    /// A present null default is distinct from an absent default.
+    #[serde(rename = "default", deserialize_with = "present_default")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_annotation: Option<crate::model::ContractValue>,
     #[serde(skip_serializing)]
     pub examples: Vec<serde::de::IgnoredAny>,
     #[serde(rename = "type")]
@@ -479,6 +477,12 @@ fn present_literal<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<ScalarLiteral>, D::Error> {
     ScalarLiteral::deserialize(deserializer).map(Some)
+}
+
+pub(crate) fn present_default<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<crate::model::ContractValue>, D::Error> {
+    crate::model::ContractValue::deserialize(deserializer).map(Some)
 }
 
 #[cfg(test)]

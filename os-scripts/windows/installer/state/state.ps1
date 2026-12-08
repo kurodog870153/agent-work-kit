@@ -92,7 +92,7 @@ function Test-InstallerStateJson {
         # Decode escape sequences in keys before checking duplicates.
         $key = (ConvertFrom-Json -InputObject ('{"key":' + $token.Value + '}') -ErrorAction Stop).key
         if ($depth -eq 1) {
-            if ($key -cnotin @('files','global_instructions_dir','host','install_dir','rust_workspace_version','status','version') -or $rootNames -ccontains $key) { return $false }
+            if ($key -cnotin @('files','global_instructions_dir','host','base_dir','rust_workspace_version','status','version') -or $rootNames -ccontains $key) { return $false }
             $rootNames += $key
         } else {
             if ($key -cnotin @('path','sha256') -or $recordNames -ccontains $key) { return $false }
@@ -112,13 +112,14 @@ function Read-InstallerState {
         if (-not (Test-InstallerStateJson $text)) { return $null }
         $value = ConvertFrom-Json -InputObject $text -ErrorAction Stop
     } catch { return $null }
-    $keys = @('files','global_instructions_dir','host','install_dir','rust_workspace_version','status','version')
+    $keys = @('files','global_instructions_dir','host','base_dir','rust_workspace_version','status','version')
     if ($value -isnot [pscustomobject] -or @($value.PSObject.Properties).Count -ne $keys.Count) { return $null }
     foreach ($key in $keys) { if ($value.PSObject.Properties.Name -cnotcontains $key) { return $null } }
     if ($value.host -isnot [string] -or $value.host -cnotin @('codex', 'claude') -or
         $value.status -isnot [string] -or $value.status -cne 'installed' -or
         -not (Test-InstallerVersion $value.version) -or -not (Test-InstallerVersion $value.rust_workspace_version)) { return $null }
-    if ($value.install_dir -isnot [string] -or $value.install_dir -match '[\x00-\x1f\x7f]' -or -not (Test-InstallerAbsolutePath $value.install_dir)) { return $null }
+    if ($value.base_dir -isnot [string]) { return $null }
+    try { $null = Get-InstallerDerivedInstallDir $value.base_dir $value.host } catch { return $null }
     if ($null -ne $value.global_instructions_dir -and
         ($value.global_instructions_dir -isnot [string] -or $value.global_instructions_dir -match '[\x00-\x1f\x7f]' -or -not (Test-InstallerAbsolutePath $value.global_instructions_dir))) { return $null }
     if ($value.files -isnot [array] -or $value.files.Count -eq 0) { return $null }
@@ -150,7 +151,7 @@ function ConvertTo-InstallerManifestLines {
 }
 
 function Write-InstallerState {
-    param([string] $Path, [string] $InstallerHost, [string] $Version, [string] $RustVersion, [string] $InstallDir,
+    param([string] $Path, [string] $InstallerHost, [string] $Version, [string] $RustVersion, [string] $BaseDir,
         [AllowNull()][string] $GlobalDir, [string[]] $Files)
     # Windows PowerShell 5.1 ConvertTo-Json indents differently from macOS.
     # Use its JSON string escaping, but write the fixed two-space layout explicitly.
@@ -159,7 +160,7 @@ function Write-InstallerState {
     $lines.Add('  "host": ' + (ConvertTo-Json -InputObject $InstallerHost -Compress) + ',')
     $lines.Add('  "version": ' + (ConvertTo-Json -InputObject $Version -Compress) + ',')
     $lines.Add('  "rust_workspace_version": ' + (ConvertTo-Json -InputObject $RustVersion -Compress) + ',')
-    $lines.Add('  "install_dir": ' + (ConvertTo-Json -InputObject $InstallDir -Compress) + ',')
+    $lines.Add('  "base_dir": ' + (ConvertTo-Json -InputObject $BaseDir -Compress) + ',')
     $globalJson = if ([string]::IsNullOrEmpty($GlobalDir)) { 'null' } else { ConvertTo-Json -InputObject $GlobalDir -Compress }
     $lines.Add('  "global_instructions_dir": ' + $globalJson + ',')
     $lines.Add('  "status": "installed",')

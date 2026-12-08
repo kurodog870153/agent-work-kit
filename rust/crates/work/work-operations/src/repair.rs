@@ -2,32 +2,16 @@
 
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeSeed};
 use serde_json::value::RawValue;
-use serde_path_to_error::Segment;
+use serde_path_to_error::{Segment, Track};
 use work_model::{
-    CORRECTION_SCHEMA, DISCUSSION_SCHEMA, DigestStatus, DiscussionRecord, DiscussionStatus,
-    EXECUTION_SCHEMA, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordDiagnostic, RecordEnvelope,
-    RecordErrorCode, RecordValidation, RequiredText, StoredRecord, TASK_ACCEPTANCE_SCHEMA,
-    TASK_SCHEMA, TaskStatus, WorkError,
+    DigestStatus, DiscussionRecord, DiscussionStatus, Reason, RecordDiagnostic, RecordEnvelope,
+    RecordErrorCode, RecordRepairInput, RecordValidation, RequiredText, StoredRecord,
+    StoredRecordSchema, TaskStatus, WorkError,
 };
 
 use crate::{correction, discussion, record_digest, task};
-
-/// The opaque JSON is used only for schema selection at the decoding boundary.
-/// It is immediately decoded into one of the six fixed formal record types.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RepairInput<'a> {
-    #[serde(default, deserialize_with = "optional_digest")]
-    digest: Option<String>,
-    #[serde(borrow)]
-    record: &'a RawValue,
-}
-
-fn optional_digest<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(d).map(Some)
-}
 
 #[derive(Deserialize)]
 struct SchemaProbe {
@@ -58,7 +42,6 @@ fn buffered_enum_boundary(path: &str) -> bool {
                 "scope"
             ]
             | ["", "record", "round_evidence", _, "target"]
-            | ["", "record", "round_evidence", _, "confirmed_by", _]
     )
 }
 
@@ -177,39 +160,54 @@ fn json_diagnostic(
 }
 
 fn parse<'de, T: Deserialize<'de>>(text: &'de str, prefix: &str) -> Result<T, RecordDiagnostic> {
+    parse_with(text, prefix, std::marker::PhantomData::<T>)
+}
+
+fn parse_with<'de, S: DeserializeSeed<'de>>(
+    text: &'de str,
+    prefix: &str,
+    seed: S,
+) -> Result<S::Value, RecordDiagnostic> {
     let scope = if prefix.is_empty() {
         "envelope"
     } else {
         "record"
     };
     let mut decoder = serde_json::Deserializer::from_str(text);
-    let value = serde_path_to_error::deserialize(&mut decoder).map_err(|error| {
-        let mut path = Some(prefix.to_owned());
-        let mut last_key = None;
-        for segment in error.path() {
-            let part = match segment {
-                Segment::Seq { index } => {
-                    last_key = None;
-                    index.to_string()
+    let mut track = Track::new();
+    let value = seed
+        .deserialize(serde_path_to_error::Deserializer::new(
+            &mut decoder,
+            &mut track,
+        ))
+        .map_err(|error| {
+            let mut path = Some(prefix.to_owned());
+            let mut last_key = None;
+            let tracked_path = track.path();
+            for segment in &tracked_path {
+                let part = match segment {
+                    Segment::Seq { index } => {
+                        last_key = None;
+                        index.to_string()
+                    }
+                    Segment::Map { key } => {
+                        last_key = Some(key.as_str());
+                        escape_pointer(key)
+                    }
+                    // Enum variants and unknown segments are not JSON keys.
+                    _ => {
+                        path = None;
+                        last_key = None;
+                        break;
+                    }
+                };
+                if let Some(pointer) = &mut path {
+                    pointer.push('/');
+                    pointer.push_str(&part);
                 }
-                Segment::Map { key } => {
-                    last_key = Some(key.as_str());
-                    escape_pointer(key)
-                }
-                // Enum variants and unknown segments are not JSON keys.
-                _ => {
-                    path = None;
-                    last_key = None;
-                    break;
-                }
-            };
-            if let Some(pointer) = &mut path {
-                pointer.push('/');
-                pointer.push_str(&part);
             }
-        }
-        json_diagnostic(error.inner(), path, last_key, scope)
-    })?;
+            json_diagnostic(&error, path, last_key, scope)
+        })?;
     decoder
         .end()
         .map_err(|error| json_diagnostic(&error, None, None, scope))?;
@@ -225,7 +223,7 @@ fn parse_record(text: &str) -> Result<(StoredRecord, Option<String>), RecordDiag
             "Expected a record envelope object.",
         ));
     }
-    let input: RepairInput<'_> = parse(text, "")?;
+    let input: RecordRepairInput<&RawValue> = parse(text, "")?;
     let raw = input.record.get();
     if !raw.trim_start().starts_with('{') {
         return Err(diagnostic(
@@ -235,23 +233,14 @@ fn parse_record(text: &str) -> Result<(StoredRecord, Option<String>), RecordDiag
         ));
     }
     let probe: SchemaProbe = parse(raw, "/record")?;
-    let record = match probe.schema.as_str() {
-        DISCUSSION_SCHEMA => StoredRecord::Discussion(parse(raw, "/record")?),
-        CORRECTION_SCHEMA => StoredRecord::Correction(parse(raw, "/record")?),
-        TASK_SCHEMA => StoredRecord::Task(parse(raw, "/record")?),
-        EXECUTION_SCHEMA => StoredRecord::Execution(parse(raw, "/record")?),
-        TASK_ACCEPTANCE_SCHEMA => StoredRecord::TaskAcceptance(parse(raw, "/record")?),
-        REQUIREMENT_ACCEPTANCE_SCHEMA => {
-            StoredRecord::RequirementAcceptance(parse(raw, "/record")?)
-        }
-        _ => {
-            return Err(diagnostic(
-                RecordErrorCode::UnsupportedSchema,
-                "/record/schema",
-                "Unsupported record schema. Query the current record contracts.",
-            ));
-        }
-    };
+    let schema = StoredRecordSchema::from_id(&probe.schema).ok_or_else(|| {
+        diagnostic(
+            RecordErrorCode::UnsupportedSchema,
+            "/record/schema",
+            "Unsupported record schema. Query the current record contracts.",
+        )
+    })?;
+    let record = parse_with(raw, "/record", schema)?;
     check_snapshot(&record)?;
     Ok((record, input.digest))
 }

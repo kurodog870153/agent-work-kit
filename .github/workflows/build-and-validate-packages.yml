@@ -74,10 +74,9 @@ jobs:
         run: |
           python3 -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase installer-core -- bash .github/scripts/tests/release/mac/install/test_install.sh
           version="$(cat VERSION)"
+          python3 -B .github/scripts/release/release_package.py package --output dist --evidence dist/package-validation --platform macos-arm64 --work-binary rust/.ci-binaries/work --skill-binary rust/.ci-binaries/skill --binary-identity rust/.ci-binaries/binary-identity.json --commit "$GITHUB_SHA" --runner-label macos-latest --runner-os "$RUNNER_OS" --runner-arch "$RUNNER_ARCH" --runner-image "${ImageOS:?missing runner image}" --runner-image-version "${ImageVersion:?missing runner image version}" --os-name "$(sw_vers -productName)" --os-version "$(sw_vers -productVersion)" --os-build "$(sw_vers -buildVersion)"
           for host in codex claude; do
             zip="dist/agent-work-kit-v${version}-${host}-macos-arm64.zip"
-            python3 -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase "package-build-$host" -- python3 -B .github/scripts/release/release_package.py package --output dist --host "$host" --platform macos-arm64 --work-binary rust/.ci-binaries/work --skill-binary rust/.ci-binaries/skill --binary-identity rust/.ci-binaries/binary-identity.json --commit "$GITHUB_SHA" --runner-label macos-latest --runner-os "$RUNNER_OS" --runner-arch "$RUNNER_ARCH" --runner-image "${ImageOS:?missing runner image}" --runner-image-version "${ImageVersion:?missing runner image version}" --os-name "$(sw_vers -productName)" --os-version "$(sw_vers -productVersion)" --os-build "$(sw_vers -buildVersion)"
-            python3 -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase "package-integrity-$host" -- python3 -B .github/scripts/release/release_package_integrity.py verify-zip "$zip"
             (cd dist && shasum -a 256 "${zip##*/}") >> dist/SHA256SUMS.txt
           done
           for host in codex claude; do
@@ -186,13 +185,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content VERSION -Raw).Trim()
           $os = Get-CimInstance Win32_OperatingSystem
+          python -B .github/scripts/release/release_package.py package --output dist --evidence dist/package-validation --platform windows-x64-msvc --work-binary rust/.ci-binaries/work.exe --skill-binary rust/.ci-binaries/skill.exe --binary-identity rust/.ci-binaries/binary-identity.json --commit $env:GITHUB_SHA --runner-label windows-latest --runner-os $env:RUNNER_OS --runner-arch $env:RUNNER_ARCH --runner-image $env:ImageOS --runner-image-version $env:ImageVersion --os-name $os.Caption --os-version $os.Version --os-build $os.BuildNumber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $checksumLines = @()
           foreach ($installerHost in @('codex', 'claude')) {
-            python -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase "package-build-$installerHost" -- python -B .github/scripts/release/release_package.py package --output dist --host $installerHost --platform windows-x64-msvc --work-binary rust/.ci-binaries/work.exe --skill-binary rust/.ci-binaries/skill.exe --binary-identity rust/.ci-binaries/binary-identity.json --commit $env:GITHUB_SHA --runner-label windows-latest --runner-os $env:RUNNER_OS --runner-arch $env:RUNNER_ARCH --runner-image $env:ImageOS --runner-image-version $env:ImageVersion --os-name $os.Caption --os-version $os.Version --os-build $os.BuildNumber
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $zip = "dist/agent-work-kit-v${version}-${installerHost}-windows-x64-msvc.zip"
-            python -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase "package-integrity-$installerHost" -- python -B .github/scripts/release/release_package_integrity.py verify-zip $zip
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
             $checksumLines += "$hash  $(Split-Path $zip -Leaf)"
           }

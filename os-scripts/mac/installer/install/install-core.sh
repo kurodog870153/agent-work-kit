@@ -88,22 +88,24 @@ installer_global_source="$installer_root/instructions/global-instructions.md"
 
 # --- Locations -----------------------------------------------------------------------------------------------
 if [[ "$selected_host" == codex ]]; then
-    host_home="$HOME/.agents"; default_global_dir="$HOME/.codex"; global_filename=AGENTS.md
+    default_global_dir="$HOME/.codex"; global_filename=AGENTS.md
 else
-    host_home="$HOME/.claude"; default_global_dir="$HOME/.claude"; global_filename=CLAUDE.md
+    default_global_dir="$HOME/.claude"; global_filename=CLAUDE.md
 fi
-installer_host_skills_dir="$host_home/skills"
-install_input="${installer_cli_install_dir:-$host_home/agent-work-kit}"
-if [[ -z "$installer_cli_install_dir" && "$installer_cli_non_interactive" != 1 ]]; then
-    choice="$(installer_prompt "Installation directory: 1) default ($install_input), 2) custom" 1)" || exit 1
+base_input="${installer_cli_base_dir:-$HOME}"
+if [[ -z "$installer_cli_base_dir" && "$installer_cli_non_interactive" != 1 ]]; then
+    choice="$(installer_prompt "Base directory: 1) default ($base_input), 2) custom" 1)" || exit 1
     case "$choice" in
         1) ;;
-        2) install_input="$(installer_prompt 'Custom installation directory' '')" || exit 1
-           [[ -n "$install_input" ]] || { installer_fail 'Installation directory cannot be empty'; exit 1; } ;;
-        *) installer_fail 'invalid installation directory choice'; exit 1 ;;
+        2) base_input="$(installer_prompt 'Custom base directory' '')" || exit 1
+           [[ -n "$base_input" ]] || { installer_fail 'Base directory cannot be empty'; exit 1; } ;;
+        *) installer_fail 'invalid base directory choice'; exit 1 ;;
     esac
 fi
-installer_install_dir="$(installer_absolute_path "$install_input")"
+[[ "$base_input" != *[[:cntrl:]]* ]] || { installer_fail "invalid --base-dir path"; exit 1; }
+installer_base_dir="$(installer_absolute_path "$base_input")"
+installer_install_dir="$(installer_derive_install_dir "$installer_base_dir" "$selected_host")" || { installer_fail "invalid --base-dir path"; exit 1; }
+installer_host_skills_dir="${installer_install_dir%/*}/skills"
 installer_path_valid "$installer_install_dir" && installer_directory_path_safe "$installer_install_dir" ||
     { installer_fail 'unsafe installation directory'; exit 1; }
 installer_directory_path_safe "$installer_host_skills_dir" ||
@@ -112,7 +114,6 @@ if installer_path_overlaps "$installer_install_dir" "$installer_host_skills_dir"
     installer_fail 'installation directory must not overlap the Host Skills directory'; exit 1
 fi
 installer_skills_dir="$installer_install_dir/skills"
-installer_cli_dir="$installer_install_dir"
 installer_tx="$installer_install_dir/.agent-work-kit-txn"
 installer_log 'locations selected'
 
@@ -169,7 +170,7 @@ if [[ "$global_enabled" == 1 ]]; then
     installer_path_valid "$installer_global_dir" && installer_directory_path_safe "$installer_global_dir" ||
         { installer_fail 'unsafe Global Instructions directory'; exit 1; }
     installer_global_target="$installer_global_dir/$global_filename"
-    if [[ "$installer_global_target" == "$installer_skills_dir"/* || "$installer_global_target" == "$installer_cli_dir"/* ||
+    if [[ "$installer_global_target" == "$installer_skills_dir"/* || "$installer_global_target" == "$installer_install_dir"/* ||
           "$installer_global_target" == "$installer_host_skills_dir/work/"* || "$installer_global_target" == "$installer_host_skills_dir/tooling/"* ]]; then
         installer_fail 'Global Instructions must be outside the Skills and CLI directories'; exit 1
     fi
@@ -197,7 +198,7 @@ if [[ "$installer_cli_dry_run" != 1 ]]; then
     installer_log 'binary smoke tests passed'
 fi
 for binary in work skill; do
-    while installer_binary_in_use "$installer_cli_dir/bin/$binary"; do
+    while installer_binary_in_use "$installer_install_dir/bin/$binary"; do
         [[ "$installer_cli_non_interactive" != 1 ]] || { installer_fail "installed $binary binary is in use; close it and retry"; exit 1; }
         choice="$(installer_prompt "Installed $binary is in use. Close it, then choose r) recheck or c) cancel" c)" || exit 1
         [[ "$choice" == r ]] || { installer_fail 'installation cancelled'; exit 1; }
@@ -206,7 +207,7 @@ done
 
 # --- Plan and confirmation -----------------------------------------------------------------------------------
 printf 'Host: %s; version: %s; Rust workspace: %s; action: %s\n' "$selected_host" "$version" "$rust_version" "$installer_target_kind"
-printf 'Install: %s\nSkills: %s/{work,tooling,shared}\nCLI: %s/bin/{work,skill}\nHost discovery: %s/{work,tooling}\n' "$installer_install_dir" "$installer_skills_dir" "$installer_cli_dir" "$installer_host_skills_dir"
+printf 'Install: %s\nSkills: %s/{work,tooling,shared}\nCLI: %s/bin/{work,skill}\nHost discovery: %s/{work,tooling}\n' "$installer_install_dir" "$installer_skills_dir" "$installer_install_dir" "$installer_host_skills_dir"
 printf 'Global Instructions: %s (%s)\n' "${installer_global_target:-disabled}" "$installer_global_action"
 if [[ "$installer_cli_dry_run" == 1 ]]; then printf 'Dry run: no installation target changed.\n'; exit 0; fi
 if [[ "$installer_cli_non_interactive" != 1 ]]; then
@@ -230,9 +231,9 @@ installer_create_directories "$installer_skills_dir" &&
     installer_transaction_failed 'could not create installation directories'
 installer_inject prepare || installer_transaction_failed 'prepare failed'
 installer_stage_payload && installer_build_manifest || installer_transaction_failed 'could not prepare installation resources'
-installer_state_write "$installer_tx/staged/state" "$selected_host" "$version" "$rust_version" "$installer_install_dir" \
+installer_state_write "$installer_tx/staged/state" "$selected_host" "$version" "$rust_version" "$installer_base_dir" \
     "$installer_global_dir" "${installer_new_files[@]}" || installer_transaction_failed 'could not prepare install state'
-installer_state_read "$installer_tx/staged/state" || installer_transaction_failed 'prepared install state is invalid'
+installer_state_read "$installer_tx/staged/state" && installer_state_matches_target || installer_transaction_failed 'prepared install state is invalid'
 plan=(work tooling shared bin host-work host-tooling)
 [[ "$installer_global_action" != install && "$installer_global_action" != replace ]] || plan+=(global)
 plan+=(state)

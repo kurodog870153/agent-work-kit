@@ -1,5 +1,6 @@
 """Record actual package command outcomes without rerunning validation."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -40,16 +41,35 @@ def validate_native_core_record(record, commit, run_id, attempt, platform):
     return outcome
 
 
+@contextmanager
+def record_phase(directory, phase):
+    started = time.monotonic()
+    native = phase == NATIVE_CORE_PHASE
+    platform = NATIVE_PLATFORMS.get(os.environ.get("RUNNER_OS"))
+    result = {"exit_code": 127}
+    if native:
+        result["cross_volume_recovery"] = {"status": "unavailable", "reason": "Native command did not finish."}
+    try:
+        yield result
+    finally:
+        data = {"phase": phase, **result,
+                "duration_seconds": round(time.monotonic() - started, 3),
+                "commit": os.environ.get("GITHUB_SHA"),
+                "run_id": os.environ.get("GITHUB_RUN_ID"),
+                "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+                "platform": platform}
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / f"{phase}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        except OSError as error:
+            print(f"Package validation evidence unavailable: {error}", file=sys.stderr)
+
+
 def run(directory, phase, command):
     if not command:
         raise ValueError("validation command is required")
-    started = time.monotonic()
-    code = 127
-    native = phase == NATIVE_CORE_PHASE
-    outcome = {"status": "unavailable", "reason": "Native command did not finish."}
-    platform = NATIVE_PLATFORMS.get(os.environ.get("RUNNER_OS"))
-    try:
-        if native:
+    with record_phase(directory, phase) as result:
+        if phase == NATIVE_CORE_PHASE:
             # Keep the native command's combined diagnostic output and exit code.
             # The protocol lines are ASCII on both platforms (including Windows PowerShell).
             completed = subprocess.run(command, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -57,25 +77,13 @@ def run(directory, phase, command):
             sys.stdout.buffer.write(completed.stdout)
             sys.stdout.buffer.flush()
             outcome = cross_volume_outcome(completed.stdout.decode("utf-8", errors="replace"))
-            if code == 0 and (platform is None or outcome["status"] == "unavailable"):
+            result["cross_volume_recovery"] = outcome
+            if code == 0 and (os.environ.get("RUNNER_OS") not in NATIVE_PLATFORMS or outcome["status"] == "unavailable"):
                 print("Invalid Installer Core or cross-volume evidence", file=sys.stderr)
                 code = 1
         else:
             code = subprocess.run(command, check=False).returncode
-    finally:
-        data = {"phase": phase, "exit_code": code,
-                "duration_seconds": round(time.monotonic() - started, 3),
-                "commit": os.environ.get("GITHUB_SHA"),
-                "run_id": os.environ.get("GITHUB_RUN_ID"),
-                "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-                "platform": platform}
-        if native:
-            data.update(platform=platform, cross_volume_recovery=outcome)
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-            (directory / f"{phase}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        except OSError as error:
-            print(f"Package validation evidence unavailable: {error}", file=sys.stderr)
+        result["exit_code"] = code
     return code if code >= 0 else 128 - code
 
 

@@ -3,101 +3,18 @@
 //! Every payload is an explicitly typed value; there is no dynamic JSON
 //! container anywhere in this crate.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ContractKind, ContractRecord, ContractValue, Example, ExclusiveGroup};
-
-/// One contract entry of a list payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ContractIndex {
-    pub contract_id: String,
-    pub kind: ContractKind,
-    pub caller_constructible: bool,
-}
+use crate::model::ContractKind;
 
 /// Compact command discovery information.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandSummary {
+    /// Full command path, including the domain.
     pub command: String,
+    /// Purpose of the command.
     pub description: String,
-}
-
-/// Payload of a contract list query.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ListData {
-    pub commands: Vec<CommandSummary>,
-    pub contracts: Vec<ContractIndex>,
-}
-
-/// Self-contained description of a data contract.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ContractDescriptionData {
-    pub contract_id: String,
-    pub kind: ContractKind,
-    pub caller_constructible: bool,
-    pub schema: crate::schema::SchemaDocument,
-    pub examples: BTreeMap<String, Example>,
-}
-
-/// Summary of one command argument.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ArgumentDescription {
-    pub name: String,
-    pub flags: Vec<String>,
-    pub required: bool,
-    pub value_type: ArgumentValueType,
-    pub choices: Vec<String>,
-    pub exclusive_with: Vec<String>,
-    pub help: String,
-}
-
-/// Value type accepted by a command argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ArgumentValueType {
-    String,
-    Boolean,
-    Array,
-}
-
-/// Payload describing one command.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CommandDescriptionData {
-    pub command: String,
-    pub description: String,
-    pub usage: String,
-    pub arguments: Vec<ArgumentDescription>,
-    pub exclusive_groups: Vec<ExclusiveGroup>,
-    pub preconditions: Vec<String>,
-    pub side_effects: String,
-    pub subcommands: Vec<CommandSummary>,
-    pub response_note: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request_contract: Option<ContractDescriptionData>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub response_contract: Option<ContractDescriptionData>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub response_variants: BTreeMap<String, ContractDescriptionData>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_contract: Option<ContractDescriptionData>,
-}
-
-/// Payload of a scaffold query.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ScaffoldData {
-    pub contract_id: String,
-    pub scaffold: ContractValue,
-    pub unresolved_paths: Vec<String>,
-    pub selected_branches: BTreeMap<String, String>,
 }
 
 // Common query payloads describe their own wire types. Recursive schema metadata
@@ -105,25 +22,102 @@ pub struct ScaffoldData {
 pub const LIST_RESPONSE: &str = "contract-list-response";
 pub const COMMAND_DESCRIPTION_RESPONSE: &str = "contract-command-description-response";
 pub const CONTRACT_DESCRIPTION_RESPONSE: &str = "contract-data-description-response";
-pub const SCAFFOLD_RESPONSE: &str = "contract-scaffold-response";
+pub const OBJECT_DESCRIPTION_RESPONSE: &str = "contract-object-description-response";
 
-/// Contracts are generated from the same payload types serialized by queries.
-pub fn query_contract_records() -> crate::ContractResult<Vec<ContractRecord>> {
-    Ok(vec![
-        ContractRecord::for_type::<ListData>(LIST_RESPONSE, ContractKind::Response)?,
-        ContractRecord::for_type::<CommandDescriptionData>(
-            COMMAND_DESCRIPTION_RESPONSE,
-            ContractKind::Response,
-        )?,
-        ContractRecord::for_type::<ContractDescriptionData>(
-            CONTRACT_DESCRIPTION_RESPONSE,
-            ContractKind::Response,
-        )?,
-        ContractRecord::for_type::<ScaffoldData>(SCAFFOLD_RESPONSE, ContractKind::Response)?,
-    ])
+impl crate::schema::ContractSchema for CommandList {}
+impl crate::schema::ContractSchema for LeafDescription {}
+
+impl crate::model::PublicContract for CommandList {
+    const ID: &'static str = LIST_RESPONSE;
+    const KIND: ContractKind = ContractKind::Response;
 }
 
-impl crate::schema::ContractSchema for CommandDescriptionData {}
-impl crate::schema::ContractSchema for ContractDescriptionData {}
-impl crate::schema::ContractSchema for ListData {}
-impl crate::schema::ContractSchema for ScaffoldData {}
+impl crate::model::PublicContract for LeafDescription {
+    const ID: &'static str = COMMAND_DESCRIPTION_RESPONSE;
+    const KIND: ContractKind = ContractKind::Response;
+}
+
+/// All executable leaf commands exposed by this CLI.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CommandList {
+    /// Full command paths and their purposes.
+    pub commands: Vec<CommandSummary>,
+}
+
+/// One executable command and the information needed to invoke it.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LeafDescription {
+    /// Full command path, including its domain.
+    pub command: String,
+    /// Purpose of the command.
+    pub description: String,
+    /// Whether this command has no write side effects.
+    pub read_only: bool,
+    /// Arguments accepted by the command.
+    pub arguments: Vec<LeafArgument>,
+    /// Co-occurrence and other restrictions on arguments.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub constraints: Vec<ArgumentConstraint>,
+    /// Conditions to satisfy before invoking the command.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub preconditions: Vec<String>,
+    /// Changes that may be made by the command.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub side_effects: Vec<String>,
+    /// Request contract identifier when the command accepts a typed request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_contract: Option<String>,
+    /// Response contract identifier when success has a fixed payload.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_contract: Option<String>,
+}
+
+/// One argument accepted by an executable command.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LeafArgument {
+    /// Actual CLI flag.
+    pub name: String,
+    /// Meaning and usage of the argument.
+    pub description: String,
+    /// Whether the argument is individually required.
+    pub required: bool,
+    /// How values are supplied on the command line.
+    #[serde(rename = "type")]
+    pub value_type: LeafArgumentType,
+    /// Complete accepted choices for a closed value set.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub choices: Vec<String>,
+    /// Effective default when the argument is omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+/// Ways to supply a CLI argument.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LeafArgumentType {
+    String,
+    Flag,
+    Repeatable,
+}
+
+/// Restriction involving one or more arguments.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ArgumentConstraint {
+    /// CLI flags subject to this restriction.
+    pub arguments: Vec<String>,
+    /// Condition the caller must satisfy.
+    pub description: String,
+    /// Machine-readable restriction, where applicable.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ArgumentConstraintType>,
+}
+
+/// Common argument co-occurrence rules.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArgumentConstraintType {
+    ExactlyOne,
+    AtMostOne,
+    AllOrNone,
+}

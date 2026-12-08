@@ -1,4 +1,4 @@
-//! Errors produced by registry construction, queries and scaffolding.
+//! Errors produced by registry construction and discovery.
 
 use std::fmt;
 
@@ -8,10 +8,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Diagnostic {
+    /// Argument, field path or input location associated with the diagnostic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<String>,
+    /// Expected structure or applicable constraint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<String>,
+    /// Information that helps correct the request or inspect the source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
 }
@@ -37,7 +40,7 @@ impl Diagnostic {
         Self::at(
             location,
             expected,
-            "Inspect the current command's complete Describe contract before correcting the request.",
+            "Use describe --command for the current operation and follow its request contract ID before correcting the request.",
         )
     }
 }
@@ -59,21 +62,17 @@ impl ContractError {
                 "unknown_command" => Some(Diagnostic::at(
                     "--command",
                     "A declared command path of this CLI.",
-                    "Use list to find the actual command path, then describe --command.",
+                    "Use the actual command path with describe --command; use list if the path is unknown.",
                 )),
                 "unknown_contract_id" => Some(Diagnostic::at(
                     "--contract",
                     "A declared contract identifier of this CLI.",
-                    "Use list to find a contract of this CLI.",
+                    "Use describe --command to find the contract IDs linked to a command.",
                 )),
-                "invalid_branch" | "unknown_variant" | "missing_branch" | "duplicate_branch"
-                | "invalid_pointer" => Some(Diagnostic::at(
-                    "--branch",
-                    "A declared RFC 6901 field pointer and valid variant in pointer=variant form.",
-                    "Inspect the complete contract definition before choosing the branch.",
-                )),
-                "generated_request_not_caller_constructible" => Some(Diagnostic::hint(
-                    "Obtain the request from its formal generation flow; do not construct it from a scaffold or example.",
+                "unknown_object_id" => Some(Diagnostic::at(
+                    "--object",
+                    "An object identifier returned by this CLI.",
+                    "Use describe --object with an object_id returned by a contract or object description.",
                 )),
                 _ => None,
             },

@@ -8,7 +8,6 @@ use crate::port::RecordStore;
 pub fn task_preview_list(store: &impl RecordStore) -> Result<RecordListData, WorkError> {
     Ok(RecordListData {
         ids: store.preview_ids()?,
-        catalog: preview_field_catalog()?,
     })
 }
 
@@ -23,9 +22,8 @@ pub fn task_preview_get(
     let mut records = Vec::new();
     for id in ids {
         let envelope = plan::task_preview_show(store, &id)?;
-        let mut derived = PreviewDerived::default();
-        if request.projection.includes("derived.conflict") {
-            derived.conflict = Some(match plan::preflight(store, &envelope) {
+        let derived = if request.projection.includes("derived") {
+            let conflict = match plan::preflight(store, &envelope) {
                 Ok(_) => None,
                 Err(error)
                     if matches!(
@@ -42,18 +40,19 @@ pub fn task_preview_get(
                     })
                 }
                 Err(error) => return Err(error),
-            });
-        }
-        if request.projection.includes("derived.changes") {
-            derived.changes = Some(changes(store, &envelope.preview)?);
-        }
-        let mut record = TaskPreviewQueryRecord {
+            };
+            Some(PreviewDerived {
+                conflict,
+                changes: changes(store, &envelope.preview)?,
+            })
+        } else {
+            None
+        };
+        records.push(TaskPreviewQueryRecord {
             id,
             envelope,
-            derived: request.projection.includes("derived").then_some(derived),
-        };
-        record.select(&request.selections);
-        records.push(record);
+            derived,
+        });
     }
     Ok(TaskPreviewGetData {
         records,

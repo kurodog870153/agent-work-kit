@@ -15,7 +15,7 @@ installer_state_clear() {
     installer_state_host=''
     installer_state_version=''
     installer_state_rust_version=''
-    installer_state_install_dir=''
+    installer_state_base_dir=''
     installer_state_global_dir=''
     installer_state_files=()
 }
@@ -49,15 +49,15 @@ function run(argv) {
     if (typeof text !== 'string') throw new Error('invalid state encoding');
     var state = JSON.parse(text);
     rejectDuplicates(text);
-    if (!exactKeys(state, ['host', 'version', 'rust_workspace_version', 'install_dir', 'global_instructions_dir', 'status', 'files']) ||
+    if (!exactKeys(state, ['host', 'version', 'rust_workspace_version', 'base_dir', 'global_instructions_dir', 'status', 'files']) ||
         (state.host !== 'codex' && state.host !== 'claude') || state.status !== 'installed' ||
         !Array.isArray(state.files) || state.files.length === 0) throw new Error('invalid state structure');
     function safeString(value) {
         return typeof value === 'string' && value.length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
     }
-    if (![state.version, state.rust_workspace_version, state.install_dir].every(safeString) ||
+    if (![state.version, state.rust_workspace_version, state.base_dir].every(safeString) ||
         (state.global_instructions_dir !== null && (!safeString(state.global_instructions_dir) || state.global_instructions_dir[0] !== '/'))) throw new Error('invalid state fields');
-    var result = [state.host, state.version, state.rust_workspace_version, state.install_dir,
+    var result = [state.host, state.version, state.rust_workspace_version, state.base_dir,
         state.global_instructions_dir === null ? '-' : state.global_instructions_dir];
     state.files.forEach(function (file) {
         if (!exactKeys(file, ['path', 'sha256']) || !safeString(file.path) || !safeString(file.sha256) ||
@@ -81,7 +81,7 @@ installer_state_read() {
     count=${#lines[@]}
     (( count >= 7 )) || return 1
     installer_version_valid "${lines[1]}" && installer_version_valid "${lines[2]}" || return 1
-    installer_path_valid "${lines[3]}" || return 1
+    installer_derive_install_dir "${lines[3]}" "${lines[0]}" >/dev/null || return 1
     [[ "${lines[4]}" == '-' ]] || installer_path_valid "${lines[4]}" || return 1
     global_name=AGENTS.md
     [[ "${lines[0]}" != claude ]] || global_name=CLAUDE.md
@@ -104,21 +104,21 @@ installer_state_read() {
     installer_state_host="${lines[0]}"
     installer_state_version="${lines[1]}"
     installer_state_rust_version="${lines[2]}"
-    installer_state_install_dir="${lines[3]}"
+    installer_state_base_dir="${lines[3]}"
     if [[ "${lines[4]}" != '-' ]]; then installer_state_global_dir="${lines[4]}"; fi
     installer_state_files=("${entries[@]}")
 }
 
-# installer_state_write FILE HOST VERSION RUST_VERSION INSTALL_DIR GLOBAL_DIR_OR_EMPTY ENTRY...
+# installer_state_write FILE HOST VERSION RUST_VERSION BASE_DIR GLOBAL_DIR_OR_EMPTY ENTRY...
 installer_state_write() {
-    local file="$1" host="$2" version="$3" rust="$4" install="$5" global="$6" entry sorted index=0 total
+    local file="$1" host="$2" version="$3" rust="$4" base="$5" global="$6" entry sorted index=0 total
     shift 6
     total=$#
     (( total > 0 )) || return 1
     sorted="$(printf '%s\n' "$@" | LC_ALL=C sort -k2,2)" || return 1
     {
         printf '{\n  "host": "%s",\n  "version": "%s",\n  "rust_workspace_version": "%s",\n' "$host" "$version" "$rust"
-        printf '  "install_dir": "%s",\n' "$install"
+        printf '  "base_dir": "%s",\n' "$base"
         if [[ -n "$global" ]]; then printf '  "global_instructions_dir": "%s",\n' "$global"
         else printf '  "global_instructions_dir": null,\n'; fi
         printf '  "status": "installed",\n  "files": [\n'

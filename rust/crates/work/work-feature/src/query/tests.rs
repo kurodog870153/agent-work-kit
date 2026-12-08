@@ -234,96 +234,25 @@ fn with_task(mut store: ProbeStore) -> ProbeStore {
 }
 
 #[test]
-fn requesting_other_changes_does_not_read_acceptance_execution_or_corrections() {
-    let store = with_task(store());
-    let request =
-        RecordGetRequest::parse(RecordKind::Task, "T01", "latest", "derived.other_changes")
-            .unwrap();
-    let QueryRecord::Task(view) = get_records(&store, &request).unwrap().remove(0) else {
-        panic!("TASK");
-    };
-    let derived = view.derived.unwrap();
-    assert!(derived.criteria.is_none() && derived.execution_blockers.is_none());
-    assert_eq!(derived.other_changes, Some(Vec::new()));
-    assert!(
-        store
-            .reads
-            .borrow()
-            .iter()
-            .all(|(kind, id, _)| *kind == RecordKind::Task
-                || (*kind == RecordKind::Discussion && id.as_str() == "D01"))
-    );
-}
-
-#[test]
-fn coverage_and_overall_read_only_their_own_required_collections() {
-    let mut store = with_task(store());
-    store.allowed_related = vec![RecordKind::Task];
-    let request =
-        RecordGetRequest::parse(RecordKind::Discussion, "D01", "latest", "derived.coverage")
-            .unwrap();
-    let QueryRecord::Discussion(view) = get_records(&store, &request).unwrap().remove(0) else {
-        panic!("Discussion");
-    };
-    let derived = view.derived.unwrap();
-    assert!(derived.overall.is_none() && derived.requirements.is_none());
-    assert_eq!(derived.coverage.unwrap()[0].task_ids, [id("T01")]);
-    store.allowed_related = vec![RecordKind::RequirementAcceptance];
-    store.reads.borrow_mut().clear();
-    let request =
-        RecordGetRequest::parse(RecordKind::Discussion, "D01", "latest", "derived.overall")
-            .unwrap();
-    let QueryRecord::Discussion(view) = get_records(&store, &request).unwrap().remove(0) else {
-        panic!("Discussion");
-    };
-    assert_eq!(
-        view.derived.unwrap().overall,
-        Some(AcceptanceStatus::Missing)
-    );
-    assert_eq!(
-        *store.reads.borrow(),
-        [(RecordKind::Discussion, id("D01"), 2)]
-    );
-}
-
-#[test]
 fn derived_collection_read_failures_are_errors_instead_of_missing_or_blockers() {
     let mut store = with_task(store());
     store.allowed_related = vec![RecordKind::TaskAcceptance, RecordKind::Correction];
     store.fail_relation = true;
-    let request =
-        RecordGetRequest::parse(RecordKind::Task, "T01", "latest", "derived.criteria").unwrap();
+    let request = RecordGetRequest::parse(RecordKind::Task, "T01", "latest", "derived").unwrap();
     assert_eq!(
         get_records(&store, &request).unwrap_err().reason,
         Reason::StorageFailure
     );
-    let request = RecordGetRequest::parse(
-        RecordKind::Task,
-        "T01",
-        "latest",
-        "derived.execution_blockers",
-    )
-    .unwrap();
-    assert_eq!(
-        get_records(&store, &request).unwrap_err().reason,
-        Reason::StorageFailure
-    );
-    let request =
-        RecordGetRequest::parse(RecordKind::Task, "T01", "latest", "derived.other_changes")
-            .unwrap();
-    assert!(get_records(&store, &request).is_ok());
+    let stored = RecordGetRequest::parse(RecordKind::Task, "T01", "latest", "all").unwrap();
+    assert!(get_records(&store, &stored).is_ok());
 }
 
 #[test]
 fn get_reads_only_requested_versions_in_stable_order_without_related_data() {
     let store = store();
-    let query = RecordGetRequest::parse(
-        RecordKind::Discussion,
-        "D02,D01,D01",
-        "1",
-        "current_state.requirements.text",
-    )
-    .unwrap();
+    let query =
+        RecordGetRequest::parse(RecordKind::Discussion, "D02,D01,D01", "1", "current_state")
+            .unwrap();
     let records = get_records(&store, &query).unwrap();
     assert_eq!(
         records
@@ -374,21 +303,59 @@ fn all_versions_and_latest_are_distinct_and_missing_subjects_fail_whole_query() 
 fn status_is_bounded_includes_zeroes_and_counts_only_the_latest_attempt() {
     let store = store();
     let summary = status(&store).unwrap();
-    assert_eq!(summary.len(), 6);
-    assert_eq!(summary[&RecordKind::Discussion].total, 2);
+    assert_eq!(summary.discussion.total, 2);
     assert_eq!(
-        summary[&RecordKind::Discussion].counts.as_ref().unwrap()["closed"],
-        0
+        summary.discussion.counts,
+        [
+            StatusCount {
+                status: DiscussionStatus::Open,
+                count: 2
+            },
+            StatusCount {
+                status: DiscussionStatus::Closed,
+                count: 0
+            },
+        ]
     );
-    let execution = &summary[&RecordKind::Execution];
-    assert_eq!(execution.total, 1);
-    let counts = execution.counts.as_ref().unwrap();
-    assert_eq!(counts["succeeded"], 1);
-    assert_eq!(counts["failed"], 0);
-    assert_eq!(counts["interrupted"], 0);
-    assert!(!summary[&RecordKind::Task].exists);
-    assert_eq!(summary[&RecordKind::Task].counts.as_ref().unwrap().len(), 3);
-    assert!(summary[&RecordKind::Correction].counts.is_none());
+    assert_eq!(summary.execution.total, 1);
+    assert_eq!(
+        summary.execution.counts,
+        [
+            StatusCount {
+                status: AttemptResult::Succeeded,
+                count: 1
+            },
+            StatusCount {
+                status: AttemptResult::Failed,
+                count: 0
+            },
+            StatusCount {
+                status: AttemptResult::Interrupted,
+                count: 0
+            },
+        ]
+    );
+    assert!(!summary.task.exists);
+    assert_eq!(
+        summary.task.counts,
+        [
+            StatusCount {
+                status: TaskStatus::Open,
+                count: 0
+            },
+            StatusCount {
+                status: TaskStatus::Completed,
+                count: 0
+            },
+            StatusCount {
+                status: TaskStatus::Retired,
+                count: 0
+            },
+        ]
+    );
+    assert!(!summary.correction.exists);
+    assert!(!summary.task_acceptance.exists);
+    assert!(!summary.requirement_acceptance.exists);
 }
 
 #[test]
@@ -790,183 +757,4 @@ fn invalid_filters_cycles_missing_anchors_and_read_errors_are_not_empty_results(
         list_record_ids(&store, &request).unwrap_err().reason,
         Reason::NotFound
     );
-}
-
-#[test]
-fn identity_then_last_and_requirement_scope_selection_preserve_formal_history() {
-    let mut store = store();
-    store
-        .records
-        .push(StoredRecord::TaskAcceptance(TaskAcceptanceRecord {
-            schema: TASK_ACCEPTANCE_SCHEMA.into(),
-            id: id("A01"),
-            version: 1,
-            task_id: id("T01"),
-            conclusions: [
-                ("C01", Verdict::Failed),
-                ("C02", Verdict::Passed),
-                ("C01", Verdict::Passed),
-            ]
-            .into_iter()
-            .map(|(criterion_id, verdict)| TaskConclusion {
-                criterion_id: criterion_id.into(),
-                task_version: 1,
-                verdict,
-                evidence: "Evidence".into(),
-                origin: Origin {
-                    source: OriginSource::Host,
-                    reference: None,
-                },
-                correction_refs: vec![],
-                dependency_refs: vec![],
-            })
-            .collect(),
-        }));
-    for selectors in [
-        ["conclusions.criterion_id=C01", "conclusions=last"],
-        ["conclusions=last", "conclusions.criterion_id=C01"],
-    ] {
-        let request = RecordGetRequest::parse(
-            RecordKind::TaskAcceptance,
-            "A01",
-            "latest",
-            "conclusions.verdict",
-        )
-        .unwrap()
-        .with_selectors(&selectors.map(str::to_owned))
-        .unwrap();
-        let QueryRecord::Other(StoredRecord::TaskAcceptance(record)) =
-            get_records(&store, &request).unwrap().remove(0)
-        else {
-            panic!("acceptance");
-        };
-        assert_eq!(record.conclusions.len(), 1);
-        assert_eq!(record.conclusions[0].verdict, Verdict::Passed);
-    }
-    let scopes = [
-        RequirementScope::Discussion,
-        RequirementScope::Requirement {
-            requirement_id: "R01".into(),
-        },
-        RequirementScope::Discussion,
-    ];
-    store.records.push(StoredRecord::RequirementAcceptance(
-        RequirementAcceptanceRecord {
-            schema: REQUIREMENT_ACCEPTANCE_SCHEMA.into(),
-            id: id("RA01"),
-            version: 1,
-            discussion_id: id("D01"),
-            conclusions: scopes
-                .into_iter()
-                .map(|scope| RequirementConclusion {
-                    scope,
-                    discussion_version: 1,
-                    verdict: Verdict::Passed,
-                    evidence: "Evidence".into(),
-                    origin: Origin {
-                        source: OriginSource::User,
-                        reference: None,
-                    },
-                    task_refs: vec![],
-                    correction_refs: vec![],
-                })
-                .collect(),
-        },
-    ));
-    for (selector, count) in [
-        ("conclusions.scope.kind=discussion", 2),
-        ("conclusions.scope.requirement_id=R01", 1),
-        ("conclusions.scope.requirement_id=missing", 0),
-    ] {
-        let request = RecordGetRequest::parse(
-            RecordKind::RequirementAcceptance,
-            "RA01",
-            "latest",
-            "conclusions",
-        )
-        .unwrap()
-        .with_selectors(&[selector.into()])
-        .unwrap();
-        let QueryRecord::Other(StoredRecord::RequirementAcceptance(record)) =
-            get_records(&store, &request).unwrap().remove(0)
-        else {
-            panic!("requirement acceptance");
-        };
-        assert_eq!(record.conclusions.len(), count);
-    }
-    let StoredRecord::TaskAcceptance(original) = store
-        .records
-        .iter()
-        .find(|record| record.id().as_str() == "A01")
-        .unwrap()
-    else {
-        panic!("acceptance");
-    };
-    assert_eq!(
-        original.conclusions.len(),
-        3,
-        "selection mutated formal source"
-    );
-}
-
-#[test]
-fn stored_and_derived_selections_are_independent_and_follow_computation() {
-    let mut store = with_task(store());
-    store.allowed_related = vec![
-        RecordKind::TaskAcceptance,
-        RecordKind::Correction,
-        RecordKind::Execution,
-    ];
-    let StoredRecord::Task(task) = store.records.last_mut().unwrap() else {
-        panic!("TASK");
-    };
-    task.specification.criteria.push(Criterion {
-        id: "C02".into(),
-        text: "Second".into(),
-        deliverable_ids: vec![],
-    });
-    let request = RecordGetRequest::parse(
-        RecordKind::Task,
-        "T01",
-        "latest",
-        "specification.criteria.text,derived.criteria.status",
-    )
-    .unwrap()
-    .with_selectors(&[
-        "specification.criteria.id=C01".into(),
-        "derived.criteria.criterion_id=C02".into(),
-    ])
-    .unwrap();
-    let records = get_records(&store, &request).unwrap();
-    let QueryRecord::Task(view) = &records[0] else {
-        panic!("TASK");
-    };
-    assert_eq!(view.record.specification.criteria.len(), 1);
-    assert_eq!(view.record.specification.criteria[0].id, "C01");
-    assert_eq!(
-        view.derived.as_ref().unwrap().criteria.as_ref().unwrap()[0].criterion_id,
-        "C02"
-    );
-    let text = work_operations::encode(&RecordGetData {
-        records,
-        projection: request.projection,
-    })
-    .unwrap();
-    assert!(!text.contains("C01") && !text.contains("C02") && text.contains("missing"));
-    for selectors in [
-        vec!["specification.criteria=last"],
-        vec!["specification.criteria.text=Second"],
-        vec![
-            "specification.criteria.id=C01",
-            "specification.criteria.id=C02",
-        ],
-        vec!["derived.criteria.criterion_id=C01"],
-    ] {
-        assert!(
-            RecordGetRequest::parse(RecordKind::Task, "T01", "latest", "specification.criteria")
-                .unwrap()
-                .with_selectors(&selectors.into_iter().map(str::to_owned).collect::<Vec<_>>())
-                .is_err()
-        );
-    }
 }

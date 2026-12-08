@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use contract_core::clap_tree;
 use contract_core::model::ContractValue;
-use contract_core::query::{self, ListScope};
+use contract_core::query;
 use skill_cli::{Output, execute, registry};
 use skill_flow::into_request;
 use skill_model::{RESOLVE_REQUEST, RequestDto, SelectionDto};
@@ -102,7 +102,7 @@ fn help_is_derived_from_the_declared_commands() {
     let output = run(&["--help"]);
     assert_eq!(output.code, 0);
     for name in [
-        "discover", "resolve", "switch", "validate", "list", "describe", "scaffold",
+        "discover", "resolve", "switch", "validate", "list", "describe",
     ] {
         assert!(output.stdout.contains(name), "help lacks {name}");
     }
@@ -133,37 +133,37 @@ fn parser_rejects_bad_usage_with_exit_code_two() {
 }
 
 #[test]
-fn list_describe_and_scaffold_serve_the_skill_contract() {
+fn list_and_describe_query_the_current_skill_contract() {
     let listed = run(&["list"]);
     assert_eq!(listed.code, 0);
-    assert!(
-        listed.stdout.contains("skill resolve") && listed.stdout.contains("skill-resolve-request")
-    );
-    assert!(
-        !run(&["list", "--scope", "commands"])
-            .stdout
-            .contains("skill-resolve-request")
-    );
-
+    assert!(listed.stdout.contains("skill resolve"));
+    assert!(!listed.stdout.contains("skill-resolve-request"));
+    assert_eq!(run(&["list", "--scope", "commands"]).code, 2);
     let command = run(&["describe", "--command", "skill resolve"]);
+    assert_eq!(command.code, 0);
     assert!(command.stdout.contains("skill-resolve-request"));
     let contract = run(&["describe", "--contract", "skill-resolve-request"]);
-    assert!(contract.stdout.contains("selections"));
-    assert!(contract.stdout.contains("ReferenceDto"));
-    assert!(contract.stdout.contains("\"default\""));
-    let scaffold = run(&["scaffold", "--contract", "skill-resolve-request"]);
-    assert_eq!(scaffold.code, 0, "{}", scaffold.stdout);
-    assert!(scaffold.stdout.contains("skill-resolve-request"));
-    let refused = run(&["scaffold", "--contract", "skill-resolve-response"]);
-    assert_eq!(refused.code, 1);
+    assert_eq!(contract.code, 0);
+    let envelope: contract_core::schema::TypedEnvelope<
+        contract_core::discovery::ContractDescription,
+        skill_model::ErrorData,
+    > = serde_json::from_str(&contract.stdout).unwrap();
+    let contract_core::schema::TypedEnvelope::Ok { data } = envelope else {
+        panic!("expected request description");
+    };
+    let fields = data.value.fields.unwrap();
+    let selections = fields
+        .into_iter()
+        .find(|field| field.name == "selections")
+        .unwrap();
+    let object_id = selections.shape.items.unwrap().shape.object_id.unwrap();
+    let object = run(&["describe", "--object", &object_id]);
+    assert_eq!(object.code, 0, "{}", object.stdout);
     assert!(
-        refused
+        object
             .stdout
-            .contains("contract_scaffold_requires_request")
+            .contains("contract-object-description-response")
     );
-
-    assert!(command.stdout.contains("ReferenceDto"));
-    assert!(command.stdout.contains("\"default\""));
 }
 
 #[test]
@@ -177,10 +177,7 @@ fn unknown_targets_map_to_stable_error_reasons() {
             vec!["describe", "--contract", "ghost"],
             "unknown_contract_id",
         ),
-        (
-            vec!["scaffold", "--contract", "ghost"],
-            "unknown_contract_id",
-        ),
+        (vec!["describe", "--object", "ghost"], "unknown_object_id"),
     ] {
         let output = run(&args);
         assert_eq!(output.code, 1, "{args:?}");
@@ -194,15 +191,10 @@ fn unknown_targets_map_to_stable_error_reasons() {
 }
 
 #[test]
-fn the_declared_example_is_accepted_by_resolve() {
+fn the_declared_request_is_accepted_by_resolve() {
     let dir = install();
-    let described = query::describe_contract(&registry().unwrap(), RESOLVE_REQUEST).unwrap();
     let request = dir.path("request.json");
-    fs::write(
-        &request,
-        encode_example(&described.examples["default"].example),
-    )
-    .unwrap();
+    fs::write(&request, REQUEST).unwrap();
     let output = run(&[
         "resolve",
         "--install",
@@ -265,6 +257,20 @@ fn runtime_commands_work_end_to_end_on_a_real_tree() {
     ]);
     assert_eq!(rejected.code, 1, "{}", rejected.stdout);
     assert!(rejected.stdout.contains("ancestor_missing") || rejected.stdout.contains("unreadable"));
+    for (output, id) in [
+        (validate, "skill-validate-response"),
+        (discovered, "skill-discover-response"),
+        (resolved, "skill-resolve-response"),
+        (switched, "skill-switch-response"),
+    ] {
+        use contract_core::schema::TypedEnvelope;
+        let response: TypedEnvelope<serde::de::IgnoredAny, skill_model::ErrorData> =
+            serde_json::from_str(&output.stdout).unwrap();
+        let TypedEnvelope::Ok { data } = response else {
+            panic!("expected typed success for {id}");
+        };
+        assert_eq!(data.schema, id);
+    }
 }
 
 #[test]
@@ -322,7 +328,7 @@ fn dto(nodes: &[&str]) -> RequestDto {
 #[test]
 fn the_skill_registry_is_structurally_valid_and_lists_its_surface() {
     let registry = registry().expect("registry builds");
-    let listed = query::list(&registry, ListScope::All, None);
+    let listed = query::list_commands(&registry);
     for path in [
         "skill discover",
         "skill resolve",
@@ -334,13 +340,34 @@ fn the_skill_registry_is_structurally_valid_and_lists_its_surface() {
             "{path}"
         );
     }
-    assert_eq!(listed.contracts.len(), 10);
+    let index = registry.discovery().unwrap();
+    for id in [
+        "skill-error-response",
+        "skill-discover-response",
+        "skill-resolve-request",
+        "skill-resolve-response",
+        "skill-switch-response",
+        "skill-validate-response",
+        "contract-list-response",
+        "contract-command-description-response",
+        "contract-data-description-response",
+        "contract-object-description-response",
+    ] {
+        assert_eq!(index.contract(id).unwrap().contract_id, id);
+        let response = run(&["describe", "--contract", id]);
+        assert_eq!(response.code, 0, "{}", response.stdout);
+        assert!(
+            response
+                .stdout
+                .contains(&format!(r#""contract_id": "{id}""#))
+        );
+    }
 }
 
 #[test]
 fn the_declared_request_contract_matches_the_serde_type() {
     let registry = registry().unwrap();
-    let described = query::describe_contract(&registry, RESOLVE_REQUEST).unwrap();
+    let described = registry.contract(RESOLVE_REQUEST).unwrap();
     let contract_core::schema::StandardSchema::Object(root) = described.schema.keywords() else {
         panic!("request must have an object schema");
     };
@@ -358,58 +385,21 @@ fn the_declared_request_contract_matches_the_serde_type() {
             "{name} is serialized but not declared"
         );
     }
-    for (scenario, example) in described.examples {
-        if example.valid {
-            contract_core::validation::validate_value(&registry, RESOLVE_REQUEST, &example.example)
-                .unwrap();
-            let text = encode_example(&example.example);
-            let parsed: RequestDto =
-                serde_json::from_str(&text).unwrap_or_else(|error| panic!("{scenario}: {error}"));
-            let value: ContractValue =
-                serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
-            contract_core::validation::validate_value(&registry, RESOLVE_REQUEST, &value).unwrap();
-            assert!(into_request(parsed).is_ok());
-        }
-    }
-}
-
-#[test]
-fn the_scaffold_names_the_required_request_fields() {
-    let registry = registry().unwrap();
-    let data = query::scaffold_query(&registry, RESOLVE_REQUEST, &[]).unwrap();
-    let ContractValue::Object(object) = &data.scaffold else {
-        panic!("object")
-    };
-    assert_eq!(object["schema"].as_str(), Some(RESOLVE_REQUEST));
-    assert!(object.contains_key("selections"));
-    assert!(!object.contains_key("modules"));
-}
-
-fn encode_example(value: &ContractValue) -> String {
-    match value {
-        ContractValue::Null => "null".to_owned(),
-        ContractValue::Boolean(value) => value.to_string(),
-        ContractValue::Integer(value) => value.to_string(),
-        ContractValue::Number(value) => value.to_string(),
-        ContractValue::String(value) => format!("{value:?}"),
-        ContractValue::Array(items) => {
-            format!(
-                "[{}]",
-                items
-                    .iter()
-                    .map(encode_example)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        }
-        ContractValue::Object(entries) => format!(
-            "{{{}}}",
-            entries
-                .iter()
-                .map(|(key, value)| format!("{key:?}:{}", encode_example(value)))
-                .collect::<Vec<_>>()
-                .join(",")
+    for (scenario, text) in [
+        ("default", REQUEST),
+        (
+            "reference",
+            r#"{"schema":"skill-resolve-request","selections":[{"skill":"work","nodes":["task/programming-language/java"],"references":[{"node":"task/programming-language/java","name":"lombok.md"}]}]}"#,
         ),
+    ] {
+        let value: ContractValue = serde_json::from_str(text).unwrap();
+        contract_core::validation::validate_value(&registry, RESOLVE_REQUEST, &value).unwrap();
+        let parsed: RequestDto =
+            serde_json::from_str(text).unwrap_or_else(|error| panic!("{scenario}: {error}"));
+        let value: ContractValue =
+            serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+        contract_core::validation::validate_value(&registry, RESOLVE_REQUEST, &value).unwrap();
+        assert!(into_request(parsed).is_ok());
     }
 }
 
@@ -442,15 +432,18 @@ fn serialized_keys<T: serde::Serialize>(value: &T) -> Vec<String> {
 
 #[test]
 fn model_serde_preserves_the_public_skill_wire_shape() {
-    use skill_model::{Envelope, ErrorData, Reason};
+    use contract_core::schema::{TypedData, TypedEnvelope};
+    use skill_model::{ErrorData, Reason};
 
     assert!(
         serde_json::from_str::<RequestDto>(r#"{"schema":"x","selections":[],"extra":1}"#).is_err()
     );
-    let ok = Envelope::Ok { data: "ready" };
+    let ok = TypedEnvelope::<_, ErrorData>::Ok {
+        data: TypedData::new("test-response", "ready"),
+    };
     assert_eq!(
         serde_json::to_string(&ok).unwrap(),
-        r#"{"status":"ok","data":"ready"}"#
+        r#"{"status":"ok","data":{"schema":"test-response","value":"ready"}}"#
     );
 
     let error = ErrorData {
@@ -463,10 +456,12 @@ fn model_serde_preserves_the_public_skill_wire_shape() {
         selection: None,
         diagnostic: None,
     };
-    let failure = Envelope::<()>::Error { error };
+    let failure = TypedEnvelope::<(), _>::Error {
+        error: TypedData::new("skill-error-response", error),
+    };
     assert_eq!(
         serde_json::to_string(&failure).unwrap(),
-        r#"{"status":"error","error":{"reason":"invalid_utf8","message":"cannot read source","source":"work/root"}}"#
+        r#"{"status":"error","error":{"schema":"skill-error-response","value":{"reason":"invalid_utf8","message":"cannot read source","source":"work/root"}}}"#
     );
 }
 
@@ -474,14 +469,10 @@ fn model_serde_preserves_the_public_skill_wire_shape() {
 fn describe_includes_required_groups_and_nested_reference_contract() {
     let output = run(&["describe", "--command", "skill describe"]);
     assert_eq!(output.code, 0, "{}", output.stdout);
-    assert!(
-        output.stdout.contains("exclusive_groups") && output.stdout.contains("\"required\": true")
-    );
+    assert!(output.stdout.contains("exactly_one") && output.stdout.contains("--object"));
     let output = run(&["describe", "--command", "skill switch"]);
     assert_eq!(output.code, 0, "{}", output.stdout);
-    assert!(
-        output.stdout.contains("ReferenceDto") && output.stdout.contains("skill-error-response")
-    );
+    assert!(output.stdout.contains("skill-resolve-request"));
 }
 
 #[test]

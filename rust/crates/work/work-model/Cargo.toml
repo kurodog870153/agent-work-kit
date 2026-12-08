@@ -8,3 +8,4 @@ rust-version.workspace = true
 contract-core = { path = "../../common/contract-core" }
 serde.workspace = true
 schemars.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }

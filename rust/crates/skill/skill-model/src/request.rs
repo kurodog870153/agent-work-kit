@@ -28,6 +28,7 @@ pub struct SelectionDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RequestDto {
+    /// Required identifier for this request format.
     #[schemars(schema_with = "crate::description::schema_request_dto")]
     pub schema: String,
     /// Applicable Skill selections; at least one, with no duplicate Skill names.

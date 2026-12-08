@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
-from host_simulation import required_scenario_names
+from host_simulation.simulation import required_scenario_names
 from package_validation_results import validate_native_core_record
 
 PLATFORMS = ("macos-arm64", "windows-x64-msvc")
@@ -93,13 +93,13 @@ def complete_workspace_scope(command, phase, target):
     return required <= seen
 
 
-REQUIRED_EVIDENCE = ("work_contracts", "skill_contracts", "on_demand_sources", "discussion_versions",
-                     "standard_json_schema",
+REQUIRED_EVIDENCE = ("work_commands", "skill_commands", "on_demand_sources", "discussion_versions",
+                     "public_discovery_checked",
                      "independent_skills", "host_association_and_scoped_planning",
                      "host_scoped_acceptance_isolation", "host_impact_and_authorization",
                      "host_retire_external_stop", "host_criteria_and_resolved_review",
                      "host_preview_exact_candidate_resume", "host_task_preview_and_log",
-                     "host_correction_preview", "public_contract_examples_executed",
+                     "host_correction_preview",
                      "actual_success_and_error_wire_contracts_checked", "host_record_repair")
 
 
@@ -126,7 +126,8 @@ def complete_host_simulation(evidence, mode="binary"):
     if any(not evidence.get(key) for key in REQUIRED_EVIDENCE):
         return False
     repair = evidence["host_record_repair"]
-    return (evidence["standard_json_schema"] is True and evidence["host_preview_exact_candidate_resume"] is True
+    return (all(type(evidence[key]) is int and evidence[key] > 0 for key in ("work_commands", "skill_commands"))
+            and evidence["public_discovery_checked"] is True and evidence["host_preview_exact_candidate_resume"] is True
             and isinstance(repair, dict) and repair.get("status") == "passed"
             and isinstance(repair.get("observed_cli"), list) and bool(repair["observed_cli"])
             and isinstance(repair.get("assertions"), list) and bool(repair["assertions"]))

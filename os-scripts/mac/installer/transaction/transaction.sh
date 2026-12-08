@@ -15,7 +15,7 @@ installer_tx_final() {
     case "$1" in
         work|tooling|shared) printf '%s/%s\n' "$installer_skills_dir" "$1" ;;
         host-work|host-tooling) printf '%s/%s/SKILL.md\n' "$installer_host_skills_dir" "${1#host-}" ;;
-        bin) printf '%s/bin\n' "$installer_cli_dir" ;;
+        bin) printf '%s/bin\n' "$installer_install_dir" ;;
         state) printf '%s/install-state.json\n' "$installer_install_dir" ;;
         global) printf '%s\n' "$installer_global_target" ;;
     esac
@@ -51,7 +51,7 @@ installer_tx_remove() {
 installer_tx_begin() {
     local entry
     mkdir -- "$installer_tx" && mkdir -- "$installer_tx/staged" "$installer_tx/backup" || return 1
-    printf 'physical-entries-v1\n' > "$installer_tx/format" || return 1
+    printf 'base-directory-v1\n' > "$installer_tx/format" || return 1
     : > "$installer_tx/created" || return 1
     for entry in "${installer_created_dirs[@]+"${installer_created_dirs[@]}"}"; do printf '%s\n' "$entry" >> "$installer_tx/created"; done
 }
@@ -155,7 +155,7 @@ installer_tx_load_plan() {
     installer_tx_names=(); installer_tx_had=(); installer_tx_finals=()
     [[ -d "$installer_tx" && ! -L "$installer_tx" ]] || return 1
     [[ -f "$installer_tx/format" && ! -L "$installer_tx/format" &&
-       "$(cat "$installer_tx/format")" == physical-entries-v1 ]] || return 1
+       "$(cat "$installer_tx/format")" == base-directory-v1 ]] || return 1
     for entry in "$installer_tx"/* "$installer_tx"/.[!.]*; do
         [[ -e "$entry" || -L "$entry" ]] || continue
         case "${entry##*/}" in
@@ -169,7 +169,7 @@ installer_tx_load_plan() {
     state_file="$installer_tx/staged/state"
     [[ -f "$state_file" ]] || state_file="$installer_install_dir/install-state.json"
     installer_state_read "$state_file" || return 1
-    [[ "$installer_state_host" == "$selected_host" && "$installer_state_install_dir" == "$installer_install_dir" ]] || return 1
+    installer_state_matches_target || return 1
     [[ "$selected_host" != claude ]] || global_name=CLAUDE.md
     [[ -z "$installer_state_global_dir" ]] || global_target="$installer_state_global_dir/$global_name"
     while IFS=$'\t' read -r name had final; do
@@ -225,6 +225,7 @@ installer_tx_finish() {
     (( status == 0 )) || { installer_fail "unsafe installation transaction; preserved for review: $installer_tx"; return 1; }
     if [[ -e "$installer_tx/staged/state" ]]; then installer_tx_apply_component state || return 1; fi
     installer_state_read "$installer_install_dir/install-state.json" || { installer_fail 'published install state is invalid'; return 1; }
+    installer_state_matches_target || return 1
     installer_manifest_matches "$installer_install_dir" "${installer_state_files[@]}" || return 1
     installer_tx_cleanup
 }

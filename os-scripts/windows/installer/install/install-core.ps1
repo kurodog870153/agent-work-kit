@@ -60,32 +60,33 @@ function Invoke-InstallerCore {
     $globalSource = Join-Path $Root 'instructions/global-instructions.md'
 
     # --- Locations ---
-    $hostHome = if ($selectedHost -eq 'codex') { Join-Path $env:USERPROFILE '.agents' } else { Join-Path $env:USERPROFILE '.claude' }
     $defaultGlobalDir = if ($selectedHost -eq 'codex') { Join-Path $env:USERPROFILE '.codex' } else { Join-Path $env:USERPROFILE '.claude' }
     $globalFilename = if ($selectedHost -eq 'codex') { 'AGENTS.md' } else { 'CLAUDE.md' }
-    $hostSkillsDir = Join-Path $hostHome 'skills'
-    $installInput = if ($null -ne $cli.InstallDir) { $cli.InstallDir } else { Join-Path $hostHome 'agent-work-kit' }
-    if ($null -eq $cli.InstallDir -and -not $cli.NonInteractive) {
-        switch (Read-InstallerChoice -Prompt "Installation directory: 1) default ($installInput), 2) custom" -Default '1') {
+    $baseInput = if ($null -ne $cli.BaseDir) { $cli.BaseDir } else { $env:USERPROFILE }
+    if ($null -eq $cli.BaseDir -and -not $cli.NonInteractive) {
+        switch (Read-InstallerChoice -Prompt "Base directory: 1) default ($baseInput), 2) custom" -Default '1') {
             '1' { }
             '2' {
-                $installInput = Read-InstallerChoice -Prompt 'Custom installation directory' -Default ''
-                if ([string]::IsNullOrWhiteSpace($installInput)) { throw 'Installation directory cannot be empty' }
+                $baseInput = Read-InstallerChoice -Prompt 'Custom base directory' -Default ''
+                if ([string]::IsNullOrWhiteSpace($baseInput)) { throw 'Base directory cannot be empty' }
             }
-            default { throw 'invalid installation directory choice' }
+            default { throw 'invalid base directory choice' }
         }
     }
-    try { $installDir = [IO.Path]::GetFullPath($installInput).TrimEnd('\', '/') } catch { throw "invalid --install-dir path <$installInput>: $_" }
+    try {
+        $baseDir = Get-InstallerNormalizedBase $baseInput
+        $installDir = Get-InstallerDerivedInstallDir $baseDir $selectedHost
+    } catch { throw "invalid --base-dir path <$baseInput>: $_" }
+    $hostSkillsDir = Join-Path (Split-Path -Parent $installDir) 'skills'
     if (-not (Test-InstallerDirectoryPathSafe -Path $installDir)) { throw 'unsafe installation directory' }
     if (-not (Test-InstallerDirectoryPathSafe -Path $hostSkillsDir)) { throw 'unsafe Host Skills directory' }
     if (Test-InstallerPathOverlap $installDir $hostSkillsDir) { throw 'installation directory must not overlap the Host Skills directory' }
     $skillsDir = Join-Path $installDir 'skills'
-    $cliDir = $installDir
     $script:InstallerInstallDir = $installDir
     $script:InstallerHostSkillsDir = $hostSkillsDir
     $script:InstallerSelectedHost = $selectedHost
     $script:InstallerSkillsDir = $skillsDir
-    $script:InstallerCliDir = $cliDir
+    $script:InstallerBaseDir = $baseDir
     $script:InstallerTx = Join-Path $installDir '.agent-work-kit-txn'
     $script:InstallerCreatedDirs = @()
     $script:InstallerGlobalTarget = ''
@@ -95,7 +96,7 @@ function Invoke-InstallerCore {
         if ($cli.DryRun) { throw 'dry run cannot resolve a pending installation transaction' }
         Restore-InstallerInterrupted
     }
-    $inspection = Get-InstallerTargetInspection -InstallDir $installDir -HostSkillsDir $hostSkillsDir -InstallerHost $selectedHost
+    $inspection = Get-InstallerTargetInspection -InstallDir $installDir -HostSkillsDir $hostSkillsDir
     if ($inspection.Kind -eq 'unsafe') {
         throw "targets cannot be installed: $($inspection.Reason). Existing content is preserved and not taken over; inspect it yourself or choose other directories."
     }
@@ -131,7 +132,7 @@ function Invoke-InstallerCore {
         try { $globalDir = [IO.Path]::GetFullPath($globalInput).TrimEnd('\', '/') } catch { throw "invalid --instructions-dir path <$globalInput>: $_" }
         if (-not (Test-InstallerDirectoryPathSafe -Path $globalDir)) { throw 'unsafe Global Instructions directory' }
         $script:InstallerGlobalTarget = Join-Path $globalDir $globalFilename
-        if ((Test-InstallerPathOverlap $script:InstallerGlobalTarget $skillsDir) -or (Test-InstallerPathOverlap $script:InstallerGlobalTarget $cliDir) -or
+        if ((Test-InstallerPathOverlap $script:InstallerGlobalTarget $skillsDir) -or (Test-InstallerPathOverlap $script:InstallerGlobalTarget $installDir) -or
             (Test-InstallerPathOverlap $script:InstallerGlobalTarget (Join-Path $hostSkillsDir 'work')) -or
             (Test-InstallerPathOverlap $script:InstallerGlobalTarget (Join-Path $hostSkillsDir 'tooling'))) {
             throw 'Global Instructions must be outside the Skills and CLI directories'
@@ -169,7 +170,7 @@ function Invoke-InstallerCore {
         }
     }
     foreach ($binary in 'work', 'skill') {
-        while (Test-InstallerBinaryInUse -Binary (Join-Path $cliDir "bin/$binary.exe")) {
+        while (Test-InstallerBinaryInUse -Binary (Join-Path $installDir "bin/$binary.exe")) {
             if ($cli.NonInteractive) { throw "installed $binary binary is in use; close it and retry" }
             if ((Read-InstallerChoice -Prompt "Installed $binary is in use. Close it, then choose r) recheck or c) cancel" -Default 'c') -ne 'r') { throw 'installation cancelled' }
         }
@@ -180,7 +181,7 @@ function Invoke-InstallerCore {
     Write-Output "Install: $installDir"
     Write-Output "Skills: $skillsDir\{work,tooling,shared}"
     Write-Output "Host discovery: $hostSkillsDir\{work,tooling}"
-    Write-Output "CLI: $cliDir\bin\{work,skill}"
+    Write-Output "CLI: $installDir\bin\{work,skill}"
     Write-Output "Global Instructions: $(if ($script:InstallerGlobalTarget) { $script:InstallerGlobalTarget } else { 'disabled' }) ($globalAction)"
     if ($cli.DryRun) { Write-Output 'Dry run: no installation target changed.'; return }
     if (-not $cli.NonInteractive -and (Read-InstallerChoice -Prompt 'Proceed with installation? (y/n)' -Default 'n') -ne 'y') { throw 'installation cancelled' }
@@ -202,8 +203,8 @@ function Invoke-InstallerCore {
         $entries = Get-InstallerNewManifest -GlobalDir $globalDir -GlobalTarget $script:InstallerGlobalTarget -GlobalSourceSha $plan.SourceSha256
         $statePath = Join-Path $script:InstallerTx 'staged/state'
         Write-InstallerState -Path $statePath -InstallerHost $selectedHost -Version $version -RustVersion $rustVersion `
-            -InstallDir $installDir -GlobalDir $globalDir -Files $entries
-        if ($null -eq (Read-InstallerState -Path $statePath)) { throw 'prepared install state is invalid' }
+            -BaseDir $baseDir -GlobalDir $globalDir -Files $entries
+        if (-not (Test-InstallerStateTarget (Read-InstallerState -Path $statePath))) { throw 'prepared install state is invalid' }
         $components = @('work', 'tooling', 'shared', 'bin', 'host-work', 'host-tooling')
         if ($globalAction -in @('install', 'replace')) { $components += 'global' }
         Write-InstallerTxPlan -Names ($components + 'state')

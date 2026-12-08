@@ -53,7 +53,8 @@ fn record() -> Record {
 
 fn project(fields: &str) -> ContractResult<String> {
     let schema = SchemaDocument::for_type::<Record>()?;
-    let projection = FieldProjection::parse(&schema, fields, &["id", "version"], &["derived"])?;
+    let projection =
+        FieldProjection::parse_root(&schema, fields, &["id", "version"], &["derived"])?;
     serde_json::to_string(&projection.project(&record()))
         .map_err(|error| ContractError::new("serialize", error.to_string()))
 }
@@ -61,24 +62,23 @@ fn project(fields: &str) -> ContractResult<String> {
 #[test]
 fn projects_flattened_identity_nested_arrays_and_optional_objects() {
     assert_eq!(
-        project("items.text,optional.id,omitted.id").unwrap(),
-        r#"{"id":"T01","version":2,"items":[{"text":"First"},{"text":"Second"}],"optional":null}"#
+        project("items,optional,omitted").unwrap(),
+        r#"{"id":"T01","version":2,"items":[{"id":"R01","text":"First"},{"id":"R02","text":"Second"}],"optional":null}"#
     );
 }
 
 #[test]
-fn parent_paths_dominate_children_and_all_excludes_declared_namespaces() {
+fn all_excludes_derived_but_explicit_selection_keeps_whole_value() {
     let all = project("all").unwrap();
     assert!(!all.contains("derived"));
     assert!(all.contains("Title") && all.contains("First") && all.contains("R02"));
     assert_eq!(
-        project("items.id,items").unwrap(),
+        project("items").unwrap(),
         r#"{"id":"T01","version":2,"items":[{"id":"R01","text":"First"},{"id":"R02","text":"Second"}]}"#
     );
-    assert!(
-        project("derived.id")
-            .unwrap()
-            .contains(r#""derived":{"id":"D01"}"#)
+    assert_eq!(
+        project("derived").unwrap(),
+        r#"{"id":"T01","version":2,"derived":{"id":"D01","text":"Derived"}}"#
     );
 }
 
@@ -91,6 +91,7 @@ fn rejects_the_entire_projection_before_serializing_unknown_paths() {
         "all,title",
         "items.0.id",
         "items.*.id",
+        "items.text",
         "items[id=R01]",
         "title,unknown",
         "title.text",
@@ -114,7 +115,7 @@ struct Variants {
 }
 
 #[test]
-fn tagged_variants_preserve_array_shape_and_only_emit_present_fields() {
+fn tagged_variants_are_serialized_in_full() {
     let model = Variants {
         items: vec![
             Variant::Named {
@@ -128,10 +129,9 @@ fn tagged_variants_preserve_array_shape_and_only_emit_present_fields() {
         ],
     };
     let schema = SchemaDocument::for_type::<Variants>().unwrap();
-    let projection =
-        FieldProjection::parse(&schema, "items.kind,items.text,items.count", &[], &[]).unwrap();
+    let projection = FieldProjection::parse_root(&schema, "items", &[], &[]).unwrap();
     assert_eq!(
         serde_json::to_string(&projection.project(&model)).unwrap(),
-        r#"{"items":[{"kind":"named","text":"Name"},{"kind":"count","count":5}]}"#
+        r#"{"items":[{"kind":"named","id":"A","text":"Name"},{"kind":"count","id":"B","count":5}]}"#
     );
 }

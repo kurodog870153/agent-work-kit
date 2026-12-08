@@ -309,6 +309,18 @@ fn draft(statement: &str) -> CorrectionDraftRequest {
     }
 }
 
+fn record_totals(store: &MemoryStore) -> [u64; 6] {
+    let summary = status(store).unwrap();
+    [
+        summary.discussion.total,
+        summary.correction.total,
+        summary.task.total,
+        summary.execution.total,
+        summary.task_acceptance.total,
+        summary.requirement_acceptance.total,
+    ]
+}
+
 #[test]
 fn wrong_schema_is_rejected_before_any_write() {
     let store = MemoryStore::default();
@@ -318,12 +330,7 @@ fn wrong_schema_is_rejected_before_any_write() {
         create_discussion(&store, request).unwrap_err().reason,
         Reason::InvalidRequest
     );
-    assert!(
-        status(&store)
-            .unwrap()
-            .values()
-            .all(|stats| stats.total == 0)
-    );
+    assert_eq!(record_totals(&store), [0; 6]);
 }
 
 fn discussion_versions(
@@ -425,12 +432,7 @@ fn a_failed_commit_leaves_no_record() {
             .reason,
         Reason::StorageFailure
     );
-    assert!(
-        status(&store)
-            .unwrap()
-            .values()
-            .all(|stats| stats.total == 0)
-    );
+    assert_eq!(record_totals(&store), [0; 6]);
 }
 
 #[test]
@@ -439,12 +441,7 @@ fn correction_needs_the_exact_reviewed_candidate_and_leaves_history_intact() {
     create_discussion(&store, discussion("d1")).unwrap();
     let (candidate, reviewed) = correction_preview(&store, draft("fixed")).unwrap();
     assert_eq!(reviewed, 1);
-    assert!(
-        status(&store)
-            .unwrap()
-            .iter()
-            .all(|(kind, stats)| *kind == RecordKind::Discussion || stats.total == 0)
-    );
+    assert_eq!(record_totals(&store), [1, 0, 0, 0, 0, 0]);
 
     let apply = |text: &str, version: u32, statement: &str| {
         correction_apply(

@@ -54,7 +54,25 @@ fn run(args: &[&str]) -> Output {
 fn send(root: &str, command: &[&str], request: &str) -> Output {
     let mut args = command.to_vec();
     args.extend(["--root", root, "--request", "-"]);
-    run_stdin(&args, request)
+    let output = run_stdin(&args, request);
+    if output.code == 0 {
+        use contract_core::schema::{ErrorFields, TypedEnvelope};
+        let response: TypedEnvelope<serde::de::IgnoredAny, ErrorFields> =
+            serde_json::from_str(&output.stdout).unwrap();
+        let TypedEnvelope::Ok { data } = response else {
+            panic!("expected typed success for {command:?}");
+        };
+        assert_eq!(
+            data.schema,
+            match command {
+                ["correction", "preview"] => "work-correction-preview-response",
+                ["task-preview", "save"] => "work-task-preview-save-response",
+                ["task-preview", "apply"] => "work-task-preview-apply-response",
+                _ => "work-write-response",
+            }
+        );
+    }
+    output
 }
 
 fn ok(output: &Output) -> &str {
@@ -62,37 +80,29 @@ fn ok(output: &Output) -> &str {
     &output.stdout
 }
 
-fn status_data(
-    output: &Output,
-) -> std::collections::BTreeMap<work_model::RecordKind, work_model::RecordStatistics> {
-    #[derive(serde::Deserialize)]
-    struct Body {
-        schema: String,
-        #[serde(flatten)]
-        records: std::collections::BTreeMap<work_model::RecordKind, work_model::RecordStatistics>,
-    }
+fn status_data(output: &Output) -> work_model::WorkStatistics {
     #[derive(serde::Deserialize)]
     struct Envelope {
-        data: Body,
+        data: contract_core::schema::TypedData<work_model::StatusData>,
     }
     let parsed: Envelope = serde_json::from_str(ok(output)).unwrap();
     assert_eq!(parsed.data.schema, work_model::STATUS_RESPONSE);
-    parsed.data.records
+    parsed.data.value.statistics
 }
 
 fn listed_ids(output: &Output) -> Vec<work_model::RecordId> {
     #[derive(serde::Deserialize)]
     struct Envelope {
-        data: work_model::RecordListData,
+        data: contract_core::schema::TypedData<work_model::RecordListData>,
     }
     let parsed: Envelope = serde_json::from_str(ok(output)).unwrap();
-    assert!(!parsed.data.catalog.fields.is_empty());
-    parsed.data.ids
+
+    parsed.data.value.ids
 }
 
 #[derive(serde::Deserialize)]
 struct QueryArray<T> {
-    data: Vec<T>,
+    data: contract_core::schema::TypedData<Vec<T>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -114,7 +124,8 @@ fn derived_result<T: serde::de::DeserializeOwned>(
     ]);
     let mut records = serde_json::from_str::<QueryArray<DerivedResult<T>>>(ok(&output))
         .unwrap()
-        .data;
+        .data
+        .value;
     let record = records.remove(0);
     assert_eq!(record.id.as_str(), id);
     assert!(record.version > 0);
@@ -122,23 +133,19 @@ fn derived_result<T: serde::de::DeserializeOwned>(
 }
 
 #[test]
-fn derived_cli_fields_are_independent_latest_only_and_share_formal_acceptance_rules() {
+fn complete_derived_is_latest_only_and_share_formal_acceptance_rules() {
     use work_model::AcceptanceStatus;
 
     let dir = Dir::new("derived-queries");
     let root = dir.path("data");
     seed(&root);
-    ok(&task_save(&root, "create", TASK));
-    let criteria = || {
-        derived_result::<work_model::TaskDerived>(&root, "task", "task-1", "derived.criteria")
-            .derived
-    };
+    ok(&task_save(&root, TASK));
+    let criteria =
+        || derived_result::<work_model::TaskDerived>(&root, "task", "task-1", "derived").derived;
     let initial = criteria();
-    assert!(initial.execution_blockers.is_none() && initial.other_changes.is_none());
     assert!(
         initial
             .criteria
-            .unwrap()
             .iter()
             .all(|state| state.status == AcceptanceStatus::Missing)
     );
@@ -155,58 +162,41 @@ fn derived_cli_fields_are_independent_latest_only_and_share_formal_acceptance_ru
     assert!(
         criteria()
             .criteria
-            .unwrap()
             .iter()
             .all(|state| state.status == AcceptanceStatus::Passed)
     );
     ok(&send(&root, &["task", "complete"], &complete(1)));
-    let blockers = derived_result::<work_model::TaskDerived>(
-        &root,
-        "task",
-        "task-1",
-        "derived.execution_blockers",
-    )
-    .derived;
-    assert!(blockers.criteria.is_none() && blockers.other_changes.is_none());
+    let blockers =
+        derived_result::<work_model::TaskDerived>(&root, "task", "task-1", "derived").derived;
     assert_eq!(
-        blockers.execution_blockers.unwrap()[0].reason,
+        blockers.execution_blockers[0].reason,
         work_model::ExecutionBlockerReason::TaskNotOpen
     );
     let initial =
         derived_result::<work_model::DiscussionDerived>(&root, "discussion", "disc-1", "derived")
             .derived;
-    assert_eq!(initial.overall, Some(AcceptanceStatus::Missing));
-    assert!(initial.requirements.unwrap().is_empty() && initial.coverage.unwrap().is_empty());
+    assert_eq!(initial.overall, AcceptanceStatus::Missing);
+    assert!(initial.requirements.is_empty() && initial.coverage.is_empty());
     ok(&send(
         &root,
         &["requirement-acceptance", "record"],
         &requirement(None, 2),
     ));
     assert_eq!(
-        derived_result::<work_model::DiscussionDerived>(
-            &root,
-            "discussion",
-            "disc-1",
-            "derived.overall"
-        )
-        .derived
-        .overall,
-        Some(AcceptanceStatus::Passed)
+        derived_result::<work_model::DiscussionDerived>(&root, "discussion", "disc-1", "derived")
+            .derived
+            .overall,
+        AcceptanceStatus::Passed
     );
-    ok(&task_save(&root, "revise", REVISE));
-    let current = criteria().criteria.unwrap();
+    ok(&task_save(&root, REVISE));
+    let current = criteria().criteria;
     assert_eq!(current[0].status, AcceptanceStatus::NeedsReconfirm);
     assert_eq!(current[1].status, AcceptanceStatus::Passed);
     assert_eq!(
-        derived_result::<work_model::DiscussionDerived>(
-            &root,
-            "discussion",
-            "disc-1",
-            "derived.overall"
-        )
-        .derived
-        .overall,
-        Some(AcceptanceStatus::NeedsReconfirm)
+        derived_result::<work_model::DiscussionDerived>(&root, "discussion", "disc-1", "derived")
+            .derived
+            .overall,
+        AcceptanceStatus::NeedsReconfirm
     );
     for version in ["1", "all"] {
         assert_eq!(
@@ -220,7 +210,7 @@ fn derived_cli_fields_are_independent_latest_only_and_share_formal_acceptance_ru
                 "--version",
                 version,
                 "--fields",
-                "derived.criteria"
+                "derived"
             ])),
             "invalid_request"
         );
@@ -235,7 +225,7 @@ fn derived_cli_fields_are_independent_latest_only_and_share_formal_acceptance_ru
         "--version",
         "3",
         "--fields",
-        "derived.criteria",
+        "derived",
     ]);
     ok(&latest);
     let stored = run(&[
@@ -260,11 +250,12 @@ fn get_all<T: serde::de::DeserializeOwned>(root: &str, group: &str, ids: &str) -
     serde_json::from_str::<QueryArray<T>>(ok(&output))
         .unwrap()
         .data
+        .value
 }
 
 fn seed_six(root: &str) {
     seed(root);
-    ok(&task_save(root, "create", TASK));
+    ok(&task_save(root, TASK));
     ok(&send(root, &["execution", "record"], EXEC));
     ok(&send(root, &["execution", "record"], EXEC_RETRY));
     ok(&send(
@@ -291,15 +282,15 @@ fn seed_six(root: &str) {
     }
     #[derive(serde::Deserialize)]
     struct Preview {
-        data: Candidate,
+        data: contract_core::schema::TypedData<Candidate>,
     }
     let preview: Preview =
         serde_json::from_str(ok(&send(root, &["correction", "preview"], DRAFT))).unwrap();
     let request = CorrectionApplyRequest {
         schema: "work-correction-apply-request".into(),
         draft: serde_json::from_str(DRAFT).unwrap(),
-        approved_candidate: preview.data.candidate,
-        reviewed_target_version: preview.data.reviewed_target_version,
+        approved_candidate: preview.data.value.candidate,
+        reviewed_target_version: preview.data.value.reviewed_target_version,
     };
     ok(&send(
         root,
@@ -370,15 +361,11 @@ fn all_six_formal_groups_query_actual_records_and_preserve_typed_wire_shapes() {
 
     #[derive(serde::Deserialize, serde::Serialize)]
     #[serde(deny_unknown_fields)]
-    struct Title {
-        title: String,
-    }
-    #[derive(serde::Deserialize, serde::Serialize)]
-    #[serde(deny_unknown_fields)]
     struct PartialTask {
         id: work_model::RecordId,
         version: u32,
-        specification: Title,
+        specification: work_model::TaskSpecification,
+        status: work_model::TaskStatus,
     }
     let output = run(&[
         "task",
@@ -388,14 +375,16 @@ fn all_six_formal_groups_query_actual_records_and_preserve_typed_wire_shapes() {
         "--ids",
         "task-1",
         "--fields",
-        "specification.title",
+        "specification,status",
     ]);
     let partial: QueryArray<PartialTask> = serde_json::from_str(ok(&output)).unwrap();
-    assert_eq!(partial.data[0].id.as_str(), "task-1");
-    assert_eq!(partial.data[0].version, 2);
-    assert_eq!(partial.data[0].specification.title, "Export");
+    assert_eq!(partial.data.value[0].id.as_str(), "task-1");
+    assert_eq!(partial.data.value[0].version, 2);
+    let full = get_all::<work_model::TaskRecord>(&root, "task", "task-1");
+    assert_eq!(partial.data.value[0].specification, full[0].specification);
+    assert_eq!(partial.data.value[0].status, full[0].status);
     let wire: contract_core::model::ContractValue =
-        serde_json::from_str(&serde_json::to_string(&partial.data).unwrap()).unwrap();
+        serde_json::from_str(&serde_json::to_string(&partial.data.value).unwrap()).unwrap();
     contract_core::validation::validate_value(
         &registry().unwrap(),
         "work-task-get-response",
@@ -414,29 +403,39 @@ fn all_six_formal_groups_query_actual_records_and_preserve_typed_wire_shapes() {
         .is_empty()
     );
     let summary = status_data(&run(&["status", "--root", &root]));
-    assert!(
-        summary
-            .values()
-            .all(|stats| stats.total == 1 && stats.exists)
-    );
     assert_eq!(
-        summary[&work_model::RecordKind::Execution]
-            .counts
-            .as_ref()
-            .unwrap()["succeeded"],
-        1
+        [
+            summary.discussion.total,
+            summary.correction.total,
+            summary.task.total,
+            summary.execution.total,
+            summary.task_acceptance.total,
+            summary.requirement_acceptance.total,
+        ],
+        [1; 6]
     );
+    assert!(summary.execution.exists);
     assert_eq!(
-        summary[&work_model::RecordKind::Execution]
-            .counts
-            .as_ref()
-            .unwrap()["failed"],
-        0
+        summary.execution.counts,
+        [
+            work_model::StatusCount {
+                status: work_model::AttemptResult::Succeeded,
+                count: 1
+            },
+            work_model::StatusCount {
+                status: work_model::AttemptResult::Failed,
+                count: 0
+            },
+            work_model::StatusCount {
+                status: work_model::AttemptResult::Interrupted,
+                count: 0
+            },
+        ]
     );
 }
 
 #[test]
-fn empty_formal_lists_still_discover_fields_and_get_all_is_an_empty_array() {
+fn empty_formal_lists_return_only_ids_and_get_all_is_an_empty_array() {
     let dir = Dir::new("empty-formal-queries");
     let root = dir.path("absent");
     for group in [
@@ -451,7 +450,9 @@ fn empty_formal_lists_still_discover_fields_and_get_all_is_an_empty_array() {
         let output = run(&[
             group, "get", "--root", &root, "--ids", "all", "--fields", "all",
         ]);
-        assert_eq!(ok(&output), "{\"status\":\"ok\",\"data\":[]}\n");
+        let parsed: QueryArray<work_model::RecordRef> = serde_json::from_str(ok(&output)).unwrap();
+        assert_eq!(parsed.data.schema, format!("work-{group}-get-response"));
+        assert!(parsed.data.value.is_empty());
     }
     assert!(
         !std::path::Path::new(&root).exists(),
@@ -465,24 +466,14 @@ fn record_queries_reach_each_former_trace_anchor_and_all_related_evidence() {
     let root = dir.path("data");
     seed_six(&root);
     for (group, anchor, fields, expected) in [
-        ("discussion", "disc-1", "id,requests.text", "Add export"),
-        (
-            "task",
-            "task-1",
-            "specification.discussion_refs.id",
-            "disc-1",
-        ),
-        ("execution", "exec-1", "task_id,attempts.id", "task-1"),
-        (
-            "task-acceptance",
-            "acc-1",
-            "task_id,conclusions.task_version",
-            "task-1",
-        ),
+        ("discussion", "disc-1", "id,requests", "Add export"),
+        ("task", "task-1", "specification", "disc-1"),
+        ("execution", "exec-1", "task_id,attempts", "task-1"),
+        ("task-acceptance", "acc-1", "task_id,conclusions", "task-1"),
         (
             "requirement-acceptance",
             "req-1",
-            "discussion_id,conclusions.task_refs.id",
+            "discussion_id,conclusions",
             "disc-1",
         ),
         (
@@ -636,11 +627,7 @@ fn cli_dependency_filters_follow_a_formally_published_diamond() {
             .collect();
         request.specification.discussion_refs[0].id =
             work_model::RecordId::parse(discussion).unwrap();
-        ok(&task_save(
-            &root,
-            "create",
-            &serde_json::to_string(&request).unwrap(),
-        ));
+        ok(&task_save(&root, &serde_json::to_string(&request).unwrap()));
     }
     for (filters, expected) in [
         (vec!["--dependency-ids", "T01"], vec!["T02", "T03"]),
@@ -682,11 +669,11 @@ fn cli_dependency_filters_follow_a_formally_published_diamond() {
 }
 
 #[test]
-fn cli_selects_latest_conclusions_by_identity_then_last_and_rejects_unused_selection() {
+fn cli_preserves_complete_conclusions_and_rejects_select() {
     let dir = Dir::new("query-select");
     let root = dir.path("data");
     seed(&root);
-    ok(&task_save(&root, "create", TASK));
+    ok(&task_save(&root, TASK));
     ok(&send(
         &root,
         &["task-acceptance", "record"],
@@ -711,10 +698,6 @@ fn cli_selects_latest_conclusions_by_identity_then_last_and_rejects_unused_selec
         "acc-1",
         "--fields",
         "conclusions",
-        "--select",
-        "conclusions.criterion_id=c1",
-        "--select",
-        "conclusions=last",
     ]);
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -724,12 +707,12 @@ fn cli_selects_latest_conclusions_by_identity_then_last_and_rejects_unused_selec
         conclusions: Vec<work_model::TaskConclusion>,
     }
     let selected: QueryArray<SelectedAcceptance> = serde_json::from_str(ok(&output)).unwrap();
-    assert_eq!(selected.data[0].id.as_str(), "acc-1");
-    assert_eq!(selected.data[0].version, 3);
-    assert_eq!(selected.data[0].conclusions.len(), 1);
-    assert_eq!(selected.data[0].conclusions[0].criterion_id, "c1");
+    assert_eq!(selected.data.value[0].id.as_str(), "acc-1");
+    assert_eq!(selected.data.value[0].version, 3);
+    assert_eq!(selected.data.value[0].conclusions.len(), 3);
+    assert_eq!(selected.data.value[0].conclusions[0].criterion_id, "c1");
     assert_eq!(
-        selected.data[0].conclusions[0].verdict,
+        selected.data.value[0].conclusions[2].verdict,
         work_model::Verdict::Passed
     );
     let history = run(&[
@@ -743,12 +726,10 @@ fn cli_selects_latest_conclusions_by_identity_then_last_and_rejects_unused_selec
         "1",
         "--fields",
         "conclusions",
-        "--select",
-        "conclusions=last",
     ]);
     assert!(ok(&history).contains("\"verdict\":\"failed\""));
     assert_eq!(
-        reason(&run(&[
+        run(&[
             "task-acceptance",
             "get",
             "--root",
@@ -759,8 +740,9 @@ fn cli_selects_latest_conclusions_by_identity_then_last_and_rejects_unused_selec
             "id",
             "--select",
             "conclusions=last",
-        ])),
-        "invalid_request"
+        ])
+        .code,
+        2
     );
 }
 
@@ -788,6 +770,7 @@ fn query_history_errors_and_corruption_do_not_return_partial_success() {
     assert_eq!(
         versions
             .data
+            .value
             .iter()
             .map(|record| record.version)
             .collect::<Vec<_>>(),
@@ -797,6 +780,7 @@ fn query_history_errors_and_corruption_do_not_return_partial_success() {
         ("disc-1,missing", "latest", "all"),
         ("disc-1", "4", "all"),
         ("disc-1", "latest", "unknown"),
+        ("disc-1", "latest", "requests.text"),
         ("disc-1", "latest", "all,id"),
         ("all,disc-1", "latest", "id"),
     ] {
@@ -896,7 +880,6 @@ fn help_is_derived_from_the_declared_commands_and_has_no_migration() {
         "status",
         "list",
         "describe",
-        "scaffold",
     ] {
         assert!(output.stdout.contains(name), "help lacks {name}");
     }
@@ -979,86 +962,257 @@ fn all_query_groups_require_ids_and_fields_and_preview_has_no_version_or_status_
 }
 
 #[test]
-fn list_describe_and_scaffold_serve_the_work_contract() {
-    let listed = run(&["list"]);
+fn list_and_describe_query_the_current_work_contract() {
+    use contract_core::discovery::{ContractDescription, ObjectDescription, ValueShape};
+    use contract_core::{
+        payload::{CommandList, LeafDescription},
+        schema::TypedData,
+    };
+
+    #[derive(serde::Deserialize)]
+    struct Response<T> {
+        data: TypedData<T>,
+    }
+
+    fn collect_reference(shape: ValueShape, pending: &mut Vec<String>) {
+        if let Some(object) = shape.object_id {
+            pending.push(object);
+        }
+        if let Some(item) = shape.items {
+            collect_reference(item.shape, pending);
+        }
+    }
+
+    let listed: Response<CommandList> = serde_json::from_str(ok(&run(&["list"]))).unwrap();
+    assert_eq!(listed.data.schema, "contract-list-response");
     assert!(
-        ok(&listed).contains("work discussion create")
-            && !listed.stdout.contains("work-source-create-request")
+        listed
+            .data
+            .value
+            .commands
+            .iter()
+            .any(|item| item.command == "work discussion create")
     );
     assert!(
-        ok(&run(&["describe", "--command", "work discussion round"]))
-            .contains("work-discussion-round-request")
+        !listed
+            .data
+            .value
+            .commands
+            .iter()
+            .any(|item| item.command == "work discussion")
     );
-    assert!(
-        ok(&run(&[
+    for item in listed.data.value.commands {
+        let response: Response<LeafDescription> =
+            serde_json::from_str(ok(&run(&["describe", "--command", &item.command]))).unwrap();
+        assert_eq!(
+            response.data.schema,
+            "contract-command-description-response"
+        );
+        assert_eq!(response.data.value.command, item.command);
+        let command = response.data.value;
+        match item.command.as_str() {
+            "work task get" => {
+                assert!(command.read_only);
+                assert_eq!(
+                    command.response_contract.as_deref(),
+                    Some("work-task-get-response")
+                );
+                let version = command
+                    .arguments
+                    .iter()
+                    .find(|arg| arg.name == "--version")
+                    .unwrap();
+                assert_eq!(version.default.as_deref(), Some("latest"));
+                assert!(version.choices.is_empty());
+            }
+            "work task-preview save" => {
+                assert!(!command.read_only);
+                assert!(!command.side_effects.is_empty());
+            }
+            "work record seal" => {
+                assert!(command.read_only);
+                assert!(command.response_contract.is_none());
+            }
+            _ => {}
+        }
+    }
+    let registry = registry().unwrap();
+    let mut pending = Vec::new();
+    for id in registry
+        .contracts()
+        .map(|record| record.description.id.as_str())
+        .chain([
+            "contract-data-description-response",
+            "contract-object-description-response",
+        ])
+    {
+        let response: Response<ContractDescription> =
+            serde_json::from_str(ok(&run(&["describe", "--contract", id]))).unwrap();
+        assert_eq!(response.data.schema, "contract-data-description-response");
+        assert_eq!(response.data.value.contract_id, id);
+        collect_reference(response.data.value.shape, &mut pending);
+        for field in response.data.value.fields.into_iter().flatten() {
+            collect_reference(field.shape, &mut pending);
+        }
+    }
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if visited.insert(id.clone()) {
+            let output = run(&["describe", "--object", &id]);
+            let response: Response<ObjectDescription> = serde_json::from_str(ok(&output)).unwrap();
+            assert_eq!(response.data.schema, "contract-object-description-response");
+            assert_eq!(response.data.value.object_id, id);
+            for field in response.data.value.fields {
+                collect_reference(field.shape, &mut pending);
+            }
+        }
+    }
+    assert!(visited.contains("Diagnostic"));
+    assert_eq!(
+        reason(&run(&["describe", "--command", "work discussion"])),
+        "unknown_command"
+    );
+    assert_eq!(
+        reason(&run(&["describe", "--object", "unknown"])),
+        "unknown_object_id"
+    );
+    assert_eq!(
+        reason(&run(&[
             "describe",
             "--contract",
-            "work-discussion-create-request"
-        ]))
-        .contains("requests")
-    );
-    for id in [
-        "work-discussion-create-request",
-        "work-discussion-round-request",
-        "work-correction-draft-request",
-        "work-correction-apply-request",
-        "work-task-create-request",
-        "work-task-revise-request",
-        "work-task-retire-request",
-        "work-task-preview-save-request",
-        "work-task-preview-apply-request",
-        "work-task-complete-request",
-        "work-execution-record-request",
-        "work-task-acceptance-record-request",
-        "work-requirement-acceptance-record-request",
-    ] {
-        ok(&run(&["scaffold", "--contract", id]));
-        let description = run(&["describe", "--contract", id]);
-        assert!(ok(&description).contains("\"default\""));
-    }
-    let refused = run(&["scaffold", "--contract", "work-write-response"]);
-    assert_eq!(reason(&refused), "contract_scaffold_requires_request");
-    assert_eq!(
-        reason(&run(&["describe", "--command", "work migrate"])),
-        "unknown_command"
+            "work-record-seal-response"
+        ])),
+        "unknown_contract_id"
     );
 }
 
 #[test]
-fn declared_examples_deserialise_into_the_request_types() {
-    fn examples<T: serde::de::DeserializeOwned + serde::Serialize>(id: &str) {
+fn repair_and_draft_descriptions_link_actual_typed_requests() {
+    use contract_core::discovery::{ContractDescription, ValueType};
+    use contract_core::schema::{ErrorFields, TypedEnvelope};
+
+    fn describe(id: &str) -> ContractDescription {
+        let output = run(&["describe", "--contract", id]);
+        let parsed: TypedEnvelope<ContractDescription, ErrorFields> =
+            serde_json::from_str(ok(&output)).unwrap();
+        let TypedEnvelope::Ok { data } = parsed else {
+            panic!("expected contract description");
+        };
+        data.value
+    }
+
+    let repair = describe("work-record-repair-request").fields.unwrap();
+    let digest = repair.iter().find(|field| field.name == "digest").unwrap();
+    assert!(!digest.required && !digest.shape.nullable);
+    let record = repair.iter().find(|field| field.name == "record").unwrap();
+    assert_eq!(record.shape.value_type, ValueType::Object);
+    for id in [
+        "work-discussion",
+        "work-correction",
+        "work-task",
+        "work-execution",
+        "work-task-acceptance",
+        "work-requirement-acceptance",
+    ] {
+        assert!(record.description.contains(id));
+        assert_eq!(
+            describe(id).kind,
+            contract_core::discovery::DescriptionKind::Artifact
+        );
+    }
+
+    let preview = describe("work-task-preview-save-request").fields.unwrap();
+    let drafts = preview
+        .into_iter()
+        .find(|field| field.name == "drafts")
+        .unwrap();
+    let description = drafts.shape.items.unwrap().description.unwrap();
+    for id in [
+        "work-task-create-request",
+        "work-task-revise-request",
+        "work-task-retire-request",
+        "work-task-keep-request",
+    ] {
+        assert!(description.contains(id));
+        assert_eq!(
+            describe(id).kind,
+            contract_core::discovery::DescriptionKind::Request
+        );
+    }
+
+    let registry = registry().unwrap();
+    let contract = registry.contract("work-record-repair-request").unwrap();
+    let record = r#"{"schema":"work-discussion","id":"disc-1","version":1,"status":"open","requests":[{"id":"R01","text":"  original\n"}],"current_state":{"goal":"","requirements":[],"constraints":[],"decisions":[]},"open_request_ids":["R01"],"questions":[],"pending":[],"round_evidence":[]}"#;
+    for (prefix, valid, status) in [
+        ("{", true, "missing"),
+        (r#"{"digest":"stale","#, true, "mismatch"),
+        (r#"{"digest":null,"#, false, "not_checked"),
+        (r#"{"digest":17,"#, false, "not_checked"),
+    ] {
+        let input = format!(r#"{prefix}"record":{record}"#) + "}";
+        assert_eq!(
+            contract
+                .schema
+                .matches(&serde_json::from_str(&input).unwrap()),
+            valid
+        );
+        let output = run_stdin(&["record", "validate", "--request", "-"], &input);
+        assert!(ok(&output).contains(&format!(r#""valid": {valid}"#)));
+        assert!(
+            output
+                .stdout
+                .contains(&format!(r#""digest_status": "{status}""#))
+        );
+    }
+}
+
+#[test]
+fn declared_request_contracts_accept_the_serde_types_and_their_wire_shapes() {
+    fn check<T: serde::de::DeserializeOwned + serde::Serialize>(id: &str, text: &str) {
         use contract_core::model::ContractValue;
         use contract_core::validation::validate_value;
         let registry = registry().unwrap();
-        let description = contract_core::query::describe_contract(&registry, id).unwrap();
-        assert!(!description.examples.is_empty(), "{id}");
-        for (scenario, example) in description.examples {
-            if example.valid {
-                validate_value(&registry, id, &example.example).unwrap();
-                let json = serde_json::to_string(&example.example).unwrap();
-                let parsed: T = serde_json::from_str(&json)
-                    .unwrap_or_else(|error| panic!("{id}/{scenario}: {error}"));
-                let serialized: ContractValue =
-                    serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
-                validate_value(&registry, id, &serialized).unwrap_or_else(|error| {
-                    panic!("{id}/{scenario} after Serde round trip: {error}")
-                });
-            }
-        }
+        let value: ContractValue =
+            serde_json::from_str(text).unwrap_or_else(|error| panic!("{id}: {error}"));
+        validate_value(&registry, id, &value).unwrap_or_else(|error| panic!("{id}: {error}"));
+        let parsed: T = serde_json::from_str(text).unwrap_or_else(|error| panic!("{id}: {error}"));
+        let serialized: ContractValue =
+            serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+        validate_value(&registry, id, &serialized)
+            .unwrap_or_else(|error| panic!("{id} after Serde round trip: {error}"));
     }
-    examples::<DiscussionCreateRequest>("work-discussion-create-request");
-    examples::<DiscussionRoundRequest>("work-discussion-round-request");
-    examples::<CorrectionDraftRequest>("work-correction-draft-request");
-    examples::<CorrectionApplyRequest>("work-correction-apply-request");
-    examples::<TaskCreateRequest>("work-task-create-request");
-    examples::<TaskReviseRequest>("work-task-revise-request");
-    examples::<work_model::TaskRetireRequest>("work-task-retire-request");
-    examples::<TaskPreviewSaveRequest>("work-task-preview-save-request");
-    examples::<TaskPreviewApplyRequest>("work-task-preview-apply-request");
-    examples::<TaskCompleteRequest>("work-task-complete-request");
-    examples::<ExecutionRecordRequest>("work-execution-record-request");
-    examples::<TaskAcceptanceRecordRequest>("work-task-acceptance-record-request");
-    examples::<RequirementAcceptanceRecordRequest>("work-requirement-acceptance-record-request");
+    check::<DiscussionCreateRequest>("work-discussion-create-request", DISCUSSION);
+    check::<DiscussionRoundRequest>("work-discussion-round-request", ASK);
+    check::<DiscussionRoundRequest>("work-discussion-round-request", ANSWER);
+    check::<CorrectionDraftRequest>("work-correction-draft-request", DRAFT);
+    let correction_apply = format!(
+        r#"{{"schema":"work-correction-apply-request","draft":{DRAFT},"approved_candidate":"reviewed candidate","reviewed_target_version":1}}"#
+    );
+    check::<CorrectionApplyRequest>("work-correction-apply-request", &correction_apply);
+    check::<TaskCreateRequest>("work-task-create-request", TASK);
+    check::<TaskReviseRequest>("work-task-revise-request", REVISE);
+    check::<work_model::TaskRetireRequest>(
+        "work-task-retire-request",
+        r#"{"schema":"work-task-retire-request","id":"task-1","expected_version":1,"reason":"User cancelled delivery."}"#,
+    );
+    let preview_save = format!(
+        r#"{{"schema":"work-task-preview-save-request","id":"plan-1","expected_digest":null,"drafts":[{TASK}]}}"#
+    );
+    check::<TaskPreviewSaveRequest>("work-task-preview-save-request", &preview_save);
+    check::<TaskPreviewApplyRequest>(
+        "work-task-preview-apply-request",
+        r#"{"schema":"work-task-preview-apply-request","id":"plan-1","approved_digest":"approved digest"}"#,
+    );
+    check::<TaskCompleteRequest>("work-task-complete-request", &complete(1));
+    check::<ExecutionRecordRequest>("work-execution-record-request", EXEC);
+    check::<TaskAcceptanceRecordRequest>(
+        "work-task-acceptance-record-request",
+        &task_acceptance(1, None, "c1", "passed"),
+    );
+    check::<RequirementAcceptanceRecordRequest>(
+        "work-requirement-acceptance-record-request",
+        &requirement(None, 2),
+    );
 }
 
 #[test]
@@ -1083,8 +1237,6 @@ fn discussion_flow_end_to_end_with_resume_and_history() {
         "disc-1",
         "--fields",
         "questions,pending",
-        "--select",
-        "questions=last",
     ]);
     let text = ok(&progress);
     assert!(text.contains("\"questions\"") && text.contains("\"text\":\"PDF\""));
@@ -1125,6 +1277,7 @@ fn discussion_flow_end_to_end_with_resume_and_history() {
     assert_eq!(
         records
             .data
+            .value
             .iter()
             .map(|record| record.version)
             .collect::<Vec<_>>(),
@@ -1144,7 +1297,7 @@ fn discussion_flow_end_to_end_with_resume_and_history() {
         "2",
     ]);
     let records: QueryArray<work_model::DiscussionRecord> = serde_json::from_str(ok(&old)).unwrap();
-    assert_eq!(records.data[0].version, 2);
+    assert_eq!(records.data.value[0].version, 2);
     assert!(!old.stdout.contains("Use PDF"));
     let latest = run(&[
         "discussion",
@@ -1161,10 +1314,7 @@ fn discussion_flow_end_to_end_with_resume_and_history() {
     assert!(latest.stdout.contains(r"  raw\r\nAdd export "));
 
     let status = run(&["status", "--root", &root]);
-    assert_eq!(
-        status_data(&status)[&work_model::RecordKind::Discussion].total,
-        1
-    );
+    assert_eq!(status_data(&status).discussion.total, 1);
     assert_eq!(
         reason(&run(&[
             "discussion",
@@ -1249,10 +1399,17 @@ fn bad_requests_are_rejected_without_writing() {
         &dir.path("absent.json"),
     ]);
     assert_eq!(reason(&missing), "invalid_request");
-    assert!(
-        status_data(&run(&["status", "--root", &root]))
-            .values()
-            .all(|stats| stats.total == 0)
+    let summary = status_data(&run(&["status", "--root", &root]));
+    assert_eq!(
+        [
+            summary.discussion.total,
+            summary.correction.total,
+            summary.task.total,
+            summary.execution.total,
+            summary.task_acceptance.total,
+            summary.requirement_acceptance.total,
+        ],
+        [0; 6]
     );
 }
 
@@ -1363,10 +1520,7 @@ fn incomplete_physical_records_are_absent_from_public_queries() {
     fs::write(&temporary, "partial").unwrap();
     fs::create_dir_all(dir.0.join("data/records/discussion/half")).unwrap();
     let status = run(&["status", "--root", &root]);
-    assert_eq!(
-        status_data(&status)[&work_model::RecordKind::Discussion].total,
-        1
-    );
+    assert_eq!(status_data(&status).discussion.total, 1);
     assert_eq!(
         listed_ids(&run(&["discussion", "list", "--root", &root])),
         [work_model::RecordId::parse("disc-1").unwrap()]
@@ -1389,7 +1543,7 @@ const REVISE: &str = r#"{"schema":"work-task-revise-request","id":"task-1","expe
 
 #[derive(serde::Deserialize)]
 struct PreviewEnvelope {
-    data: ReviewedTask,
+    data: contract_core::schema::TypedData<ReviewedTask>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1397,22 +1551,17 @@ struct ReviewedTask {
     envelope: work_model::TaskPreviewEnvelope,
 }
 
-fn task_preview(root: &str, operation: &str, draft: &str) -> Output {
-    task_preview_with_digest(root, operation, draft, None)
+fn task_preview(root: &str, draft: &str) -> Output {
+    task_preview_with_digest(root, draft, None)
 }
 
-fn task_preview_with_digest(
-    root: &str,
-    operation: &str,
-    draft: &str,
-    expected: Option<&str>,
-) -> Output {
+fn task_preview_with_digest(root: &str, draft: &str, expected: Option<&str>) -> Output {
     let expected = serde_json::to_string(&expected).unwrap();
     send(
         root,
         &["task-preview", "save"],
         &format!(
-            r#"{{"schema":"work-task-preview-save-request","id":"plan-1","drafts":[{{"operation":"{operation}","request":{draft}}}],"expected_digest":{expected}}}"#
+            r#"{{"schema":"work-task-preview-save-request","id":"plan-1","drafts":[{draft}],"expected_digest":{expected}}}"#
         ),
     )
 }
@@ -1430,17 +1579,17 @@ fn task_apply(root: &str, reviewed: &ReviewedTask) -> Output {
     )
 }
 
-fn task_save(root: &str, operation: &str, draft: &str) -> Output {
-    let preview = task_preview(root, operation, draft);
+fn task_save(root: &str, draft: &str) -> Output {
+    let preview = task_preview(root, draft);
     if preview.code != 0 {
         return preview;
     }
     let reviewed: PreviewEnvelope = serde_json::from_str(ok(&preview)).unwrap();
-    task_apply(root, &reviewed.data)
+    task_apply(root, &reviewed.data.value)
 }
 
 #[test]
-fn task_preview_lifecycle_discovers_and_selects_all_candidate_variants_without_changing_storage() {
+fn task_preview_lifecycle_returns_all_candidate_variants_without_changing_storage() {
     use work_model::*;
     let dir = Dir::new("preview-query-lifecycle");
     let root = dir.path("data");
@@ -1450,12 +1599,12 @@ fn task_preview_lifecycle_discovers_and_selects_all_candidate_variants_without_c
             &root,
             &["task-preview", "get", "--ids", "all", "--fields", "derived"]
         )),
-        "{\"status\":\"ok\",\"data\":[]}\n"
+        "{\"status\":\"ok\",\"data\":{\"schema\":\"work-task-preview-get-response\",\"value\":[]}}\n"
     );
     assert!(!std::path::Path::new(&root).exists());
     seed(&root);
     for name in ["task-1", "kept", "retired"] {
-        ok(&task_save(&root, "create", &TASK.replace("task-1", name)));
+        ok(&task_save(&root, &TASK.replace("task-1", name)));
     }
     let mut created: TaskCreateRequest = serde_json::from_str(TASK).unwrap();
     created.id = RecordId::parse("created").unwrap();
@@ -1479,10 +1628,10 @@ fn task_preview_lifecycle_discovers_and_selects_all_candidate_variants_without_c
                 reconfirm_criteria: vec![],
                 reconfirm_requirements: vec![],
             })),
-            TaskDraft::Keep(RecordRef {
-                kind: RecordKind::Task,
+            TaskDraft::Keep(work_model::TaskKeepRequest {
+                schema: work_model::TASK_KEEP_SCHEMA.to_owned(),
                 id: RecordId::parse("kept").unwrap(),
-                version: 1,
+                expected_version: 1,
             }),
             TaskDraft::Retire(TaskRetireRequest {
                 schema: TASK_RETIRE_SCHEMA.to_owned(),
@@ -1511,45 +1660,34 @@ fn task_preview_lifecycle_discovers_and_selects_all_candidate_variants_without_c
         digest: String,
         preview: TaskPreview,
     }
-    for (selector, expected) in [
-        ("preview.tasks.candidate.id=created", vec!["created"]),
-        ("preview.tasks.candidate.id=task-1", vec!["task-1"]),
-        ("preview.tasks.candidate.id=retired", vec!["retired"]),
-        ("preview.tasks.task_ref.id=kept", vec!["kept"]),
-    ] {
-        let output = show(
-            &root,
-            &[
-                "task-preview",
-                "get",
-                "--ids",
-                "review",
-                "--fields",
-                "preview",
-                "--select",
-                selector,
-            ],
-        );
-        let parsed: QueryArray<PreviewFields> = serde_json::from_str(ok(&output)).unwrap();
-        assert_eq!(parsed.data[0].id.as_str(), "review");
-        assert_eq!(parsed.data[0].digest, saved.data.envelope.digest);
-        assert_eq!(
-            parsed.data[0]
-                .preview
-                .tasks
-                .iter()
-                .map(|i| i.id().as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
-        let wire = serde_json::from_str(&serde_json::to_string(&parsed.data).unwrap()).unwrap();
-        contract_core::validation::validate_value(
-            &registry().unwrap(),
-            TASK_PREVIEW_GET_RESPONSE,
-            &wire,
-        )
-        .unwrap();
-    }
+    let output = show(
+        &root,
+        &[
+            "task-preview",
+            "get",
+            "--ids",
+            "review",
+            "--fields",
+            "preview",
+        ],
+    );
+    let parsed: QueryArray<PreviewFields> = serde_json::from_str(ok(&output)).unwrap();
+    assert_eq!(parsed.data.value[0].id.as_str(), "review");
+    assert_eq!(
+        parsed.data.value[0].digest,
+        saved.data.value.envelope.digest
+    );
+    assert_eq!(
+        parsed.data.value[0].preview,
+        saved.data.value.envelope.preview
+    );
+    let wire = serde_json::from_str(&serde_json::to_string(&parsed.data.value).unwrap()).unwrap();
+    contract_core::validation::validate_value(
+        &registry().unwrap(),
+        TASK_PREVIEW_GET_RESPONSE,
+        &wire,
+    )
+    .unwrap();
     let all = show(
         &root,
         &["task-preview", "get", "--ids", "all", "--fields", "all"],
@@ -1603,39 +1741,45 @@ fn task_preview_lifecycle_discovers_and_selects_all_candidate_variants_without_c
         fields: Vec<String>,
     }
     let parsed: QueryArray<DerivedPreview> = serde_json::from_str(ok(&derived)).unwrap();
-    assert!(parsed.data[0].derived.conflict.is_none());
-    assert_eq!(parsed.data[0].derived.changes.len(), 4);
-    let wire = serde_json::from_str(&serde_json::to_string(&parsed.data).unwrap()).unwrap();
+    assert!(parsed.data.value[0].derived.conflict.is_none());
+    assert_eq!(parsed.data.value[0].derived.changes.len(), 4);
+    let wire = serde_json::from_str(&serde_json::to_string(&parsed.data.value).unwrap()).unwrap();
     contract_core::validation::validate_value(
         &registry().unwrap(),
         TASK_PREVIEW_GET_RESPONSE,
         &wire,
     )
     .unwrap();
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(get_all::<TaskRecord>(&root, "task", "task-1")[0].version, 1);
-    for (fields, selector) in [
-        ("digest", "preview.tasks.candidate.id=created"),
-        ("preview", "preview.tasks=last"),
-        ("preview", "preview.tasks.id=created"),
+    let registry = registry().unwrap();
+    for invalid in [
+        r#"[{"id":"review","digest":"digest","derived":{"changes":[]}}]"#,
+        r#"[{"id":"review","digest":"digest","derived":{"conflict":null}}]"#,
     ] {
-        assert_eq!(
-            reason(&show(
-                &root,
-                &[
-                    "task-preview",
-                    "get",
-                    "--ids",
-                    "review",
-                    "--fields",
-                    fields,
-                    "--select",
-                    selector
-                ]
-            )),
-            "invalid_request"
+        let wire = serde_json::from_str(invalid).unwrap();
+        assert!(
+            contract_core::validation::validate_value(&registry, TASK_PREVIEW_GET_RESPONSE, &wire)
+                .is_err()
         );
     }
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(get_all::<TaskRecord>(&root, "task", "task-1")[0].version, 1);
+    assert_eq!(
+        show(
+            &root,
+            &[
+                "task-preview",
+                "get",
+                "--ids",
+                "review",
+                "--fields",
+                "preview",
+                "--select",
+                "preview.tasks=last"
+            ]
+        )
+        .code,
+        2
+    );
     assert_eq!(
         reason(&show(
             &root,
@@ -1677,7 +1821,7 @@ fn task_preview_lifecycle_discovers_and_selects_all_candidate_variants_without_c
             2
         );
     }
-    ok(&task_apply(&root, &saved.data));
+    ok(&task_apply(&root, &saved.data.value));
     assert!(!path.exists());
     assert_eq!(get_all::<TaskRecord>(&root, "task", "task-1")[0].version, 2);
     assert_eq!(get_all::<TaskRecord>(&root, "task", "kept")[0].version, 1);
@@ -1696,8 +1840,7 @@ fn preview_queries_propagate_formal_corruption_and_validate_all_physical_preview
     let dir = Dir::new("preview-query-corruption");
     let root = dir.path("data");
     seed(&root);
-    let saved: PreviewEnvelope =
-        serde_json::from_str(ok(&task_preview(&root, "create", TASK))).unwrap();
+    let saved: PreviewEnvelope = serde_json::from_str(ok(&task_preview(&root, TASK))).unwrap();
     let preview_path = PathBuf::from(&root).join("preview/task/plan-1.json");
     let preview_bytes = fs::read(&preview_path).unwrap();
     let formal_path = PathBuf::from(&root).join("records/discussion/disc-1/v0001.json");
@@ -1716,12 +1859,15 @@ fn preview_queries_propagate_formal_corruption_and_validate_all_physical_preview
                 "--ids",
                 "plan-1",
                 "--fields",
-                "derived.conflict"
+                "derived"
             ]
         )),
         "invalid_record"
     );
-    assert_eq!(reason(&task_apply(&root, &saved.data)), "invalid_record");
+    assert_eq!(
+        reason(&task_apply(&root, &saved.data.value)),
+        "invalid_record"
+    );
     assert_eq!(fs::read(&preview_path).unwrap(), preview_bytes);
     assert!(!PathBuf::from(&root).join("records/task/task-1").exists());
     fs::write(&formal_path, &formal_bytes).unwrap();
@@ -1729,7 +1875,7 @@ fn preview_queries_propagate_formal_corruption_and_validate_all_physical_preview
         &preview_path,
         String::from_utf8(preview_bytes.clone())
             .unwrap()
-            .replace(&saved.data.envelope.digest, "invalid-digest"),
+            .replace(&saved.data.value.envelope.digest, "invalid-digest"),
     )
     .unwrap();
     assert_eq!(
@@ -1758,7 +1904,7 @@ fn preview_queries_propagate_formal_corruption_and_validate_all_physical_preview
         "invalid_record"
     );
     fs::write(&preview_path, preview_bytes).unwrap();
-    ok(&task_apply(&root, &saved.data));
+    ok(&task_apply(&root, &saved.data.value));
     assert_eq!(fs::read(&formal_path).unwrap(), formal_bytes);
 }
 
@@ -1797,8 +1943,8 @@ fn task_execution_and_acceptance_queries_end_to_end_with_revision() {
     let dir = Dir::new("task");
     let root = dir.path("data");
     seed(&root);
-    ok(&task_save(&root, "create", TASK));
-    assert_eq!(reason(&task_save(&root, "create", TASK)), "already_exists");
+    ok(&task_save(&root, TASK));
+    assert_eq!(reason(&task_save(&root, TASK)), "already_exists");
 
     // Execution keeps both attempts; it never completes or accepts anything.
     ok(&send(&root, &["execution", "record"], EXEC));
@@ -1828,11 +1974,9 @@ fn task_execution_and_acceptance_queries_end_to_end_with_revision() {
         &["task-acceptance", "record"],
         &task_acceptance(1, Some(1), "c2", "passed"),
     ));
-    let criteria =
-        derived_result::<work_model::TaskDerived>(&root, "task", "task-1", "derived.criteria")
-            .derived
-            .criteria
-            .unwrap();
+    let criteria = derived_result::<work_model::TaskDerived>(&root, "task", "task-1", "derived")
+        .derived
+        .criteria;
     assert!(
         criteria
             .iter()
@@ -1880,19 +2024,14 @@ fn task_execution_and_acceptance_queries_end_to_end_with_revision() {
     );
     assert!(ok(&req).contains("\"verdict\":\"passed\""));
     assert_eq!(
-        derived_result::<work_model::DiscussionDerived>(
-            &root,
-            "discussion",
-            "disc-1",
-            "derived.overall"
-        )
-        .derived
-        .overall,
-        Some(work_model::AcceptanceStatus::Passed)
+        derived_result::<work_model::DiscussionDerived>(&root, "discussion", "disc-1", "derived")
+            .derived
+            .overall,
+        work_model::AcceptanceStatus::Passed
     );
 
     // Revise: the changed criterion and the requirement must be confirmed again.
-    ok(&task_save(&root, "revise", REVISE));
+    ok(&task_save(&root, REVISE));
     let shown = show(
         &root,
         &[
@@ -1901,7 +2040,7 @@ fn task_execution_and_acceptance_queries_end_to_end_with_revision() {
             "--ids",
             "task-1",
             "--fields",
-            "status,derived.criteria",
+            "status,derived",
         ],
     );
     let text = ok(&shown);
@@ -1914,15 +2053,10 @@ fn task_execution_and_acceptance_queries_end_to_end_with_revision() {
         "rule_violation"
     );
     assert_eq!(
-        derived_result::<work_model::DiscussionDerived>(
-            &root,
-            "discussion",
-            "disc-1",
-            "derived.overall"
-        )
-        .derived
-        .overall,
-        Some(work_model::AcceptanceStatus::NeedsReconfirm)
+        derived_result::<work_model::DiscussionDerived>(&root, "discussion", "disc-1", "derived")
+            .derived
+            .overall,
+        work_model::AcceptanceStatus::NeedsReconfirm
     );
 
     // History is kept: version 2 still shows the completed TASK and old text.
@@ -1954,15 +2088,10 @@ fn task_execution_and_acceptance_queries_end_to_end_with_revision() {
         &requirement(Some(1), 4),
     ));
     assert_eq!(
-        derived_result::<work_model::DiscussionDerived>(
-            &root,
-            "discussion",
-            "disc-1",
-            "derived.overall"
-        )
-        .derived
-        .overall,
-        Some(work_model::AcceptanceStatus::Passed)
+        derived_result::<work_model::DiscussionDerived>(&root, "discussion", "disc-1", "derived")
+            .derived
+            .overall,
+        work_model::AcceptanceStatus::Passed
     );
     let acceptance = show(
         &root,
@@ -1985,7 +2114,7 @@ fn task_execution_and_acceptance_queries_end_to_end_with_revision() {
 fn task_commands_reject_bad_requests_without_writing() {
     let dir = Dir::new("task-bad");
     let root = dir.path("data");
-    assert_eq!(reason(&task_save(&root, "create", TASK)), "not_found");
+    assert_eq!(reason(&task_save(&root, TASK)), "not_found");
     seed(&root);
     let no_criteria = TASK.replace(
         r#""criteria":[{"id":"c1","text":"PDF opens","deliverable_ids":["dl1"]},{"id":"c2","text":"Docs updated","deliverable_ids":[]}],"#,
@@ -1998,7 +2127,7 @@ fn task_commands_reject_bad_requests_without_writing() {
     ] {
         assert!(
             ["invalid_request", "rule_violation"]
-                .contains(&reason(&task_save(&root, "create", &bad)).as_str())
+                .contains(&reason(&task_save(&root, &bad)).as_str())
         );
     }
     assert_eq!(
@@ -2009,7 +2138,7 @@ fn task_commands_reject_bad_requests_without_writing() {
         )),
         "not_found"
     );
-    ok(&task_save(&root, "create", TASK));
+    ok(&task_save(&root, TASK));
     assert_eq!(
         reason(&send(
             &root,
@@ -2060,9 +2189,9 @@ fn task_commands_reject_bad_requests_without_writing() {
     );
     let status = show(&root, &["status"]);
     let counts = status_data(&status);
-    assert_eq!(counts[&work_model::RecordKind::Task].total, 1);
-    assert_eq!(counts[&work_model::RecordKind::Execution].total, 0);
-    assert_eq!(counts[&work_model::RecordKind::TaskAcceptance].total, 0);
+    assert_eq!(counts.task.total, 1);
+    assert_eq!(counts.execution.total, 0);
+    assert_eq!(counts.task_acceptance.total, 0);
 }
 
 #[test]
@@ -2070,7 +2199,7 @@ fn a_correction_preview_can_target_a_task_without_writing() {
     let dir = Dir::new("task-correction");
     let root = dir.path("data");
     seed(&root);
-    ok(&task_save(&root, "create", TASK));
+    ok(&task_save(&root, TASK));
     let draft = DRAFT.replace(
         r#""kind":"discussion","id":"disc-1""#,
         r#""kind":"task","id":"task-1""#,
@@ -2112,8 +2241,7 @@ fn task_requires_reviewed_candidate_and_dependency_versions() {
     seed(&root);
     assert_eq!(run(&["task", "create"]).code, 2);
     assert_eq!(run(&["task", "revise"]).code, 2);
-    let reviewed: PreviewEnvelope =
-        serde_json::from_str(ok(&task_preview(&root, "create", TASK))).unwrap();
+    let reviewed: PreviewEnvelope = serde_json::from_str(ok(&task_preview(&root, TASK))).unwrap();
     assert_eq!(
         reason(&show(
             &root,
@@ -2124,6 +2252,7 @@ fn task_requires_reviewed_candidate_and_dependency_versions() {
     assert!(
         reviewed
             .data
+            .value
             .envelope
             .preview
             .reviewed_dependencies
@@ -2134,7 +2263,7 @@ fn task_requires_reviewed_candidate_and_dependency_versions() {
                 && d.latest == Some(1))
     );
     let mut altered = ReviewedTask {
-        envelope: reviewed.data.envelope.clone(),
+        envelope: reviewed.data.value.envelope.clone(),
     };
     altered.envelope.digest.push('!');
     assert_eq!(reason(&task_apply(&root, &altered)), "approval_mismatch");
@@ -2142,18 +2271,17 @@ fn task_requires_reviewed_candidate_and_dependency_versions() {
     let round = r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":1,"add_pending":[{"id":"p1","text":"recheck"}]}"#;
     ok(&send(&root, &["discussion", "round"], round));
     assert_eq!(
-        reason(&task_apply(&root, &reviewed.data)),
+        reason(&task_apply(&root, &reviewed.data.value)),
         "version_conflict"
     );
     let current: PreviewEnvelope = serde_json::from_str(ok(&task_preview_with_digest(
         &root,
-        "create",
         TASK,
-        Some(&reviewed.data.envelope.digest),
+        Some(&reviewed.data.value.envelope.digest),
     )))
     .unwrap();
-    ok(&task_apply(&root, &current.data));
-    assert_eq!(reason(&task_apply(&root, &current.data)), "not_found");
+    ok(&task_apply(&root, &current.data.value));
+    assert_eq!(reason(&task_apply(&root, &current.data.value)), "not_found");
 }
 
 #[test]
@@ -2173,8 +2301,7 @@ fn planning_and_execution_facts_are_available_through_separate_queries() {
         .is_empty()
     );
 
-    let reviewed: PreviewEnvelope =
-        serde_json::from_str(ok(&task_preview(&root, "create", TASK))).unwrap();
+    let reviewed: PreviewEnvelope = serde_json::from_str(ok(&task_preview(&root, TASK))).unwrap();
     let preview = show(
         &root,
         &[
@@ -2188,7 +2315,7 @@ fn planning_and_execution_facts_are_available_through_separate_queries() {
     );
     assert!(ok(&preview).contains(r#""conflict":null"#));
 
-    ok(&task_apply(&root, &reviewed.data));
+    ok(&task_apply(&root, &reviewed.data.value));
     assert_eq!(
         listed_ids(&show(
             &root,
@@ -2201,18 +2328,15 @@ fn planning_and_execution_facts_are_available_through_separate_queries() {
     assert_eq!(task.specification.discussion_refs[0].version, 1);
     let facts =
         derived_result::<work_model::TaskDerived>(&root, "task", "task-1", "derived").derived;
-    assert_eq!(facts.criteria.unwrap().len(), 2);
-    assert!(facts.execution_blockers.unwrap().is_empty());
-    assert!(facts.other_changes.unwrap().is_empty());
+    assert_eq!(facts.criteria.len(), 2);
+    assert!(facts.execution_blockers.is_empty());
+    assert!(facts.other_changes.is_empty());
     let requirement =
         derived_result::<work_model::DiscussionDerived>(&root, "discussion", "disc-1", "derived")
             .derived;
-    assert_eq!(
-        requirement.overall,
-        Some(work_model::AcceptanceStatus::Missing)
-    );
-    assert!(requirement.requirements.unwrap().is_empty());
-    assert!(requirement.coverage.unwrap().is_empty());
+    assert_eq!(requirement.overall, work_model::AcceptanceStatus::Missing);
+    assert!(requirement.requirements.is_empty());
+    assert!(requirement.coverage.is_empty());
 }
 
 fn decision_evidence(root: &str, version: &str) -> Output {
@@ -2226,17 +2350,13 @@ fn decision_evidence(root: &str, version: &str) -> Output {
             "--version",
             version,
             "--fields",
-            "current_state.decisions,round_evidence",
-            "--select",
-            "current_state.decisions.id=dec1",
-            "--select",
-            "round_evidence.target.id=dec1",
+            "current_state,round_evidence",
         ],
     )
 }
 
 #[test]
-fn discussion_selection_resolves_exact_version_and_evidence() {
+fn discussion_query_resolves_exact_version_and_evidence() {
     let dir = Dir::new("discussion-item");
     let root = dir.path("data");
     seed(&root);
@@ -2274,9 +2394,11 @@ fn removed_discussion_item_retains_round_evidence_without_current_value() {
 fn describe_exposes_complete_nested_contract_and_request_diagnostic() {
     let output = run(&["describe", "--command", "work discussion round"]);
     let text = ok(&output);
-    assert!(text.contains("StateChanges") && text.contains("RoundEvidence"));
-    assert!(text.contains("expected_version") && text.contains("preconditions"));
-    assert!(text.contains("work-error-response"));
+    assert!(text.contains("work-discussion-round-request"));
+    assert!(text.contains("preconditions"));
+    let contract = run(&["describe", "--contract", "work-discussion-round-request"]);
+    assert!(ok(&contract).contains("expected_version"));
+    assert!(contract.stdout.contains("StateChanges") && contract.stdout.contains("RoundEvidence"));
     let dir = Dir::new("contract-diagnostic");
     let invalid = send(
         &dir.path("data"),
@@ -2313,7 +2435,7 @@ fn declared_discussion_constraints_match_business_rejections() {
     }
     let description = run(&["describe", "--command", "work discussion round"]);
     assert!(ok(&description).contains("mutually exclusive"));
-    assert!(description.stdout.contains("At least one of option_id"));
+    assert!(description.stdout.contains("at least one of option_id"));
 }
 
 #[test]
@@ -2364,18 +2486,21 @@ fn invalid_argument_diagnostics_do_not_echo_rejected_values() {
 }
 
 #[test]
-fn declared_discussion_answer_examples_and_all_item_selections_execute_against_actual_records() {
-    let registry = registry().unwrap();
-    let round = contract_core::query::describe_contract(&registry, "work-discussion-round-request")
-        .unwrap();
-    for scenario in ["answer_text", "answer_request"] {
+fn discussion_answer_forms_and_root_fields_execute_against_actual_records() {
+    for (scenario, answer) in [
+        ("answer_text", r#"{"question_id":"q1","text":"PDF"}"#),
+        (
+            "answer_request",
+            r#"{"question_id":"q1","request_id":"request-1"}"#,
+        ),
+    ] {
         let dir = Dir::new(scenario);
         let root = dir.path("data");
         seed(&root);
         ok(&send(&root, &["discussion", "round"], ASK));
-        let mut request: DiscussionRoundRequest = serde_json::from_str(
-            &serde_json::to_string(&round.examples[scenario].example).unwrap(),
-        )
+        let mut request: DiscussionRoundRequest = serde_json::from_str(&format!(
+            r#"{{"schema":"work-discussion-round-request","id":"disc-1","expected_version":2,"answer":{answer}}}"#
+        ))
         .unwrap();
         let changes: DiscussionRoundRequest = serde_json::from_str(
             r#"{"schema":"work-discussion-round-request","id":"disc-1","expected_version":2,
@@ -2397,25 +2522,13 @@ fn declared_discussion_answer_examples_and_all_item_selections_execute_against_a
             &["discussion", "round"],
             &serde_json::to_string(&request).unwrap(),
         ));
-        for (fields, selector, expected) in [
-            ("requests", "requests.id=request-1", "Add export"),
-            ("questions", "questions.id=q1", "Format?"),
-            ("pending", "pending.id=p1", "Review"),
-            (
-                "current_state.requirements",
-                "current_state.requirements.id=R01",
-                "Export PDF",
-            ),
-            (
-                "current_state.constraints",
-                "current_state.constraints.id=C01",
-                "Offline",
-            ),
-            (
-                "current_state.decisions",
-                "current_state.decisions.id=dec1",
-                "Use PDF",
-            ),
+        for (fields, expected) in [
+            ("requests", "Add export"),
+            ("questions", "Format?"),
+            ("pending", "Review"),
+            ("current_state", "Export PDF"),
+            ("current_state", "Offline"),
+            ("current_state", "Use PDF"),
         ] {
             let output = show(
                 &root,
@@ -2428,13 +2541,11 @@ fn declared_discussion_answer_examples_and_all_item_selections_execute_against_a
                     "3",
                     "--fields",
                     fields,
-                    "--select",
-                    selector,
                 ],
             );
             assert!(
                 ok(&output).contains(expected),
-                "{scenario}/{selector}: {}",
+                "{scenario}/{fields}: {}",
                 output.stdout
             );
         }
@@ -2447,7 +2558,7 @@ fn declared_discussion_answer_examples_and_all_item_selections_execute_against_a
                     "--ids",
                     "disc-1",
                     "--fields",
-                    "current_state.goal"
+                    "current_state"
                 ]
             ))
             .contains("Export")
@@ -2466,18 +2577,29 @@ fn request_text_constraint_matches_domain_validation() {
 }
 
 #[test]
-fn record_repair_contract_examples_and_read_only_boundary() {
-    let registry = registry().unwrap();
-    for schema in [
-        "work-discussion",
-        "work-correction",
-        "work-task",
-        "work-execution",
-        "work-task-acceptance",
-        "work-requirement-acceptance",
+fn record_repair_uses_actual_formal_records_and_stays_read_only() {
+    let dir = Dir::new("repair");
+    let root = dir.path("data");
+    seed_six(&root);
+    for (schema, kind, id) in [
+        ("work-discussion", "discussion", "disc-1"),
+        ("work-correction", "correction", "cor-1"),
+        ("work-task", "task", "task-1"),
+        ("work-execution", "execution", "exec-1"),
+        ("work-task-acceptance", "task_acceptance", "acc-1"),
+        (
+            "work-requirement-acceptance",
+            "requirement_acceptance",
+            "req-1",
+        ),
     ] {
-        let example = &registry.example(schema, "default").unwrap().example;
-        let input = serde_json::to_string(example).unwrap();
+        let record_dir = dir.0.join("data").join("records").join(kind).join(id);
+        let mut paths = fs::read_dir(&record_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        paths.sort();
+        let input = fs::read_to_string(paths.last().unwrap()).unwrap();
         let validated = run_stdin(&["record", "validate", "--request", "-"], &input);
         assert!(
             ok(&validated).contains("\"digest_status\": \"valid\""),
@@ -2487,17 +2609,21 @@ fn record_repair_contract_examples_and_read_only_boundary() {
         let sealed = run_stdin(&["record", "seal", "--request", "-"], &input);
         assert!(ok(&sealed).contains("\"digest\":"));
         assert!(ok(&run(&["describe", "--contract", schema])).contains(schema));
-        let branch = format!("/record={schema}");
-        let scaffold = run(&[
-            "scaffold",
-            "--contract",
-            "work-record-repair-request",
-            "--branch",
-            &branch,
-        ]);
-        assert!(ok(&scaffold).contains(schema));
+        #[derive(serde::Deserialize)]
+        struct ArtifactIdentity {
+            schema: String,
+        }
+        let parsed: contract_core::schema::TypedEnvelope<
+            work_model::RecordEnvelope<ArtifactIdentity>,
+            contract_core::schema::ErrorFields,
+        > = serde_json::from_str(ok(&sealed)).unwrap();
+        let contract_core::schema::TypedEnvelope::Ok { data } = parsed else {
+            panic!("expected a sealed artifact");
+        };
+        assert_eq!(data.schema, schema);
+        assert_eq!(data.value.record.schema, schema);
         if schema == "work-discussion" {
-            let invalid_version = input.replace("\"version\":1", "\"version\":0");
+            let invalid_version = input.replace("\"version\": 1", "\"version\": 0");
             assert_ne!(input, invalid_version);
             let invalid = run_stdin(&["record", "validate", "--request", "-"], &invalid_version);
             assert!(ok(&invalid).contains("\"valid\": false"));

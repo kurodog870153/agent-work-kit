@@ -25,7 +25,7 @@ metadata:
 | Tooling Skill | 工具政策及領域規範，不執行工具。 |
 | Work CLI | 正式資料、關聯、狀態、完整性及歷史管理。 |
 | Skill CLI | 指令探索、祖先解析、載入、格式與來源驗證、組合、去重及增量載入。 |
-| contract-core | 共用標準 JSON Schema、欄位探索、型別化投影及集合選取等契約處理能力。 |
+| contract-core | 共用 Schema 驗證、契約探索、根欄位投影及型別化回應。 |
 
 ### 1.2 責任邊界
 
@@ -220,13 +220,10 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 ### 3.5 CLI 契約
 
-1. 按需查詢各 CLI 的 Help、List（名稱及用途）、Describe（指定 Command／Contract 的完整自包含資訊及 Schemars 標準 JSON Schema）及 Scaffold（按需結構生成）；不猜測操作、不預載全部契約、不強制固定查詢順序或重複查詢仍有效的資訊。
-2. Scaffold 與 Describe 內的 Example 僅說明結構，不代替業務驗證、實際證據或批准。
-3. Generated Request 必須由正式產生流程取得。
-4. Host 的探索入口是 Installer 生成的 `SKILL.md`：取得同組安裝的 CLI 絕對路徑，驗證來源並讀取 Shared Bootstrap，再依需要查詢 Help、`list`、`describe --command`、`describe --contract` 與 `scaffold --contract`。不得依賴 README、維護規範、PATH 或目前工作目錄才能得知操作方式；這兩份架構文件不安裝至 Runtime，必要探索規則須存在 Shared Bootstrap 與 Skill 本身。
-5. 區分 CLI 的命令 `list` 與 Work 領域的 Record `list`。前者探索命令與用途，後者探索 ID 與可查欄位；再按需取得指定版本、Stored／Derived Fields、關聯及集合資料。Host 自主決定所需查詢，不強制 Status→List→Get 的固定順序；未知參數、欄位或前置條件先查現行契約，不以失敗業務操作試探。
-6. TASK 候選透過 `task-preview save` 保存，再以 `task-preview get` 審查確切候選及所需 conflict／changes，沿正式引用查閱固定版本與證據；獨立取得該 Digest 的批准後才使用 `task-preview apply`。不得以 Scaffold、Example、Digest 的存在或功能選取代替批准與執行授權；結果不明或部分發布時先核對保存狀態，保留已發布歷史，依實際狀態安全恢復。
-7. README 保留使用者目標、安裝與自然語言 Skill 啟用範例，不列 CLI 指令或修復命令。Rust 文件說明契約與資料保護，本節說明 Host 探索及使用責任；完整命令、參數、欄位及範例以 CLI 自身契約為準，避免維護多份介面。
+1. Installer 生成的 `SKILL.md` 提供各 Skill 同組安裝的 CLI 絕對路徑與 Shared Bootstrap。驗證來源後依 Bootstrap 按需探索，無須依賴 README、維護規範、PATH 或目前工作目錄。
+2. CLI 是可執行契約的權威。Host 依需要探索命令名稱、指定命令及其引用的 Contract／Object，使用實際回傳的識別。Host 自主重用仍有效的資訊、按實際變更刷新受影響資料並遵守正式前置條件。Shared Bootstrap 定義探索、結果不明及 Diagnostic 的共用處理規則，不另設固定查詢順序或通用恢復機制。
+3. Generated Request 必須由正式產生流程取得。TASK 候選依 §4.5 保存與審查，仍須取得實際 Digest 的獨立批准及必要操作授權。離線 Repair 遵循 §4.2 的授權、原始備份及隔離驗證原則，使用現行 Artifact 契約。
+4. README 保留使用者目標、安裝與自然語言 Skill 啟用範例。Rust 架構說明契約實作與資料保護。命令、參數與資料形狀以 CLI 契約為準，Runtime 文件保存操作語意與授權規範。
 
 
 ## 4. Work Skill
@@ -305,7 +302,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 1. Host 規劃並產生完整 Candidate 的 Criteria；以 task-preview save 產生、驗證並保存候選與實際 Reviewed Dependencies，透過 task-preview get 審查保存內容及固定版本證據，明確批准確切 Digest，再以 task-preview apply 發布。批准不是執行授權，不能跳過相依/版本保護。
 2. Host 決定語意影響與驗收；Work 檢查合法正式操作，整體 Preflight 後逐筆原子發布，部分失敗保留原 Preview，依正式狀態恢復。正式 TASK 不依賴 Preview。
-3. Work 提供有界 Status、各正式 Record List/Get（ID、Version、欄位投影、正式關聯篩選及已宣告集合選取）；Task Preview List/Get 依 ID、Digest，不提供歷史版本。Stored Fields 為正式權威，Derived Fields 按需計算，不持久化；all 僅 Stored，正式 Derived 只適用最新版本。Coverage 表示有效結構覆蓋，非驗收結果；有效驗收與最近正式結論分開。Preview 提供衝突及異動 Field Paths，實際 Before／Keep／resolution evidence 透過確切固定版本查詢。TASK 執行阻礙不等同正式完成判定；引用的前置成果實質修訂或失效時只重新確認受影響結論。新限制、Goal 與其他語意影響由 Host 審查，禁止未確認影響時逕行執行或完成。讀取及完整性失敗不得當作空結果；查詢不授予權限，也不決定下一步。
+3. Work Status 提供有界統計，Record List 回傳 ID，Get 可按正式版本擷取所需的根欄位，巢狀值完整回傳。Task Preview 依 ID 與 Digest 區分候選。Stored Fields 為正式權威，Derived Fields 按需計算，不持久化；all 僅 Stored，正式 Derived 只適用最新版本。Coverage 表示有效結構覆蓋，非驗收結果；有效驗收與最近正式結論分開。Preview 提供衝突及異動 Field Paths，實際 Before／Keep／resolution evidence 透過確切固定版本查詢。TASK 執行阻礙不等同正式完成判定；引用的前置成果實質修訂或失效時只重新確認受影響結論。新限制、Goal 與其他語意影響由 Host 審查，禁止未確認影響時逕行執行或完成。讀取及完整性失敗不得當作空結果；查詢不授予權限，也不決定下一步。
 
 ## 5. Tooling Skill
 
@@ -327,7 +324,7 @@ Tooling 為獨立 Runtime Skill，可單獨啟用，不另設 Tooling Rust 領�
 
 1. 同一安裝交易包含 Work、Tooling Skill、Shared、Work CLI、Skill CLI，以及每次安裝的兩個實體 Host 入口。Runtime 資源統一位於 `install_dir/skills`、`install_dir/bin`；Shared 不成為獨立 Host Skill。
 2. Markdown Skill 與 CLI 位於同一 `install_dir` 的不同子目錄，不在 Skill 專屬 scripts／binary 目錄安裝 CLI；不安裝 Contract Skill 或 Tooling Binary。
-3. Host 固定探索目錄中的 Work／Tooling 各只包含 Installer 生成的實體 `SKILL.md`；Skill CLI 只以 `install_dir/skills` 作為管理來源，第三方 Host Skills 不屬於本套件來源邊界。Host 只使用同一有效安裝的資源，不混用版本、Host 或來源，不猜測替代 binary。缺失、無效或來源不明時依第 3.4 節停止相依操作。
+3. 安裝基底下對應 Host 探索目錄中的 Work／Tooling 各只包含 Installer 生成的實體 `SKILL.md`；Skill CLI 只以 `install_dir/skills` 作為管理來源，第三方 Host Skills 不屬於本套件來源邊界。Host 只使用同一有效安裝的資源，不混用版本、Host 或來源，不猜測替代 binary。缺失、無效或來源不明時依第 3.4 節停止相依操作。
 4. 各 Skill 可獨立使用 Shared 及所需 CLI，不依賴其他 Skill 或 Global Instructions 啟用；完整安裝不代表全部正文預載。
 
 部署及一致性管理遵循 [Installer 架構](../release/installer-architecture.md)。

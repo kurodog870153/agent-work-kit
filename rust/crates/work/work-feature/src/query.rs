@@ -1,10 +1,9 @@
 //! Read only queries: explicit records and versions, no automatic context expansion.
 
-use std::collections::BTreeMap;
-
 use work_model::{
-    QueryIds, QueryRecord, QueryVersion, Reason, RecordGetRequest, RecordId, RecordKind,
-    RecordListRequest, RecordStatistics, StoredRecord, WorkError, legal_statuses, stored_status,
+    AttemptResult, CountedRecordStatistics, DiscussionStatus, QueryIds, QueryRecord, QueryVersion,
+    Reason, RecordGetRequest, RecordId, RecordKind, RecordListRequest, RecordStatistics,
+    StatusCount, StoredRecord, TaskStatus, WorkError, WorkStatistics, stored_status,
 };
 
 use crate::RecordStore;
@@ -44,18 +43,10 @@ pub fn get_records(
             if request.projection.includes("derived") {
                 match &mut view {
                     QueryRecord::Discussion(view) => {
-                        view.derived = Some(crate::task::discussion_derived(
-                            store,
-                            &view.record,
-                            &request.projection,
-                        )?)
+                        view.derived = Some(crate::task::discussion_derived(store, &view.record)?)
                     }
                     QueryRecord::Task(view) => {
-                        view.derived = Some(crate::task::task_derived(
-                            store,
-                            &view.record,
-                            &request.projection,
-                        )?)
+                        view.derived = Some(crate::task::task_derived(store, &view.record)?)
                     }
                     QueryRecord::Other(_) => {
                         return Err(WorkError::new(
@@ -65,7 +56,6 @@ pub fn get_records(
                     }
                 }
             }
-            work_model::select_query_record(&mut view, &request.selections);
             records.push(view);
         }
     }
@@ -98,48 +88,95 @@ pub fn list_record_ids(
     Ok(selected)
 }
 
-pub fn status(
-    store: &impl RecordStore,
-) -> Result<BTreeMap<RecordKind, RecordStatistics>, WorkError> {
-    let mut summary = BTreeMap::new();
-    for kind in RecordKind::ALL {
-        let mut counts = legal_statuses(kind)?.map(|values| {
-            values
-                .into_iter()
-                .map(|value| (value, 0))
-                .collect::<BTreeMap<_, _>>()
-        });
-        let mut ids = store.ids(kind)?;
-        ids.sort();
-        ids.dedup();
-        let total = ids.len() as u64;
-        for id in ids {
-            let version = latest(store, kind, &id)?;
-            let record = store.read(kind, &id, version)?;
-            check_identity(&record, kind, &id, version)?;
-            if let Some(status) = stored_status(&record)? {
-                let count = counts
-                    .as_mut()
-                    .and_then(|values| values.get_mut(status))
-                    .ok_or_else(|| {
-                        WorkError::new(
-                            Reason::InvalidRecord,
-                            "Unrecognized serialized record status.",
-                        )
-                    })?;
-                *count += 1;
-            }
-        }
-        summary.insert(
-            kind,
-            RecordStatistics {
-                exists: total > 0,
-                total,
-                counts,
+pub fn status(store: &impl RecordStore) -> Result<WorkStatistics, WorkError> {
+    Ok(WorkStatistics {
+        discussion: counted_status(
+            store,
+            RecordKind::Discussion,
+            [DiscussionStatus::Open, DiscussionStatus::Closed],
+            |record| match record {
+                StoredRecord::Discussion(record) => Some(record.status),
+                _ => None,
             },
-        );
+        )?,
+        correction: record_statistics(store, RecordKind::Correction, |_| Ok(()))?,
+        task: counted_status(
+            store,
+            RecordKind::Task,
+            [TaskStatus::Open, TaskStatus::Completed, TaskStatus::Retired],
+            |record| match record {
+                StoredRecord::Task(record) => Some(record.status),
+                _ => None,
+            },
+        )?,
+        execution: counted_status(
+            store,
+            RecordKind::Execution,
+            [
+                AttemptResult::Succeeded,
+                AttemptResult::Failed,
+                AttemptResult::Interrupted,
+            ],
+            |record| match record {
+                StoredRecord::Execution(record) => {
+                    record.attempts.last().map(|attempt| attempt.result)
+                }
+                _ => None,
+            },
+        )?,
+        task_acceptance: record_statistics(store, RecordKind::TaskAcceptance, |_| Ok(()))?,
+        requirement_acceptance: record_statistics(
+            store,
+            RecordKind::RequirementAcceptance,
+            |_| Ok(()),
+        )?,
+    })
+}
+
+fn counted_status<S: PartialEq, const N: usize>(
+    store: &impl RecordStore,
+    kind: RecordKind,
+    statuses: [S; N],
+    status_of: impl Fn(StoredRecord) -> Option<S>,
+) -> Result<CountedRecordStatistics<S>, WorkError> {
+    let mut counts = statuses.map(|status| StatusCount { status, count: 0 });
+    let stats = record_statistics(store, kind, |record| {
+        let status = status_of(record).ok_or_else(|| {
+            WorkError::new(Reason::InvalidRecord, "Record has no applicable status.")
+        })?;
+        let count = counts
+            .iter_mut()
+            .find(|count| count.status == status)
+            .ok_or_else(|| WorkError::new(Reason::InvalidRecord, "Unrecognized record status."))?;
+        count.count += 1;
+        Ok(())
+    })?;
+    Ok(CountedRecordStatistics {
+        exists: stats.exists,
+        total: stats.total,
+        counts: Vec::from(counts),
+    })
+}
+
+fn record_statistics(
+    store: &impl RecordStore,
+    kind: RecordKind,
+    mut inspect: impl FnMut(StoredRecord) -> Result<(), WorkError>,
+) -> Result<RecordStatistics, WorkError> {
+    let mut ids = store.ids(kind)?;
+    ids.sort();
+    ids.dedup();
+    let total = ids.len() as u64;
+    for id in ids {
+        let version = latest(store, kind, &id)?;
+        let record = store.read(kind, &id, version)?;
+        check_identity(&record, kind, &id, version)?;
+        inspect(record)?;
     }
-    Ok(summary)
+    Ok(RecordStatistics {
+        exists: total > 0,
+        total,
+    })
 }
 
 fn check_identity(
