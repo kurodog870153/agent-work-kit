@@ -1,0 +1,1 @@
+"""Scripted Host validation."""

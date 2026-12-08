@@ -1,12 +1,10 @@
 //! Domain-owned contract IDs and schemas generated from their Rust models.
 
 use crate::*;
-use contract_core::{
-    ContractResult,
-    model::{ContractKind, ContractRecord},
-};
+use contract_core::model::ContractKind;
 
 pub const DOMAIN: &str = "skill";
+pub const ERROR_RESPONSE: &str = "skill-error-response";
 
 pub const RESOLVE_REQUEST: &str = "skill-resolve-request";
 pub const DISCOVER_RESPONSE: &str = "skill-discover-response";
@@ -18,35 +16,34 @@ pub(crate) fn schema_request_dto(_: &mut schemars::SchemaGenerator) -> schemars:
     contract_core::schema::string_constant(RESOLVE_REQUEST)
 }
 
-pub(crate) fn schema_discover_data(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    contract_core::schema::string_constant(DISCOVER_RESPONSE)
+impl contract_core::model::PublicContract for ErrorData {
+    const ID: &'static str = ERROR_RESPONSE;
+    const KIND: ContractKind = ContractKind::Response;
 }
 
-pub(crate) fn schema_resolve_data(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    contract_core::schema::string_constant(RESOLVE_RESPONSE)
+impl contract_core::model::PublicContract for RequestDto {
+    const ID: &'static str = RESOLVE_REQUEST;
+    const KIND: ContractKind = ContractKind::SemanticRequest;
 }
 
-pub(crate) fn schema_switch_data(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    contract_core::schema::string_constant(SWITCH_RESPONSE)
+impl contract_core::model::PublicContract for DiscoverData {
+    const ID: &'static str = DISCOVER_RESPONSE;
+    const KIND: ContractKind = ContractKind::Response;
 }
 
-pub(crate) fn schema_validate_data(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    contract_core::schema::string_constant(VALIDATE_RESPONSE)
+impl contract_core::model::PublicContract for ResolveData {
+    const ID: &'static str = RESOLVE_RESPONSE;
+    const KIND: ContractKind = ContractKind::Response;
 }
 
-/// Generate every current public contract from its actual model.
-pub fn contract_records() -> ContractResult<Vec<ContractRecord>> {
-    Ok(vec![
-        ContractRecord::for_type::<contract_core::schema::ErrorEnvelope<ErrorData>>(
-            "skill-error-response",
-            ContractKind::Envelope,
-        )?,
-        ContractRecord::for_type::<RequestDto>(RESOLVE_REQUEST, ContractKind::SemanticRequest)?,
-        ContractRecord::for_type::<DiscoverData>(DISCOVER_RESPONSE, ContractKind::Response)?,
-        ContractRecord::for_type::<ResolveData>(RESOLVE_RESPONSE, ContractKind::Response)?,
-        ContractRecord::for_type::<SwitchData>(SWITCH_RESPONSE, ContractKind::Response)?,
-        ContractRecord::for_type::<ValidateData>(VALIDATE_RESPONSE, ContractKind::Response)?,
-    ])
+impl contract_core::model::PublicContract for SwitchData {
+    const ID: &'static str = SWITCH_RESPONSE;
+    const KIND: ContractKind = ContractKind::Response;
+}
+
+impl contract_core::model::PublicContract for ValidateData {
+    const ID: &'static str = VALIDATE_RESPONSE;
+    const KIND: ContractKind = ContractKind::Response;
 }
 
 impl contract_core::schema::ContractSchema for DiscoverData {}

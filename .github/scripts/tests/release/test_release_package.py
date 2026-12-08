@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "release"))
-from release_package import DOWNLOADERS, PLATFORMS, build_downloaders, build_package, checked_version, checked_workspace_version, tracked_skill_files, write_outer_checksums
+from release_package import DOWNLOADERS, PLATFORMS, build_downloaders, build_packages, checked_version, checked_workspace_version, tracked_skill_files, write_outer_checksums
 
 
 class ReleasePackageTests(unittest.TestCase):
@@ -126,16 +126,23 @@ class ReleasePackageTests(unittest.TestCase):
                     self.assertTrue(check)
                     Path(command[command.index("-o") + 1]).write_bytes(b"native lock helper")
                 run.side_effect = compile_helper
-                archive_path = build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, environment, "codex", binary_identity_for("macos-arm64"))
-                archives = {("macos-arm64", "codex"): archive_path}
+                archives = {}
                 for platform in PLATFORMS:
-                    for host in ("codex", "claude"):
-                        if (platform == "macos-arm64" and host == "codex"):
-                            continue
-                        platform_environment = {**environment, "runner_label": PLATFORMS[platform]["runner_label"]}
-                        archives[(platform, host)] = build_package(
-                            repository, output, platform, binary, skill_binary,
-                            "a" * 40, platform_environment, host, binary_identity_for(platform))
+                    platform_environment = {**environment, "runner_label": PLATFORMS[platform]["runner_label"]}
+                    evidence = output / f"evidence-{platform}"
+                    paths = build_packages(repository, output, platform, binary, skill_binary,
+                                           "a" * 40, platform_environment, binary_identity_for(platform),
+                                           evidence=evidence)
+                    archives.update({(platform, host): path for host, path in zip(("codex", "claude"), paths)})
+                    results = {report.stem: json.loads(report.read_text(encoding="utf-8"))
+                               for report in evidence.glob("*.json")}
+                    self.assertEqual(set(results), {f"package-{kind}-{host}" for kind in ("build", "integrity")
+                                                   for host in ("codex", "claude")})
+                    for phase, result in results.items():
+                        self.assertEqual(result["phase"], phase)
+                        self.assertEqual(result["exit_code"], 0)
+                run.assert_called_once()
+            archive_path = archives[("macos-arm64", "codex")]
             self.assertEqual({path.name for path in archives.values()}, {
                 f"agent-work-kit-v1.2.3-{host}-{platform}.zip"
                 for platform in PLATFORMS for host in ("codex", "claude")
@@ -175,11 +182,11 @@ class ReleasePackageTests(unittest.TestCase):
                 incomplete = environment.copy()
                 incomplete[field] = ""
                 with self.subTest(field=field), self.assertRaises(ValueError):
-                    build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, incomplete, "codex", binary_identity_for("macos-arm64"))
+                    build_packages(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, incomplete, binary_identity_for("macos-arm64"))
             wrong_label = environment.copy()
             wrong_label["runner_label"] = "windows-latest"
             with self.assertRaises(ValueError):
-                build_package(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, wrong_label, "codex", binary_identity_for("macos-arm64"))
+                build_packages(repository, output, "macos-arm64", binary, skill_binary, "a" * 40, wrong_label, binary_identity_for("macos-arm64"))
 
 
 if __name__ == "__main__":

@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use work_model::{
     CollectionPrecondition, CollectionScope, DiscussionRef, PlanningScope, Reason, RecordId,
     RecordKind, RecordRef, RequirementScope, Resolution, ReviewedDependencies, TASK_CREATE_SCHEMA,
-    TASK_PREVIEW_APPLY_SCHEMA, TASK_PREVIEW_SAVE_SCHEMA, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA,
-    TaskDraft, TaskPlanItem, TaskPreview, TaskPreviewApplyRequest, TaskPreviewEnvelope,
-    TaskPreviewSaveRequest, TaskRecord, TaskStatus, Verdict, WorkError,
+    TASK_KEEP_SCHEMA, TASK_PREVIEW_APPLY_SCHEMA, TASK_PREVIEW_SAVE_SCHEMA, TASK_RETIRE_SCHEMA,
+    TASK_REVISE_SCHEMA, TaskDraft, TaskPlanItem, TaskPreview, TaskPreviewApplyRequest,
+    TaskPreviewEnvelope, TaskPreviewSaveRequest, TaskRecord, TaskStatus, Verdict, WorkError,
 };
 use work_operations::{
     new_task, retire_task, revise_task, validate_candidate, validate_task_graph,
@@ -180,15 +180,19 @@ fn candidate(store: &impl RecordStore, draft: TaskDraft) -> Result<TaskPlanItem,
                 candidate: retire_task(&base, request)?,
             }
         }
-        TaskDraft::Keep(task_ref) => {
-            if task_ref.kind != RecordKind::Task {
-                return Err(violation("Keep requires a TASK reference"));
-            }
-            if latest(store, RecordKind::Task, &task_ref.id)? != task_ref.version {
+        TaskDraft::Keep(request) => {
+            check_schema(&request.schema, TASK_KEEP_SCHEMA)?;
+            if latest(store, RecordKind::Task, &request.id)? != request.expected_version {
                 return Err(conflict("Keep reference is no longer current"));
             }
-            read_task(store, &task_ref.id, task_ref.version)?;
-            TaskPlanItem::Keep { task_ref }
+            read_task(store, &request.id, request.expected_version)?;
+            TaskPlanItem::Keep {
+                task_ref: RecordRef {
+                    kind: RecordKind::Task,
+                    id: request.id,
+                    version: request.expected_version,
+                },
+            }
         }
     })
 }

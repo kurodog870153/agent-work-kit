@@ -1,6 +1,101 @@
 use super::*;
 
 #[test]
+fn task_drafts_dispatch_exactly_by_schema_and_require_typed_objects() {
+    let create = r#"{"schema":"work-task-create-request","id":"task-1","specification":{"title":"Report export","goal":"Users can export the report.","discussion_refs":[{"id":"disc-1","version":1,"requirements":[],"constraints":[],"decisions":[]}],"deliverables":[{"id":"dl1","text":"Export as PDF."}],"criteria":[{"id":"c1","text":"The PDF opens.","deliverable_ids":["dl1"]}]}}"#;
+    let revise = r#"{"schema":"work-task-revise-request","id":"task-1","expected_version":1,"reason":"The user also wants CSV.","changes":{"deliverables":{"update":[{"id":"dl1","text":"Export as PDF and CSV."}]}}}"#;
+    let retire = r#"{"schema":"work-task-retire-request","id":"task-1","expected_version":1,"reason":"User cancelled delivery."}"#;
+    let keep = r#"{"schema":"work-task-keep-request","id":"task-1","expected_version":1}"#;
+    for (name, draft) in [
+        ("create", create),
+        ("revise", revise),
+        ("retire", retire),
+        ("keep", keep),
+    ] {
+        let text = format!(
+            r#"{{"schema":"work-task-preview-save-request","id":"plan-1","expected_digest":null,"drafts":[{draft}]}}"#
+        );
+        let request: TaskPreviewSaveRequest = serde_json::from_str(&text).unwrap();
+        let operation = match &request.drafts[0] {
+            TaskDraft::Create(_) => "create",
+            TaskDraft::Revise(_) => "revise",
+            TaskDraft::Retire(_) => "retire",
+            TaskDraft::Keep(_) => "keep",
+        };
+        assert_eq!(operation, name);
+        let serialized = serde_json::to_string(&request).unwrap();
+        assert!(!serialized.contains(r#""operation""#));
+        assert!(!serialized.contains(r#""request":"#));
+        assert_eq!(
+            serde_json::from_str::<TaskPreviewSaveRequest>(&serialized).unwrap(),
+            request
+        );
+    }
+
+    for invalid in [
+        r#"null"#,
+        r#"["work-task-keep-request","t1",1]"#,
+        r#"{"id":"t1","expected_version":1}"#,
+        r#"{"schema":"unknown","id":"t1","expected_version":1}"#,
+        r#"{"schema":"work-task-retire-request","id":"t1","expected_version":1}"#,
+        r#"{"schema":"work-task-keep-request","id":"t1","expected_version":1,"reason":"retire"}"#,
+        r#"{"schema":"work-task-keep-request","schema":"work-task-keep-request","id":"t1","expected_version":1}"#,
+        r#"{"schema":"work-task-keep-request","id":"t1","id":"t2","expected_version":1}"#,
+        r#"{"schema":"work-task-keep-request","id":"invalid id","expected_version":1}"#,
+        r#"{"schema":"work-task-keep-request","id":"t1","expected_version":0}"#,
+        r#"{"schema":"work-task-retire-request","id":"t1","expected_version":-1,"reason":"retire"}"#,
+        r#"{"schema":"work-task-revise-request","id":"t1","expected_version":4294967296,"reason":"revise"}"#,
+        r#"{"schema":"work-task-revise-request","id":"t1","expected_version":1,"reason":"revise","changes":[]}"#,
+        r#"{"schema":"work-task-revise-request","id":"t1","expected_version":1,"reason":"revise","changes":{"dependencies":[]}}"#,
+        r#"{"schema":"work-task-create-request","id":"t1","specification":[]}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<TaskDraft>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn task_plan_item_exposes_choices_and_variant_constraints() {
+    use contract_core::discovery::{DescriptionKind, DiscoveryIndex, DiscoverySource, ValueType};
+    use contract_core::schema::SchemaDocument;
+
+    let index = DiscoveryIndex::build(vec![DiscoverySource::new(
+        "plan-item",
+        DescriptionKind::Artifact,
+        SchemaDocument::for_type::<TaskPlanItem>().unwrap(),
+    )])
+    .unwrap();
+    let contract = index.contract("plan-item").unwrap();
+    let fields = contract.fields.as_ref().unwrap();
+    let kind = fields.iter().find(|field| field.name == "kind").unwrap();
+    assert!(kind.required);
+    assert_eq!(kind.shape.value_type, ValueType::String);
+    assert_eq!(kind.shape.choices.as_ref().unwrap().len(), 4);
+    assert_eq!(contract.constraints.len(), 4);
+    assert!(contract.constraints.iter().any(|constraint| {
+        constraint
+            .description
+            .contains(r#"When kind equals "keep""#)
+            && constraint
+                .description
+                .contains("required properties besides kind: task_ref.")
+            && constraint
+                .description
+                .contains("Other permitted properties: task_ref.")
+            && constraint.fields == ["kind", "task_ref"]
+    }));
+    assert!(
+        serde_json::from_str::<TaskPlanItem>(
+            r#"{"kind":"keep","task_ref":{"kind":"task","id":"t1","version":1}}"#
+        )
+        .is_ok()
+    );
+    assert!(serde_json::from_str::<TaskPlanItem>(r#"{"kind":"keep","task_ref":{"kind":"task","id":"t1","version":1},"expected_version":1}"#).is_err());
+}
+
+#[test]
 fn error_schema_extends_common_fields_with_work_diagnostics() {
     use contract_core::schema::{ContractSchema, StandardSchema};
 
@@ -20,51 +115,6 @@ fn error_schema_extends_common_fields_with_work_diagnostics() {
     assert!(!root.required.contains("diagnostic"));
     assert!(!root.properties.contains_key("common"));
     assert!(root.definitions.contains_key("Diagnostic"));
-}
-
-#[test]
-fn derived_catalog_contains_exactly_the_eight_approved_fields() {
-    for (kind, expected) in [
-        (
-            RecordKind::Discussion,
-            &["coverage", "overall", "requirements"][..],
-        ),
-        (
-            RecordKind::Task,
-            &["criteria", "execution_blockers", "other_changes"][..],
-        ),
-        (RecordKind::Correction, &[][..]),
-        (RecordKind::Execution, &[][..]),
-        (RecordKind::TaskAcceptance, &[][..]),
-        (RecordKind::RequirementAcceptance, &[][..]),
-    ] {
-        let fields = record_query_schema(kind).unwrap().fields().unwrap();
-        let mut derived = fields
-            .iter()
-            .filter_map(|field| field.name.strip_prefix("derived."))
-            .filter(|path| !path.contains('.'))
-            .collect::<Vec<_>>();
-        derived.sort_unstable();
-        assert_eq!(derived, expected, "{kind:?}");
-        assert_eq!(
-            fields.iter().any(|field| field.name == "derived"),
-            !expected.is_empty(),
-            "{kind:?}"
-        );
-        let query = RecordGetRequest::parse(kind, "all", "latest", "all").unwrap();
-        assert!(!query.projection.includes("derived"), "{kind:?}");
-    }
-
-    let fields = preview_query_schema().unwrap().fields().unwrap();
-    let mut derived = fields
-        .iter()
-        .filter_map(|field| field.name.strip_prefix("derived."))
-        .filter(|path| !path.contains('.'))
-        .collect::<Vec<_>>();
-    derived.sort_unstable();
-    assert_eq!(derived, ["changes", "conflict"]);
-    let query = TaskPreviewGetRequest::parse("all", "all", &[]).unwrap();
-    assert!(!query.projection.includes("derived"));
 }
 
 #[test]
@@ -97,170 +147,6 @@ fn blocker_reason_schema_matches_the_documented_wire_codes() {
 }
 
 #[test]
-fn collection_descriptions_match_declared_identity_and_last_contracts() {
-    for kind in RecordKind::ALL {
-        let fields = record_query_schema(kind).unwrap().fields().unwrap();
-        for rule in record_collection_rules(kind) {
-            let field = fields
-                .iter()
-                .find(|field| field.name == rule.path)
-                .unwrap_or_else(|| panic!("undeclared collection {} for {kind:?}", rule.path));
-            assert!(
-                field.description.contains(rule.identity),
-                "missing identity {} on {}",
-                rule.identity,
-                rule.path
-            );
-            assert!(
-                field.description.contains(if rule.ordered {
-                    "last uses stored order"
-                } else {
-                    "last is not supported"
-                }),
-                "wrong last description on {}",
-                rule.path
-            );
-        }
-    }
-}
-
-#[test]
-fn preview_selection_locates_all_four_variants_by_their_actual_identity() {
-    use contract_core::schema::SchemaDocument;
-    use contract_core::selection::CollectionContract;
-
-    let id = |value: &str| RecordId::parse(value).unwrap();
-    let candidate = |name: &str| TaskRecord {
-        schema: TASK_SCHEMA.into(),
-        id: id(name),
-        version: 1,
-        specification: TaskSpecification {
-            title: "Export".into(),
-            goal: "Export PDF".into(),
-            discussion_refs: vec![DiscussionRef {
-                id: id("D01"),
-                version: 1,
-                requirements: vec![],
-                constraints: vec![],
-                decisions: vec![],
-            }],
-            deliverables: vec![Item {
-                id: "dl1".into(),
-                text: "PDF".into(),
-            }],
-            constraints: vec![],
-            decisions: vec![],
-            dependencies: vec![],
-            criteria: vec![Criterion {
-                id: "c1".into(),
-                text: "PDF opens".into(),
-                deliverable_ids: vec!["dl1".into()],
-            }],
-        },
-        status: TaskStatus::Open,
-        revision: None,
-        retirement: None,
-    };
-    let envelope = TaskPreviewEnvelope {
-        schema: TASK_PREVIEW_FILE_SCHEMA.into(),
-        digest: "unchanged-query-snapshot".into(),
-        preview: TaskPreview {
-            id: id("P01"),
-            discussion_refs: vec![PlanningDiscussionRef {
-                id: id("D01"),
-                version: 1,
-                scope: PlanningScope::All,
-            }],
-            tasks: vec![
-                TaskPlanItem::Create {
-                    candidate: candidate("created"),
-                },
-                TaskPlanItem::Revise {
-                    expected_version: 1,
-                    candidate: candidate("revised"),
-                },
-                TaskPlanItem::Keep {
-                    task_ref: RecordRef {
-                        kind: RecordKind::Task,
-                        id: id("kept"),
-                        version: 1,
-                    },
-                },
-                TaskPlanItem::Retire {
-                    expected_version: 1,
-                    candidate: candidate("retired"),
-                },
-            ],
-            requirement_resolutions: vec![],
-            reviewed_dependencies: ReviewedDependencies {
-                records: vec![],
-                collections: vec![],
-            },
-        },
-    };
-    let schema = SchemaDocument::for_type::<TaskPreviewEnvelope>().unwrap();
-    let fields = schema.fields().unwrap();
-    for rule in TaskPreviewEnvelope::collection_rules() {
-        let description = &fields
-            .iter()
-            .find(|field| field.name == rule.path)
-            .unwrap()
-            .description;
-        assert!(description.contains(rule.identity));
-        assert!(description.contains("last is not supported"));
-    }
-    let projection = FieldProjection::parse(&schema, "preview.tasks", &[], &[]).unwrap();
-    for (selector, expected) in [
-        ("preview.tasks.candidate.id=created", vec!["created"]),
-        ("preview.tasks.candidate.id=revised", vec!["revised"]),
-        ("preview.tasks.candidate.id=retired", vec!["retired"]),
-        (
-            "preview.tasks.candidate.id=created,retired,missing",
-            vec!["created", "retired"],
-        ),
-        ("preview.tasks.task_ref.id=kept", vec!["kept"]),
-        ("preview.tasks.candidate.id=kept", vec![]),
-    ] {
-        let selections = contract_core::selection::parse(
-            &[selector.into()],
-            TaskPreviewEnvelope::collection_rules(),
-            &projection,
-        )
-        .unwrap();
-        let mut selected = envelope.clone();
-        selected.apply_selections(&selections);
-        assert_eq!(
-            selected
-                .preview
-                .tasks
-                .iter()
-                .map(|item| item.id().as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
-        assert_eq!(selected.digest, envelope.digest);
-    }
-    for selectors in [
-        vec!["preview.tasks=last"],
-        vec!["preview.tasks.id=created"],
-        vec![
-            "preview.tasks.candidate.id=created",
-            "preview.tasks.task_ref.id=kept",
-        ],
-    ] {
-        assert!(
-            contract_core::selection::parse(
-                &selectors.into_iter().map(str::to_owned).collect::<Vec<_>>(),
-                TaskPreviewEnvelope::collection_rules(),
-                &projection
-            )
-            .is_err()
-        );
-    }
-    assert_eq!(envelope.preview.tasks.len(), 4);
-}
-
-#[test]
 fn identifiers_are_restricted_to_stable_characters() {
     assert!(RecordId::parse("task-01").is_ok());
     assert_eq!(RecordId::parse(""), Err(ModelError::EmptyId));
@@ -273,19 +159,8 @@ fn identifiers_are_restricted_to_stable_characters() {
 }
 
 #[test]
-fn preview_query_discovery_and_changed_fields_match_the_stored_contract() {
+fn preview_query_rejects_invalid_roots_and_preserves_business_field_paths() {
     use contract_core::schema::SchemaDocument;
-    use contract_core::selection::CollectionContract;
-    let fields = preview_query_schema().unwrap().fields().unwrap();
-    for rule in TaskPreviewQueryRecord::collection_rules() {
-        let field = fields.iter().find(|field| field.name == rule.path).unwrap();
-        assert!(field.description.contains(rule.identity), "{}", rule.path);
-        assert!(
-            field.description.contains("last is not supported"),
-            "{}",
-            rule.path
-        );
-    }
     let stored = SchemaDocument::for_type::<TaskRecord>()
         .unwrap()
         .fields()
@@ -302,26 +177,15 @@ fn preview_query_discovery_and_changed_fields_match_the_stored_contract() {
         };
         assert!(stored.iter().any(|field| &field.name == path), "{path}");
     }
-    for (ids, projection, selectors) in [
-        ("all,a", "all", vec![]),
-        ("a", "all,derived", vec![]),
-        ("a", "version", vec![]),
-        ("a", "derived.consistent", vec![]),
-        (
-            "a",
-            "derived.changes",
-            vec!["derived.changes=last".to_owned()],
-        ),
-        (
-            "a",
-            "preview.tasks",
-            vec![
-                "preview.tasks.candidate.id=t".to_owned(),
-                "preview.tasks.task_ref.id=t".to_owned(),
-            ],
-        ),
+
+    for (ids, fields) in [
+        ("all,a", "all"),
+        ("a", "all,derived"),
+        ("a", "version"),
+        ("a", "derived.changes"),
+        ("a", "preview.tasks"),
     ] {
-        assert!(TaskPreviewGetRequest::parse(ids, projection, &selectors).is_err());
+        assert!(TaskPreviewGetRequest::parse(ids, fields).is_err());
     }
 }
 

@@ -2,17 +2,14 @@
 
 use work_feature::RecordStore;
 use work_model::{
-    CORRECTION_PREVIEW_RESPONSE, CorrectionApplyRequest, CorrectionDraftRequest,
-    CorrectionPreviewData, DiscussionCreateRequest, DiscussionRoundRequest, ExecutionRecordRequest,
-    RecordRef, RequirementAcceptanceRecordRequest, STATUS_RESPONSE, StatusData,
-    TASK_PREVIEW_APPLY_RESPONSE, TASK_PREVIEW_SAVE_RESPONSE, TaskAcceptanceRecordRequest,
-    TaskCompleteRequest, TaskPreviewApplyData, TaskPreviewApplyRequest, TaskPreviewSaveData,
-    TaskPreviewSaveRequest, WRITE_RESPONSE, WorkError, WriteData,
+    CorrectionApplyRequest, CorrectionDraftRequest, CorrectionPreviewData, DiscussionCreateRequest,
+    DiscussionRoundRequest, ExecutionRecordRequest, RecordRef, RequirementAcceptanceRecordRequest,
+    StatusData, TaskAcceptanceRecordRequest, TaskCompleteRequest, TaskPreviewApplyData,
+    TaskPreviewApplyRequest, TaskPreviewSaveData, TaskPreviewSaveRequest, WorkError, WriteData,
 };
 
 fn written(reference: RecordRef) -> WriteData {
     WriteData {
-        schema: WRITE_RESPONSE,
         kind: reference.kind,
         id: reference.id,
         version: reference.version,
@@ -35,8 +32,7 @@ pub fn discussion_round(
 
 pub fn status(store: &impl RecordStore) -> Result<StatusData, WorkError> {
     Ok(StatusData {
-        schema: STATUS_RESPONSE,
-        records: work_feature::status(store)?,
+        statistics: work_feature::status(store)?,
     })
 }
 
@@ -46,7 +42,6 @@ pub fn correction_preview(
 ) -> Result<CorrectionPreviewData, WorkError> {
     let (candidate, reviewed_target_version) = work_feature::correction_preview(store, draft)?;
     Ok(CorrectionPreviewData {
-        schema: CORRECTION_PREVIEW_RESPONSE,
         candidate,
         reviewed_target_version,
     })
@@ -64,7 +59,6 @@ pub fn task_preview_save(
     request: TaskPreviewSaveRequest,
 ) -> Result<TaskPreviewSaveData, WorkError> {
     Ok(TaskPreviewSaveData {
-        schema: TASK_PREVIEW_SAVE_RESPONSE,
         envelope: work_feature::task_preview_save(store, request)?,
     })
 }
@@ -74,7 +68,6 @@ pub fn task_preview_apply(
     request: TaskPreviewApplyRequest,
 ) -> Result<TaskPreviewApplyData, WorkError> {
     Ok(TaskPreviewApplyData {
-        schema: TASK_PREVIEW_APPLY_RESPONSE,
         records: work_feature::task_preview_apply(store, request)?,
     })
 }

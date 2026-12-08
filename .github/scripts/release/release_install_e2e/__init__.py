@@ -1,0 +1,1 @@
+"""Native release installation validation."""

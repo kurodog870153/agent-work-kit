@@ -10,18 +10,16 @@ use serde::{Deserialize, Serialize};
 pub use contract_core::schema::ErrorFields;
 
 mod description;
-mod example;
 mod request;
 mod response;
 
 pub use description::{
-    DISCOVER_RESPONSE, DOMAIN, RESOLVE_REQUEST, RESOLVE_RESPONSE, SWITCH_RESPONSE,
-    VALIDATE_RESPONSE, contract_records,
+    DISCOVER_RESPONSE, DOMAIN, ERROR_RESPONSE, RESOLVE_REQUEST, RESOLVE_RESPONSE, SWITCH_RESPONSE,
+    VALIDATE_RESPONSE,
 };
-pub use example::contract_examples;
 pub use request::{ReferenceDto, RequestDto, SelectionDto};
 pub use response::{
-    ChildData, DiscoverData, Envelope, ErrorData, ResolveData, SourceData, SwitchData, ValidateData,
+    ChildData, DiscoverData, ErrorData, ResolveData, SourceData, SwitchData, ValidateData,
 };
 
 /// Declared strength of a normative instruction.

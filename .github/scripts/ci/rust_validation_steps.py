@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 
 
-def run_checked(*command):
-    subprocess.run(command, check=True)
+def run_checked(*command, **options):
+    subprocess.run(command, check=True, **options)
 
 
 def set_up_toolchain():
@@ -84,7 +84,8 @@ def simulate_host():
     run_checked(
         sys.executable,
         "-B",
-        "../.github/scripts/release/host_simulation.py",
+        "-m",
+        "host_simulation",
         "--work",
         f"target/release/work{suffix}",
         "--skill",
@@ -93,6 +94,7 @@ def simulate_host():
         "../skills",
         "--evidence",
         ".ci-results/binary-host-simulation.json",
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "release")},
     )
     if binary_hashes("target/release", platform) != before:
         raise ValueError("binaries changed during Host simulation")

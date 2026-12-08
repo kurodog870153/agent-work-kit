@@ -25,7 +25,8 @@ def simulation_payload(mode, hashes=None, attempt=1):
                 "entry_paths_from_non_install_cwd": True, "binary_sha256": hashes,
                 "producer_attempt": str(attempt)}
     result = dict.fromkeys(REQUIRED_EVIDENCE, True)
-    result.update(host_capability_scenarios=scenarios,
+    result.update(work_commands=1, skill_commands=1,
+                  host_capability_scenarios=scenarios,
                   host_record_repair={"status": "passed", "observed_cli": ["work status: exit 0"],
                                       "assertions": ["verified"]})
     return result

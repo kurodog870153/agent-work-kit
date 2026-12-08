@@ -1,75 +1,59 @@
 //! Schema-validated field projection directly over typed Serde models.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use serde::ser::{self, SerializeMap, SerializeSeq, SerializeStruct};
+use serde::ser::{self, SerializeMap, SerializeStruct};
 use serde::{Serialize, Serializer};
 
 use crate::schema::SchemaDocument;
 use crate::{ContractError, ContractResult};
 
-/// A validated tree of requested field paths, containing no record values.
+/// Validated root fields to serialize from a typed record.
 #[derive(Debug, Clone, Default)]
 pub struct FieldProjection {
-    complete: bool,
-    children: BTreeMap<String, FieldProjection>,
+    fields: BTreeSet<String>,
 }
 
 impl FieldProjection {
-    /// Validate all requested paths before any records are serialized.
-    /// Domains supply fixed identity fields and any namespace excluded by all.
-    pub fn parse(
+    /// Select direct object properties without inspecting their child schemas.
+    pub fn parse_root(
         schema: &SchemaDocument,
         fields: &str,
         fixed: &[&str],
         excluded_from_all: &[&str],
     ) -> ContractResult<Self> {
-        let discovered = schema.fields()?;
-        let available: BTreeSet<_> = discovered.iter().map(|field| field.name.as_str()).collect();
+        let crate::schema::StandardSchema::Object(root) = schema.keywords() else {
+            return Err(ContractError::new(
+                "invalid_schema",
+                "Expected an object schema.",
+            ));
+        };
         let requested = comma_values(fields)?;
-        let mut projection = Self::default();
-        let paths: Vec<_> = if requested == ["all"] {
-            available
-                .iter()
-                .copied()
-                .filter(|path| !path.contains('.') && !excluded_from_all.contains(path))
+        let names: Vec<_> = if requested == ["all"] {
+            root.properties
+                .keys()
+                .map(String::as_str)
+                .filter(|name| !excluded_from_all.contains(name))
                 .collect()
         } else {
             requested.iter().map(String::as_str).collect()
         };
-        for path in paths.into_iter().chain(fixed.iter().copied()) {
-            if !valid_path(path) || !available.contains(path) {
+        let mut projection = Self::default();
+        for name in names.into_iter().chain(fixed.iter().copied()) {
+            if !root.properties.contains_key(name) {
                 return Err(ContractError::new(
                     "invalid_field",
-                    "Unknown or invalid field path.",
+                    "Unknown or invalid root field.",
                 ));
             }
-            projection.insert(path);
+            projection.fields.insert(name.to_owned());
         }
         Ok(projection)
     }
 
-    fn insert(&mut self, path: &str) {
-        let mut node = self;
-        for segment in path.split('.') {
-            node = node.children.entry(segment.to_owned()).or_default();
-        }
-        node.complete = true;
-    }
-
-    /// Whether a field or one of its descendants is requested.
-    pub fn includes(&self, path: &str) -> bool {
-        let mut node = self;
-        for segment in path.split('.') {
-            if node.complete {
-                return true;
-            }
-            let Some(child) = node.children.get(segment) else {
-                return false;
-            };
-            node = child;
-        }
-        node.complete || !node.children.is_empty()
+    /// Whether the given root field was requested.
+    pub fn includes(&self, field: &str) -> bool {
+        self.fields.contains(field)
     }
 
     pub fn project<'a, T: Serialize + ?Sized>(&'a self, value: &'a T) -> Projected<'a, T> {
@@ -101,16 +85,6 @@ pub fn comma_values(input: &str) -> ContractResult<Vec<String>> {
     Ok(values.into_iter().collect())
 }
 
-pub(crate) fn valid_path(path: &str) -> bool {
-    path.split('.').all(|segment| {
-        let mut chars = segment.chars();
-        chars
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
-}
-
 /// Borrowed projection of a model; serialization never constructs a JSON tree.
 pub struct Projected<'a, T: ?Sized> {
     value: &'a T,
@@ -119,14 +93,10 @@ pub struct Projected<'a, T: ?Sized> {
 
 impl<T: Serialize + ?Sized> Serialize for Projected<'_, T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.projection.complete {
-            self.value.serialize(serializer)
-        } else {
-            self.value.serialize(Projector {
-                inner: serializer,
-                projection: self.projection,
-            })
-        }
+        self.value.serialize(Projector {
+            inner: serializer,
+            projection: self.projection,
+        })
     }
 }
 
@@ -141,11 +111,6 @@ struct ObjectProjection<'a, S> {
     pending_key: Option<String>,
 }
 
-struct SequenceProjection<'a, S> {
-    inner: S,
-    projection: &'a FieldProjection,
-}
-
 macro_rules! scalar {
     ($($method:ident($ty:ty)),* $(,)?) => {
         $(fn $method(self, value: $ty) -> Result<Self::Ok, Self::Error> {
@@ -157,7 +122,7 @@ macro_rules! scalar {
 impl<'a, S: Serializer> Serializer for Projector<'a, S> {
     type Ok = S::Ok;
     type Error = S::Error;
-    type SerializeSeq = SequenceProjection<'a, S::SerializeSeq>;
+    type SerializeSeq = ser::Impossible<S::Ok, S::Error>;
     type SerializeTuple = ser::Impossible<S::Ok, S::Error>;
     type SerializeTupleStruct = ser::Impossible<S::Ok, S::Error>;
     type SerializeTupleVariant = ser::Impossible<S::Ok, S::Error>;
@@ -216,21 +181,20 @@ impl<'a, S: Serializer> Serializer for Projector<'a, S> {
         self,
         _name: &'static str,
         _index: u32,
-        variant: &'static str,
-        value: &T,
+        _variant: &'static str,
+        _value: &T,
     ) -> Result<Self::Ok, Self::Error> {
-        let mut map = self.inner.serialize_map(None)?;
-        if let Some(projection) = self.projection.children.get(variant) {
-            map.serialize_entry(variant, &projection.project(value))?;
-        }
-        map.end()
+        Err(ser::Error::custom(
+            "Expected an object for root field projection.",
+        ))
     }
-    fn serialize_seq(self, length: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        Ok(SequenceProjection {
-            inner: self.inner.serialize_seq(length)?,
-            projection: self.projection,
-        })
+
+    fn serialize_seq(self, _length: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        Err(ser::Error::custom(
+            "Expected an object for root field projection.",
+        ))
     }
+
     fn serialize_map(self, _length: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
         Ok(ObjectProjection {
             inner: self.inner.serialize_map(None)?,
@@ -246,7 +210,7 @@ impl<'a, S: Serializer> Serializer for Projector<'a, S> {
         Ok(ObjectProjection {
             inner: self
                 .inner
-                .serialize_struct(name, self.projection.children.len())?,
+                .serialize_struct(name, self.projection.fields.len())?,
             projection: self.projection,
             pending_key: None,
         })
@@ -297,9 +261,8 @@ impl<S: SerializeStruct> SerializeStruct for ObjectProjection<'_, S> {
         key: &'static str,
         value: &T,
     ) -> Result<(), S::Error> {
-        if let Some(projection) = self.projection.children.get(key) {
-            self.inner
-                .serialize_field(key, &projection.project(value))?;
+        if self.projection.includes(key) {
+            self.inner.serialize_field(key, value)?;
         }
         Ok(())
     }
@@ -325,25 +288,10 @@ impl<S: SerializeMap> SerializeMap for ObjectProjection<'_, S> {
             .pending_key
             .take()
             .ok_or_else(|| ser::Error::custom("Missing object key."))?;
-        if let Some(projection) = self.projection.children.get(&key) {
-            self.inner
-                .serialize_entry(&key, &projection.project(value))?;
+        if self.projection.includes(&key) {
+            self.inner.serialize_entry(&key, value)?;
         }
         Ok(())
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.inner.end()
-    }
-}
-
-impl<S: SerializeSeq> SerializeSeq for SequenceProjection<'_, S> {
-    type Ok = S::Ok;
-    type Error = S::Error;
-
-    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), S::Error> {
-        self.inner
-            .serialize_element(&self.projection.project(value))
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {

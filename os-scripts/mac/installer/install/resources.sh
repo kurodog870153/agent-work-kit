@@ -25,8 +25,8 @@ installer_render_entry() {
         case "$line" in
             '- Shared Bootstrap: {{SHARED_BOOTSTRAP}}') key=shared; value="$installer_skills_dir/shared/bootstrap.md" ;;
             '- Skill Root: {{SKILL_ROOT}}') key=root; value="$installer_skills_dir/$name/instructions/instructions.md" ;;
-            '- Work CLI: {{WORK_CLI}}') [[ "$name" == work ]] || return 1; key=work; value="$installer_cli_dir/bin/work" ;;
-            '- Skill CLI: {{SKILL_CLI}}') key=skill; value="$installer_cli_dir/bin/skill" ;;
+            '- Work CLI: {{WORK_CLI}}') [[ "$name" == work ]] || return 1; key=work; value="$installer_install_dir/bin/work" ;;
+            '- Skill CLI: {{SKILL_CLI}}') key=skill; value="$installer_install_dir/bin/skill" ;;
             '- Skill CLI --install: {{SKILL_INSTALL}}') key=install; value="$installer_skills_dir" ;;
             '- Installation State: {{INSTALL_STATE}}') key=state; value="$installer_install_dir/install-state.json" ;;
             *'{{'*|*'}}'*) return 1 ;;
@@ -75,7 +75,7 @@ installer_verify_installation() {
     local name
     installer_manifest_matches "$installer_install_dir" "${installer_new_files[@]}" || return 1
     for name in work skill; do
-        "$installer_cli_dir/bin/$name" --help >/dev/null 2>&1 || return 1
+        "$installer_install_dir/bin/$name" --help >/dev/null 2>&1 || return 1
     done
     if [[ -n "$installer_global_dir" ]]; then
         [[ -f "$installer_global_target" && ! -L "$installer_global_target" &&

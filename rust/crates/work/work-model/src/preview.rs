@@ -8,13 +8,18 @@ pub const TASK_PREVIEW_FILE_SCHEMA: &str = "work-task-preview-file-v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+/// Scope of discussion requirements included in the plan.
 pub enum PlanningScope {
     All,
-    Requirements { requirement_ids: Vec<String> },
+    Requirements {
+        /// Explicit requirements included in the planning scope.
+        requirement_ids: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Exact discussion version and requirement scope used for planning.
 pub struct PlanningDiscussionRef {
     /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
@@ -26,47 +31,67 @@ pub struct PlanningDiscussionRef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+/// Planning outcome used to account for one requirement.
 pub enum Resolution {
-    AlreadySatisfied { acceptance_ref: RecordRef },
-    Deferred { decision_id: String },
+    AlreadySatisfied {
+        acceptance_ref: RecordRef,
+    },
+    Deferred {
+        /// Discussion decision justifying deferral of this requirement.
+        decision_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Planning disposition of one requirement in a pinned discussion.
 pub struct RequirementResolution {
     pub discussion_ref: RecordRef,
+    /// Identifier of the requirement being resolved.
     pub requirement_id: String,
+    /// Whether the plan covers the requirement or defers it by decision.
     pub resolution: Resolution,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+/// A canonical TASK candidate or a reference to retain in the reviewed plan.
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TaskPlanItem {
     Create {
+        /// Complete TASK record proposed for publication.
         candidate: TaskRecord,
     },
     Revise {
+        /// Exact current TASK version reviewed before approval.
         expected_version: u32,
+        /// Complete TASK record proposed for publication.
         candidate: TaskRecord,
     },
     Keep {
+        /// Exact version of the existing TASK to retain.
         task_ref: RecordRef,
     },
     Retire {
+        /// Exact current TASK version reviewed before approval.
         expected_version: u32,
+        /// Complete TASK record proposed for publication.
         candidate: TaskRecord,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Exact record versions and collections reviewed for the candidate.
 pub struct ReviewedDependencies {
+    /// Reviewed record versions or known absence required during publication.
     pub records: Vec<Precondition>,
+    /// Reviewed collection snapshots required during publication.
     pub collections: Vec<CollectionPrecondition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Canonical task plan candidate awaiting independent approval.
 pub struct TaskPreview {
     /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
@@ -75,17 +100,22 @@ pub struct TaskPreview {
     /// Select Create/Revise/Retire by candidate.id or Keep by task_ref.id;
     /// last is not supported. Only one identity selector is allowed for tasks.
     pub tasks: Vec<TaskPlanItem>,
+    /// Planning disposition of the requirements in scope.
     pub requirement_resolutions: Vec<RequirementResolution>,
+    /// Actual state read while generating the plan.
     pub reviewed_dependencies: ReviewedDependencies,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Persisted preview and digest covering its canonical candidate.
 pub struct TaskPreviewEnvelope {
     #[schemars(schema_with = "crate::description::schema_task_preview_envelope")]
     /// Current contract identifier; use the declared constant.
     pub schema: String,
+    /// Approval digest binding review to this exact preview.
     pub digest: String,
+    /// Canonical candidate to inspect before requesting approval.
     pub preview: TaskPreview,
 }
 
@@ -96,12 +126,16 @@ pub const TASK_PREVIEW_APPLY_RESPONSE: &str = "work-task-preview-apply-response"
 #[serde(deny_unknown_fields)]
 pub struct TaskPreviewSaveRequest {
     #[schemars(schema_with = "crate::description::schema_task_preview_save_request")]
+    /// Required identifier for the preview save request.
     pub schema: String,
     pub id: RecordId,
     #[serde(default)]
+    /// Pinned discussions and requirement scopes used for the plan.
     pub discussion_refs: Vec<PlanningDiscussionRef>,
+    /// Typed task operations to evaluate and save as a candidate.
     pub drafts: Vec<TaskDraft>,
     #[serde(default)]
+    /// Planning dispositions for the scoped requirements.
     pub requirement_resolutions: Vec<RequirementResolution>,
     /// Exact prior Preview digest, or null for expected absence. Not approval.
     pub expected_digest: Option<String>,
@@ -109,6 +143,7 @@ pub struct TaskPreviewSaveRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Publish a saved task preview after exact-digest approval.
 pub struct TaskPreviewApplyRequest {
     #[schemars(schema_with = "crate::description::schema_task_preview_apply_request")]
     /// Current contract identifier; use the declared constant.
@@ -120,17 +155,16 @@ pub struct TaskPreviewApplyRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+/// Saved canonical preview ready for review and independent approval.
 pub struct TaskPreviewSaveData {
-    #[schemars(schema_with = "crate::description::schema_task_preview_save_data")]
-    pub schema: &'static str,
+    /// Persisted preview and its exact approval digest.
     pub envelope: TaskPreviewEnvelope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+/// Records published by applying the independently approved preview.
 pub struct TaskPreviewApplyData {
-    #[schemars(schema_with = "crate::description::schema_task_preview_apply_data")]
-    /// Current contract identifier; use the declared constant.
-    pub schema: &'static str,
+    /// Exact versions that the operation published or verified.
     pub records: Vec<RecordRef>,
 }
 

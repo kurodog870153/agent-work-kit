@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ci"))
 from rust_validation_evidence import PLATFORMS, HOSTS, REQUIRED_EVIDENCE, validate_evidence
 from rust_validation_steps import TARGETS, binary_hashes
 from package_validation_results import CROSS_VOLUME_SKIP_REASON
-from host_simulation import required_scenario_names
+from host_simulation.simulation import required_scenario_names
 COMMIT = "a" * 40
 
 
@@ -50,7 +50,7 @@ class RustValidationEvidenceTests(unittest.TestCase):
                 (self.binaries[platform] / (name + suffix)).write_bytes(name.encode())
             hashes = binary_hashes(self.binaries[platform], platform)
             simulation = {key: True for key in REQUIRED_EVIDENCE}
-            simulation.update(independent_skills=["work", "tooling"], work_contracts=1, skill_contracts=1, on_demand_sources=1, discussion_versions=1, host_capability_scenarios=scenarios("binary"),
+            simulation.update(independent_skills=["work", "tooling"], work_commands=1, skill_commands=1, on_demand_sources=1, discussion_versions=1, host_capability_scenarios=scenarios("binary"),
                               host_record_repair={"status": "passed", "observed_cli": ["work record validate: exit 0"],
                                                   "assertions": ["bytes unchanged"]})
             producer = {"platform": platform, "target": TARGETS[platform], "commit": COMMIT,

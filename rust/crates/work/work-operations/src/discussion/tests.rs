@@ -75,7 +75,8 @@ fn item(id: &str, text: &str) -> Item {
 fn evidence(target: StateTarget) -> RoundEvidence {
     RoundEvidence {
         target,
-        confirmed_by: vec![EvidenceRef::Request {
+        confirmed_by: vec![work_model::EvidenceRef {
+            kind: work_model::EvidenceKind::Request,
             id: "input".to_owned(),
         }],
     }
@@ -285,7 +286,8 @@ fn external_information_cannot_be_claimed_as_user_request_evidence() {
     request.changes.goal = Some("deliver".to_owned());
     request.round_evidence.push(RoundEvidence {
         target: StateTarget::Goal,
-        confirmed_by: vec![EvidenceRef::Request {
+        confirmed_by: vec![work_model::EvidenceRef {
+            kind: work_model::EvidenceKind::Request,
             id: "external-file".to_owned(),
         }],
     });

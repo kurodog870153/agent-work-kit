@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use work_model::{
     Answer, DISCUSSION_SCHEMA, DiscussionCreateRequest, DiscussionRecord, DiscussionRoundRequest,
-    DiscussionStatus, EvidenceRef, ItemChanges, Pending, Question, Reason, RequiredText,
+    DiscussionStatus, EvidenceKind, ItemChanges, Pending, Question, Reason, RequiredText,
     RoundEvidence, StateTarget, WorkError,
 };
 
@@ -163,12 +163,12 @@ pub(crate) fn check_evidence(
         }
         let mut refs = BTreeSet::new();
         for reference in &entry.confirmed_by {
-            let exists = match reference {
-                EvidenceRef::Request { id } => record.requests.iter().any(|item| &item.id == id),
-                EvidenceRef::Answer { id } => record
+            let exists = match reference.kind {
+                EvidenceKind::Request => record.requests.iter().any(|item| item.id == reference.id),
+                EvidenceKind::Answer => record
                     .questions
                     .iter()
-                    .any(|question| &question.id == id && question.answer.is_some()),
+                    .any(|question| question.id == reference.id && question.answer.is_some()),
             };
             if !exists || !refs.insert(reference) {
                 return Err(violation("invalid or duplicate confirmation reference"));

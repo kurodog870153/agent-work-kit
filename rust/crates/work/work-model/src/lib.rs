@@ -9,12 +9,10 @@ use serde::{Deserialize, Serialize};
 mod derived;
 mod description;
 mod error;
-mod example;
 mod preview;
 mod preview_query;
 pub use preview_query::*;
 mod query;
-mod query_selection;
 mod record;
 mod repair;
 mod request;
@@ -25,13 +23,11 @@ mod task;
 
 pub use derived::*;
 pub use query::*;
-pub use query_selection::{record_collection_rules, select_query_record};
 pub use repair::*;
-pub use stored_record::StoredRecord;
+pub use stored_record::{StoredRecord, StoredRecordSchema};
 
-pub use description::{DOMAIN, contract_records};
+pub use description::{DOMAIN, ERROR_RESPONSE, artifact_and_draft_contracts};
 pub use error::{Reason, WorkError};
-pub use example::contract_examples;
 pub use preview::{
     PlanningDiscussionRef, PlanningScope, RequirementResolution, Resolution, ReviewedDependencies,
     TASK_PREVIEW_APPLY_RESPONSE, TASK_PREVIEW_FILE_SCHEMA, TaskPlanItem, TaskPreview,
@@ -40,9 +36,9 @@ pub use preview::{
 };
 pub use record::{
     Answer, CORRECTION_SCHEMA, CollectionPrecondition, CollectionScope, CorrectionRecord,
-    CurrentState, DISCUSSION_SCHEMA, Decision, DiscussionRecord, DiscussionStatus, EvidenceRef,
-    Item, Pending, Precondition, Question, QuestionOption, RecordKind, RecordRef, RequirementInput,
-    RoundEvidence, StateTarget,
+    CurrentState, DISCUSSION_SCHEMA, Decision, DiscussionRecord, DiscussionStatus, EvidenceKind,
+    EvidenceRef, Item, Pending, Precondition, Question, QuestionOption, RecordKind, RecordRef,
+    RequirementInput, RoundEvidence, StateTarget,
 };
 pub use request::{
     APPLY_REQUEST_SCHEMA, AnswerRequest, CorrectionApplyRequest, CorrectionDraftRequest,
@@ -50,8 +46,8 @@ pub use request::{
     DiscussionCreateRequest, DiscussionRoundRequest, ItemChanges, NewPending, StateChanges,
 };
 pub use response::{
-    CORRECTION_PREVIEW_RESPONSE, CorrectionPreviewData, Envelope, ErrorData, STATUS_RESPONSE,
-    StatusData, WRITE_RESPONSE, WriteData,
+    CORRECTION_PREVIEW_RESPONSE, CorrectionPreviewData, CountedRecordStatistics, ErrorData,
+    STATUS_RESPONSE, StatusCount, StatusData, WRITE_RESPONSE, WorkStatistics, WriteData,
 };
 pub use task::{
     AcceptanceStatus, Attempt, AttemptInput, AttemptResult, ConclusionInput, Criterion,
@@ -60,11 +56,11 @@ pub use task::{
     ReferenceChanges, RequirementAcceptanceRecord, RequirementAcceptanceRecordRequest,
     RequirementConclusion, RequirementImpact, RequirementScope, RequirementState, Retirement,
     Revision, TASK_ACCEPTANCE_RECORD_SCHEMA, TASK_ACCEPTANCE_SCHEMA, TASK_COMPLETE_SCHEMA,
-    TASK_CREATE_SCHEMA, TASK_PREVIEW_APPLY_SCHEMA, TASK_PREVIEW_SAVE_RESPONSE,
+    TASK_CREATE_SCHEMA, TASK_KEEP_SCHEMA, TASK_PREVIEW_APPLY_SCHEMA, TASK_PREVIEW_SAVE_RESPONSE,
     TASK_PREVIEW_SAVE_SCHEMA, TASK_RETIRE_SCHEMA, TASK_REVISE_SCHEMA, TASK_SCHEMA,
     TaskAcceptanceRecord, TaskAcceptanceRecordRequest, TaskChanges, TaskCompleteRequest,
-    TaskConclusion, TaskCreateRequest, TaskDraft, TaskRecord, TaskRetireRequest, TaskReviseRequest,
-    TaskSpecification, TaskStatus, Verdict,
+    TaskConclusion, TaskCreateRequest, TaskDraft, TaskKeepRequest, TaskRecord, TaskRetireRequest,
+    TaskReviseRequest, TaskSpecification, TaskStatus, Verdict,
 };
 
 /// Stored form of one published version: the record and the integrity digest
@@ -73,7 +69,9 @@ pub use task::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEnvelope<T> {
+    /// SHA-256 integrity digest of the canonical formal record.
     pub digest: String,
+    /// Formal record bound to this integrity digest.
     pub record: T,
 }
 
@@ -165,6 +163,7 @@ impl RequiredText {
 pub struct Origin {
     pub source: OriginSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Reference identifying the declared origin, when available.
     pub reference: Option<String>,
 }
 

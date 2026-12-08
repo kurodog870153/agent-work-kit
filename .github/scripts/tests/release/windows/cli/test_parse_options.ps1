@@ -28,16 +28,19 @@ Assert-True ((Parse-InstallerCli -Tokens @('--help')).Action -eq 'help') 'help a
 Assert-True ((Parse-InstallerCli -Tokens @('-h')).Action -eq 'help') 'short help action'
 $unicodeDirectory = ([string]::Concat([char]0x76EE, [char]0x9304)) + ' ' +
     ([string]::Concat([char]0x6709, [char]0x7A7A, [char]0x767D)) + ' !&'
-$parsed = Parse-InstallerCli -Tokens @('--host', 'claude', '--global-instructions', 'yes', '--install-dir', $unicodeDirectory, '--instructions-dir', $unicodeDirectory, '--non-interactive', '--dry-run', '--verbose')
-Assert-True ($parsed.InstallDir -eq $unicodeDirectory -and $parsed.InstructionsDir -eq $unicodeDirectory) 'path boundary'
+$parsed = Parse-InstallerCli -Tokens @('--host', 'claude', '--global-instructions', 'yes', '--base-dir', $unicodeDirectory, '--instructions-dir', $unicodeDirectory, '--non-interactive', '--dry-run', '--verbose')
+Assert-True ($parsed.BaseDir -eq $unicodeDirectory -and $parsed.InstructionsDir -eq $unicodeDirectory) 'path boundary'
 Assert-True ($parsed.NonInteractive -and $parsed.DryRun -and $parsed.Verbose) 'boolean options'
 Assert-True ($parsed.InstallerHost -ceq 'claude' -and $parsed.GlobalInstructions) 'Host and global override'
 Assert-True ((Parse-InstallerCli -Tokens @('--host', 'codex', '--global-instructions', 'no')).GlobalInstructions -eq $false) 'global off'
 
 Assert-Invalid 'Duplicate option --help' @('--help', '-h')
 Assert-Invalid 'Missing value for --instructions-dir' @('--instructions-dir', '--dry-run')
-Assert-Invalid 'Missing value for --install-dir' @('--install-dir')
-Assert-Invalid 'Missing value for --install-dir' @('--install-dir', '')
+Assert-Invalid 'Missing value for --base-dir' @('--base-dir')
+Assert-Invalid 'Missing value for --base-dir' @('--base-dir', '')
+Assert-Invalid 'Duplicate option --base-dir' @('--base-dir', 'one', '--base-dir', 'two')
+Assert-Invalid 'Unknown option --install-dir' @('--install-dir', 'legacy')
+Assert-Invalid 'Unknown option --skills-dir' @('--skills-dir', 'legacy')
 Assert-Invalid 'Unknown option --global-agent' @('--global-agent', '--no-global-agent')
 Assert-Invalid 'Duplicate option --global-instructions' @('--global-instructions', 'yes', '--global-instructions', 'no')
 Assert-Invalid 'Missing value for --instructions-dir' @('--instructions-dir')

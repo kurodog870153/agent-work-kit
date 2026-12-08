@@ -10,10 +10,11 @@ import subprocess
 import sys
 import tempfile
 import threading
-import zipfile
 from pathlib import Path
 
-from release_install_e2e import HostLayout, assert_installation, assert_installed_resolution, verify_readme_download
+from release_install_e2e.layout import HostLayout
+from release_install_e2e.package import verify_readme_download
+from release_install_e2e.verification import assert_installation, assert_installed_resolution
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests/release/common"))
 from downloader_server import build_test_downloaders
 
@@ -22,37 +23,25 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def log_request(self, code="-", size="-"):
+        self.server.requests.append((self.command, self.path, code))
 
-def exercise_public_crash(entry, home, environment, platform, info, install_dir):
+
+def exercise_public_crash(invoke, layout, info):
     """An interrupted public install leaves a recoverable transaction; the next run restores service."""
-    options = ["--host", info["host"], "--non-interactive", "--global-instructions", "no", "--install-dir", str(install_dir)]
-    command = (["cmd.exe", "/D", "/C", str(entry)] if platform == "windows-x64-msvc"
-               else ["/bin/bash", str(entry)]) + options
-
-    def invoke(**extra):
-        return subprocess.run(command, cwd=home, env={**environment, **extra}, stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=180)
-
-    initial = invoke()
-    if initial.returncode:
-        raise AssertionError(f"public entry initial install failed: {initial.stdout!r}, {initial.stderr!r}")
-    suffix = ".exe" if platform == "windows-x64-msvc" else ""
-    binary = install_dir / "bin" / f"work{suffix}"
-    layout = HostLayout(home, info["host"], platform, install_dir=install_dir)
-    assert_installation(layout, info, global_instructions=False)
     before = layout.snapshot()
     interrupted = invoke(INSTALLER_TEST_CRASH="verify")
-    if interrupted.returncode == 0:
-        raise AssertionError("public entry did not stop at the injected interruption")
+    if interrupted.returncode != 97 or not (layout.install / ".agent-work-kit-txn").is_dir():
+        raise AssertionError(f"public entry did not leave a transaction at the verify interruption: {interrupted!r}")
     restarted = invoke()
     if restarted.returncode:
         raise AssertionError(f"public entry recovery failed: {restarted.stdout!r}, {restarted.stderr!r}")
     after = layout.snapshot()
-    assert_installation(layout, info, global_instructions=False)
-    state = json.loads((install_dir / "install-state.json").read_text(encoding="utf-8"))
-    if after != before or state["status"] != "installed" or state["version"] != info["version"] or any(install_dir.glob(".agent-work-kit-txn*")):
+    assert_installation(layout, info, global_instructions=True)
+    state = json.loads(layout.state.read_text(encoding="utf-8"))
+    if after != before or state["status"] != "installed" or state["version"] != info["version"] or any(layout.install.glob(".agent-work-kit-txn*")):
         raise AssertionError("public entry recovery did not restore the installed resources")
-    subprocess.run([str(binary), "--help"], check=True, capture_output=True, timeout=30)
+    subprocess.run([str(layout.work), "--help"], check=True, capture_output=True, timeout=30)
 
 
 def main():
@@ -65,11 +54,9 @@ def main():
         parser.error("macOS runner required")
     if args.platform == "windows-x64-msvc" and sys.platform != "win32":
         parser.error("Windows runner required")
-    verify_readme_download(args.zip, args.checksums, args.platform)
+    info = verify_readme_download(args.zip, args.checksums, args.platform)
     with tempfile.TemporaryDirectory(prefix="agent-work-kit-downloader-e2e-") as directory:
         root = Path(directory).resolve()
-        with zipfile.ZipFile(args.zip) as archive:
-            info = json.loads(archive.read("release-info.json"))
         assets = root / info["tag"]
         assets.mkdir()
         shutil.copyfile(args.zip, assets / args.zip.name)
@@ -78,10 +65,11 @@ def main():
         scratch = root / "scratch"
         home.mkdir()
         scratch.mkdir()
-        target = root / "中文 path & symbols" / "agent-work-kit"
+        base_dir = root / "中文 path & symbols"
         global_dir = root / "全域 path & symbols"
         handler = functools.partial(QuietHandler, directory=str(root))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.requests = []
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -100,37 +88,37 @@ def main():
             else:
                 entry = downloaders["install-agent-work-kit-from-github-release.command"]
                 command = ["/bin/bash", str(entry)]
-            command += ["--host", info["host"], "--non-interactive", "--global-instructions", "yes", "--install-dir", str(target),
+            command += ["--host", info["host"], "--non-interactive", "--global-instructions", "yes", "--base-dir", str(base_dir),
                         "--instructions-dir", str(global_dir)]
             entry_command = command[:4] if args.platform == "windows-x64-msvc" else command[:2]
             help_result = subprocess.run(entry_command + ["--help"], cwd=home, env=environment,
                                          stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-            if help_result.returncode or list(scratch.glob("agent-work-kit-release*")):
+            if help_result.returncode or server.requests or list(scratch.glob("agent-work-kit-release*")):
                 raise AssertionError(f"Downloader help did not exit cleanly without temporary files: "
                                      f"{help_result.returncode}, {help_result.stdout!r}, {help_result.stderr!r}")
             short_help = subprocess.run(entry_command + ["-h"], cwd=home, env=environment,
                                         stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-            if short_help.returncode or short_help.stdout != help_result.stdout or list(scratch.glob("agent-work-kit-release*")):
+            if (short_help.returncode or short_help.stdout != help_result.stdout or server.requests
+                    or list(scratch.glob("agent-work-kit-release*"))):
                 raise AssertionError("Downloader short help did not match zero-download help")
             result = subprocess.run(command, cwd=home, env=environment, stdin=subprocess.DEVNULL,
                                     capture_output=True, timeout=180)
             if result.returncode:
                 raise AssertionError(f"Downloader failed: {result.returncode}, {result.stdout!r}, {result.stderr!r}")
-            install_dir = target
-            state_path = install_dir / "install-state.json"
+            layout = HostLayout(home, info["host"], args.platform, base_dir=base_dir)
+            state_path = layout.state
             state = json.loads(state_path.read_text(encoding="utf-8"))
             if (state["host"] != info["host"] or state["version"] != info["version"] or
                     state["rust_workspace_version"] != info["rust_workspace_version"] or
-                    Path(state["install_dir"]) != install_dir or state["status"] != "installed" or
+                    Path(state["base_dir"]) != layout.base_dir or state["status"] != "installed" or
                     state["global_instructions_dir"] != str(global_dir)):
                 raise AssertionError(f"Downloader installed the wrong state: {state!r}")
-            layout = HostLayout(home, info["host"], args.platform, install_dir=install_dir)
             layout.global_dir = global_dir
             layout.global_file = global_dir / ("AGENTS.md" if info["host"] == "codex" else "CLAUDE.md")
-            assert_installation(layout, info, global_instructions=True)
-            assert_installed_resolution(layout)
+            entries = assert_installation(layout, info, global_instructions=True)
+            assert_installed_resolution(entries, home)
             suffix = ".exe" if sys.platform == "win32" else ""
-            cli_bin = install_dir / "bin"
+            cli_bin = layout.install / "bin"
             if {path.name for path in cli_bin.iterdir()} != {f"work{suffix}", f"skill{suffix}"}:
                 raise AssertionError("Downloader installed the wrong CLI set")
             instruction_name = "AGENTS.md" if info["host"] == "codex" else "CLAUDE.md"
@@ -140,12 +128,13 @@ def main():
             before_state = state_path.read_bytes()
             before_agents = (global_dir / instruction_name).read_bytes()
             for options, expected in ((["--host", info["host"], "--non-interactive", "--dry-run",
-                                      "--install-dir", str(install_dir), "--instructions-dir", str(global_dir)], 0),
+                                      "--base-dir", str(base_dir), "--instructions-dir", str(global_dir)], 0),
                                       (["--host", info["host"], "--unknown"], 2),
                                       (["--host", info["host"], "--skills"], 2),
                                       (["--host", info["host"], "--skills-dir", "legacy"], 2),
                                       (["--host", info["host"], "--migrate"], 2),
-                                      (["--host", info["host"], "--install-dir"], 2),
+                                      (["--host", info["host"], "--base-dir"], 2),
+                                      (["--host", info["host"], "--install-dir", "legacy"], 2),
                                       (["--host", info["host"], "--global-instructions", "no", "--instructions-dir", str(global_dir)], 2),
                                       (["--host", info["host"], "--verbose", "--verbose"], 2)):
                 check = subprocess.run(entry_command + options, cwd=home, env=environment,
@@ -158,13 +147,18 @@ def main():
                     raise AssertionError(f"Downloader CLI probe changed an installation target: {options!r}")
             if list(scratch.glob("agent-work-kit-release*")):
                 raise AssertionError("Downloader retained temporary files")
-            # A separate Host home is required: physical Host entries from the first install
-            # intentionally cannot be repointed to another install root.
-            crash_home = root / "crash-home"
-            crash_home.mkdir()
-            crash_environment = {**environment, "HOME": str(crash_home), "USERPROFILE": str(crash_home)}
-            exercise_public_crash(entry, crash_home, crash_environment, args.platform, info,
-                                  root / "downloader-crash/agent-work-kit")
+            def invoke_update(**extra):
+                request_start = len(server.requests)
+                result = subprocess.run(command, cwd=home, env={**environment, **extra},
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+                received = set(server.requests[request_start:])
+                expected = {("GET", f"/{info['tag']}/{name}", 200)
+                            for name in ("SHA256SUMS.txt", args.zip.name)}
+                if not expected <= received:
+                    raise AssertionError(f"Downloader update did not fetch both release assets: {result!r}")
+                return result
+
+            exercise_public_crash(invoke_update, layout, info)
             print(f"Public Downloader interruption recovery passed: {args.platform}", flush=True)
             if list(scratch.glob("agent-work-kit-release*")):
                 raise AssertionError("public crash recovery retained downloader scratch files")

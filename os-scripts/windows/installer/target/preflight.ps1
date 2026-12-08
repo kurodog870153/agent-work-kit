@@ -8,6 +8,42 @@ function Test-InstallerAbsolutePath {
     return $Path -match '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+(?:[\\/]|$))'
 }
 
+function Get-InstallerNormalizedBase {
+    param([string] $Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '[\x00-\x1f\x7f<>"|?*]' -or $Path -match '^[\\/]{2}[?.][\\/]') {
+        throw 'invalid base directory'
+    }
+    $full = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetPathRoot($full)
+    $relative = $full.Substring($root.Length)
+    if ($full -notmatch '^(?:[A-Za-z]:)?[^:]*$' -or $relative -match '[. ](?:[\\/]|$)' -or
+        $relative -match '(?:^|[\\/])(?:CON|PRN|AUX|NUL|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3]) *(?:[.\\/]|$)') {
+        throw 'invalid base directory'
+    }
+    if ($full.TrimEnd('\', '/') -eq $root.TrimEnd('\', '/')) { return $root }
+    return $full.TrimEnd('\', '/')
+}
+
+function Get-InstallerDerivedInstallDir {
+    param([string] $BaseDir, [string] $InstallerHost)
+    if (-not (Test-InstallerAbsolutePath $BaseDir) -or $BaseDir -cne (Get-InstallerNormalizedBase $BaseDir)) {
+        throw 'base directory must be a normalized absolute path'
+    }
+    $hostDir = switch -CaseSensitive ($InstallerHost) {
+        'codex' { '.agents' }
+        'claude' { '.claude' }
+        default { throw 'invalid installation Host' }
+    }
+    return [IO.Path]::Combine($BaseDir, $hostDir, 'agent-work-kit')
+}
+
+function Test-InstallerStateTarget {
+    param($State)
+    return $null -ne $State -and $State.host -ceq $script:InstallerSelectedHost -and
+        (Test-InstallerPathEqual $State.base_dir $script:InstallerBaseDir) -and
+        (Test-InstallerPathEqual (Get-InstallerDerivedInstallDir $State.base_dir $State.host) $script:InstallerInstallDir)
+}
+
 function Test-InstallerDirectoryPathSafe {
     param([string] $Path)
     $probe = $Path
@@ -56,12 +92,12 @@ function Assert-InstallerSources {
 }
 
 function Get-InstallerTargetInspection {
-    param([string] $InstallDir, [string] $HostSkillsDir, [string] $InstallerHost)
+    param([string] $InstallDir, [string] $HostSkillsDir)
     $statePath = Join-Path $InstallDir 'install-state.json'
     if (Test-InstallerExists $statePath) {
         $state = Read-InstallerState -Path $statePath
         if ($null -eq $state) { return @{ Kind = 'unsafe'; Reason = 'install-state.json is invalid'; State = $null } }
-        if (-not (Test-InstallerPathEqual $state.install_dir $InstallDir) -or $state.host -cne $InstallerHost) {
+        if (-not (Test-InstallerStateTarget $state)) {
             return @{ Kind = 'unsafe'; Reason = 'install state belongs to another Host or installation directory'; State = $null }
         }
         if (-not (Test-InstallerManifestMatches -InstallDir $InstallDir -Entries @(ConvertTo-InstallerManifestLines -Files $state.files))) {

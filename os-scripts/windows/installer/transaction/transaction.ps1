@@ -15,7 +15,7 @@ function Get-InstallerTxFinal {
     switch -CaseSensitive ($Name) {
         { $_ -in 'work', 'tooling', 'shared' } { return (Join-Path $script:InstallerSkillsDir $Name) }
         { $_ -in 'host-work', 'host-tooling' } { return (Join-Path $script:InstallerHostSkillsDir "$($Name.Substring(5))/SKILL.md") }
-        'bin' { return (Join-Path $script:InstallerCliDir 'bin') }
+        'bin' { return (Join-Path $script:InstallerInstallDir 'bin') }
         'state' { return (Join-Path $script:InstallerInstallDir 'install-state.json') }
         'global' { return $script:InstallerGlobalTarget }
     }
@@ -64,7 +64,7 @@ function Start-InstallerTx {
     $tx = $script:InstallerTx
     New-Item -ItemType Directory -Path $tx -ErrorAction Stop | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $tx 'staged'), (Join-Path $tx 'backup') -ErrorAction Stop | Out-Null
-    [IO.File]::WriteAllText((Join-Path $tx 'format'), 'physical-entries-v1', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $tx 'format'), 'base-directory-v1', [Text.UTF8Encoding]::new($false))
     Add-InstallerTxCreated -Directories $script:InstallerCreatedDirs -Reset
 }
 
@@ -185,7 +185,7 @@ function Read-InstallerTxPlan {
     if (-not (Test-Path -LiteralPath $tx -PathType Container) -or (Test-InstallerReparse (Get-Item -LiteralPath $tx -Force))) { throw 'unsafe installation transaction' }
     $format = Join-Path $tx 'format'
     if (-not (Test-Path -LiteralPath $format -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $format -Force)) -or
-        [IO.File]::ReadAllText($format) -cne 'physical-entries-v1') { throw 'unsafe or unsupported installation transaction' }
+        [IO.File]::ReadAllText($format) -cne 'base-directory-v1') { throw 'unsafe or unsupported installation transaction' }
     foreach ($item in @(Get-ChildItem -LiteralPath $tx -Force)) {
         if (Test-InstallerReparse $item) { throw 'unsafe installation transaction' }
         $valid = switch -CaseSensitive ($item.Name) {
@@ -203,8 +203,7 @@ function Read-InstallerTxPlan {
     $statePath = Join-Path $tx 'staged/state'
     if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) { $statePath = Join-Path $script:InstallerInstallDir 'install-state.json' }
     $state = Read-InstallerState -Path $statePath
-    if ($null -eq $state -or $state.host -cne $script:InstallerSelectedHost -or
-        -not (Test-InstallerPathEqual $state.install_dir $script:InstallerInstallDir)) { throw 'invalid transaction state' }
+    if (-not (Test-InstallerStateTarget $state)) { throw 'invalid transaction state' }
     $globalTarget = if ($null -ne $state.global_instructions_dir) {
         Join-Path $state.global_instructions_dir $(if ($state.host -ceq 'claude') { 'CLAUDE.md' } else { 'AGENTS.md' })
     } else { '' }
@@ -255,7 +254,7 @@ function Complete-InstallerTx {
     if ($null -eq $plan) { throw 'committed installation transaction has no plan' }
     if (Test-InstallerExists (Join-Path $script:InstallerTx 'staged/state')) { Invoke-InstallerTxApply -Name 'state' }
     $state = Read-InstallerState -Path (Join-Path $script:InstallerInstallDir 'install-state.json')
-    if ($null -eq $state -or -not (Test-InstallerManifestMatches -InstallDir $script:InstallerInstallDir -Entries @(ConvertTo-InstallerManifestLines -Files $state.files))) { throw 'published installation is invalid' }
+    if (-not (Test-InstallerStateTarget $state) -or -not (Test-InstallerManifestMatches -InstallDir $script:InstallerInstallDir -Entries @(ConvertTo-InstallerManifestLines -Files $state.files))) { throw 'published installation is invalid' }
     try { Remove-InstallerTx } catch { [Console]::Error.WriteLine("Warning: installation transaction awaits cleanup: $($script:InstallerTx)") }
 }
 

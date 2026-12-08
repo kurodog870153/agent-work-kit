@@ -127,12 +127,7 @@ fn criteria_share_all_four_acceptance_states_without_changing_formal_verdicts() 
     let store = store();
     let mut task = task("T01", "R01");
     put(&store, StoredRecord::Task(task.clone()));
-    let status = |store: &MemoryStore| {
-        task_fields(store, "T01", "derived.criteria")
-            .criteria
-            .unwrap()[0]
-            .status
-    };
+    let status = |store: &MemoryStore| task_fields(store, "T01", "derived").criteria[0].status;
     assert_eq!(status(&store), AcceptanceStatus::Missing);
     put(
         &store,
@@ -140,9 +135,8 @@ fn criteria_share_all_four_acceptance_states_without_changing_formal_verdicts() 
     );
     assert_eq!(status(&store), AcceptanceStatus::Failed);
     assert!(
-        task_fields(&store, "T01", "derived.execution_blockers")
+        task_fields(&store, "T01", "derived")
             .execution_blockers
-            .unwrap()
             .is_empty(),
         "own failed criteria are a Completion rule, not an Execution blocker"
     );
@@ -179,9 +173,7 @@ fn coverage_preserves_uncovered_rows_and_excludes_retired_or_stale_references() 
         reason: "Retired".into(),
     });
     put(&store, StoredRecord::Task(retired));
-    let coverage = discussion_fields(&store, "derived.coverage")
-        .coverage
-        .unwrap();
+    let coverage = discussion_fields(&store, "derived").coverage;
     assert_eq!(coverage[0].task_ids, [id("T01"), id("T02")]);
     assert!(coverage[1].task_ids.is_empty());
     let mut changed = discussion(2);
@@ -190,9 +182,7 @@ fn coverage_preserves_uncovered_rows_and_excludes_retired_or_stale_references() 
     let mut current = task("T04", "R01");
     current.specification.discussion_refs[0].version = 2;
     put(&store, StoredRecord::Task(current));
-    let coverage = discussion_fields(&store, "derived.coverage")
-        .coverage
-        .unwrap();
+    let coverage = discussion_fields(&store, "derived").coverage;
     assert_eq!(coverage[0].task_ids, [id("T04")]);
     assert!(coverage[1].task_ids.is_empty());
 }
@@ -206,13 +196,8 @@ fn reverted_direct_changes_block_execution_but_unrelated_changes_are_separate() 
     changed.current_state.requirements[1].text = "Other".into();
     put(&store, StoredRecord::Discussion(changed));
     put(&store, StoredRecord::Discussion(discussion(3)));
-    let result = task_fields(
-        &store,
-        "T01",
-        "derived.execution_blockers,derived.other_changes",
-    );
-    assert!(result.criteria.is_none());
-    let blockers = result.execution_blockers.unwrap();
+    let result = task_fields(&store, "T01", "derived");
+    let blockers = result.execution_blockers;
     assert_eq!(blockers.len(), 1);
     assert_eq!(blockers[0].kind, RecordKind::Discussion);
     assert_eq!(blockers[0].id, id("D01"));
@@ -225,7 +210,7 @@ fn reverted_direct_changes_block_execution_but_unrelated_changes_are_separate() 
         &[StateTarget::Requirement { id: "R01".into() }]
     );
     assert_eq!(
-        result.other_changes.unwrap()[0].targets,
+        result.other_changes[0].targets,
         [StateTarget::Requirement { id: "R02".into() }]
     );
 }
@@ -246,9 +231,7 @@ fn blockers_include_direct_and_indirect_unaccepted_prerequisites() {
     let mut leaf = task("T03", "R01");
     leaf.specification.dependencies = vec![id("T02")];
     put(&store, StoredRecord::Task(leaf));
-    let blockers = task_fields(&store, "T03", "derived.execution_blockers")
-        .execution_blockers
-        .unwrap();
+    let blockers = task_fields(&store, "T03", "derived").execution_blockers;
     assert_eq!(
         blockers.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
         [id("T01"), id("T02")]
@@ -264,8 +247,8 @@ fn blockers_include_direct_and_indirect_unaccepted_prerequisites() {
 fn discussion_effective_status_is_distinct_from_coverage_and_reconfirmation_has_priority() {
     let store = store();
     assert_eq!(
-        discussion_fields(&store, "derived.overall").overall,
-        Some(AcceptanceStatus::Missing)
+        discussion_fields(&store, "derived").overall,
+        AcceptanceStatus::Missing
     );
     let mut record = RequirementAcceptanceRecord {
         schema: REQUIREMENT_ACCEPTANCE_SCHEMA.into(),
@@ -284,8 +267,8 @@ fn discussion_effective_status_is_distinct_from_coverage_and_reconfirmation_has_
     };
     put(&store, StoredRecord::RequirementAcceptance(record.clone()));
     assert_eq!(
-        discussion_fields(&store, "derived.overall").overall,
-        Some(AcceptanceStatus::Passed)
+        discussion_fields(&store, "derived").overall,
+        AcceptanceStatus::Passed
     );
     record.version = 2;
     record.conclusions.push(RequirementConclusion {
@@ -300,10 +283,9 @@ fn discussion_effective_status_is_distinct_from_coverage_and_reconfirmation_has_
         correction_refs: vec![],
     });
     put(&store, StoredRecord::RequirementAcceptance(record));
-    let result = discussion_fields(&store, "derived.overall,derived.requirements");
-    assert!(result.coverage.is_none());
-    assert_eq!(result.overall, Some(AcceptanceStatus::NeedsReconfirm));
-    let requirements = result.requirements.unwrap();
+    let result = discussion_fields(&store, "derived");
+    assert_eq!(result.overall, AcceptanceStatus::NeedsReconfirm);
+    let requirements = result.requirements;
     assert_eq!(requirements[0].status, AcceptanceStatus::Failed);
     assert_eq!(requirements[1].status, AcceptanceStatus::Missing);
     put(
@@ -323,10 +305,7 @@ fn discussion_effective_status_is_distinct_from_coverage_and_reconfirmation_has_
         }),
     );
     assert_eq!(
-        discussion_fields(&store, "derived.requirements")
-            .requirements
-            .unwrap()[0]
-            .status,
+        discussion_fields(&store, "derived").requirements[0].status,
         AcceptanceStatus::NeedsReconfirm
     );
 }
@@ -339,21 +318,18 @@ fn derived_is_latest_only_and_all_never_requests_computation() {
     task.version = 2;
     task.status = TaskStatus::Completed;
     put(&store, StoredRecord::Task(task));
-    assert!(RecordGetRequest::parse(RecordKind::Task, "T01", "all", "derived.criteria").is_err());
-    let history =
-        RecordGetRequest::parse(RecordKind::Task, "T01", "1", "derived.criteria").unwrap();
+    assert!(RecordGetRequest::parse(RecordKind::Task, "T01", "all", "derived").is_err());
+    let history = RecordGetRequest::parse(RecordKind::Task, "T01", "1", "derived").unwrap();
     assert_eq!(
         get_records(&store, &history).unwrap_err().reason,
         Reason::InvalidRequest
     );
-    let latest =
-        RecordGetRequest::parse(RecordKind::Task, "T01", "2", "derived.execution_blockers")
-            .unwrap();
+    let latest = RecordGetRequest::parse(RecordKind::Task, "T01", "2", "derived").unwrap();
     let QueryRecord::Task(view) = get_records(&store, &latest).unwrap().remove(0) else {
         panic!("TASK");
     };
     assert_eq!(
-        view.derived.unwrap().execution_blockers.unwrap()[0].reason,
+        view.derived.unwrap().execution_blockers[0].reason,
         ExecutionBlockerReason::TaskNotOpen
     );
     let all = RecordGetRequest::parse(RecordKind::Task, "T01", "all", "all").unwrap();
@@ -385,13 +361,7 @@ fn prerequisite_cycles_are_integrity_errors_instead_of_business_blockers() {
     for task in [first, second, subject] {
         put(&store, StoredRecord::Task(task));
     }
-    let request = RecordGetRequest::parse(
-        RecordKind::Task,
-        "T03",
-        "latest",
-        "derived.execution_blockers",
-    )
-    .unwrap();
+    let request = RecordGetRequest::parse(RecordKind::Task, "T03", "latest", "derived").unwrap();
     assert_eq!(
         get_records(&store, &request).unwrap_err().reason,
         Reason::InvalidRecord

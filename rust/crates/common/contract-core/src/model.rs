@@ -29,7 +29,7 @@ pub enum ContractKind {
     Envelope,
 }
 
-/// Narrow, explicitly typed value used by examples, constants and scaffolds.
+/// Narrow, explicitly typed value used by declared constants and example data.
 ///
 /// This is a contract-level value model, not a general JSON container: it has a
 /// closed set of variants and no arbitrary extension points.
@@ -40,6 +40,7 @@ pub enum ContractValue {
     Null,
     Boolean(bool),
     Integer(i64),
+    Unsigned(u64),
     Number(f64),
     String(String),
     Array(Vec<ContractValue>),
@@ -77,6 +78,62 @@ pub struct ContractDescription {
 pub struct ContractRecord {
     pub description: ContractDescription,
     pub schema: crate::schema::SchemaDocument,
+}
+
+/// A model with one stable public CLI contract.
+pub trait PublicContract: crate::schema::ContractSchema {
+    const ID: &'static str;
+    const KIND: ContractKind;
+
+    fn contract() -> crate::ContractResult<ContractRecord>
+    where
+        Self: Sized,
+    {
+        ContractRecord::for_type::<Self>(Self::ID, Self::KIND)
+    }
+}
+
+/// A public contract link and its deferred schema constructor.
+#[derive(Debug, Clone, Copy)]
+pub struct ContractLink {
+    pub id: &'static str,
+    build: fn() -> crate::ContractResult<ContractRecord>,
+    identity: fn() -> std::any::TypeId,
+}
+
+impl ContractLink {
+    pub const fn of<T: PublicContract + 'static>() -> Self {
+        Self {
+            id: T::ID,
+            build: T::contract,
+            identity: std::any::TypeId::of::<T>,
+        }
+    }
+
+    pub fn record(self) -> crate::ContractResult<ContractRecord> {
+        (self.build)()
+    }
+
+    pub fn collect(
+        links: impl IntoIterator<Item = Self>,
+    ) -> crate::ContractResult<Vec<ContractRecord>> {
+        let mut seen = BTreeMap::new();
+        let mut records = Vec::new();
+        for link in links {
+            let identity = (link.identity)();
+            match seen.insert(link.id, identity) {
+                None => records.push(link.record()?),
+                Some(previous) if previous == identity => {}
+                Some(_) => {
+                    return Err(crate::ContractError::new(
+                        "duplicate_contract_id",
+                        format!("Different model types declare contract {}.", link.id),
+                    ));
+                }
+            }
+        }
+        Ok(records)
+    }
 }
 
 impl ContractRecord {
@@ -139,7 +196,7 @@ pub struct CommandArgument {
     #[serde(default)]
     pub choices: Vec<String>,
     #[serde(default)]
-    pub nargs_any: bool,
+    pub default: Option<String>,
     #[serde(default)]
     pub help: String,
 }
@@ -157,6 +214,8 @@ pub struct ExclusiveGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandNode {
+    #[serde(default)]
+    pub read_only: bool,
     pub name: String,
     #[serde(default)]
     pub help: String,
@@ -165,25 +224,15 @@ pub struct CommandNode {
     #[serde(default)]
     pub exclusive_groups: Vec<ExclusiveGroup>,
     #[serde(default)]
+    pub constraints: Vec<crate::payload::ArgumentConstraint>,
+    #[serde(default)]
     pub children: Vec<CommandNode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_contract: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_contract: Option<String>,
-    /// Alternate success contract selected by an explicitly named argument flag.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub response_variants: BTreeMap<String, String>,
     #[serde(default)]
     pub preconditions: Vec<String>,
     #[serde(default)]
     pub side_effects: String,
-}
-
-/// One declared example scenario of a contract.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Example {
-    pub valid: bool,
-    #[serde(default)]
-    pub example: ContractValue,
 }

@@ -1,10 +1,7 @@
 //! Query response assembly; selection and store decisions stay in Feature.
 
 use work_feature::RecordStore;
-use work_model::{
-    RecordGetData, RecordGetRequest, RecordListData, RecordListRequest, WorkError, query_error,
-    record_query_schema,
-};
+use work_model::{RecordGetData, RecordGetRequest, RecordListData, RecordListRequest, WorkError};
 
 pub fn record_get(
     store: &impl RecordStore,
@@ -22,11 +19,5 @@ pub fn record_list(
     request: RecordListRequest,
 ) -> Result<RecordListData, WorkError> {
     let ids = work_feature::list_record_ids(store, &request)?;
-    let fields = record_query_schema(request.kind)?
-        .fields()
-        .map_err(query_error)?;
-    Ok(RecordListData {
-        ids,
-        catalog: work_model::FieldCatalog { fields },
-    })
+    Ok(RecordListData { ids })
 }

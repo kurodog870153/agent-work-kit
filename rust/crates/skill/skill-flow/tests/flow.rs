@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 use skill_feature::{DirEntry, SourceContent, SourceStore};
 use skill_flow::{discover, into_request, resolve, switch, validate};
 use skill_model::{
-    Envelope, ErrorData, RESOLVE_REQUEST, Reason, RequestDto, SelectionDto, SkillError, SourceId,
-    SourceRef, SourceRoot,
+    RESOLVE_REQUEST, Reason, RequestDto, SelectionDto, SkillError, SourceId, SourceRef, SourceRoot,
 };
 
 #[derive(Default)]
@@ -139,20 +138,7 @@ fn an_invalid_next_set_rejects_the_switch() {
     broken.put("work", "instructions/execute/instructions.md", "broken");
     let error = switch(&broken, dto(&["task"]), dto(&["execute"])).unwrap_err();
     assert_eq!(error.reason, Reason::MissingFrontmatter);
-    let envelope: Envelope<()> = Envelope::Error {
-        error: ErrorData {
-            common: skill_model::ErrorFields {
-                reason: error.reason.code().to_owned(),
-                message: error.message.clone(),
-            },
-            source: error.source.clone(),
-            scope: error.scope.map(|scope| scope.code().to_owned()),
-            selection: error.selection.clone(),
-            diagnostic: error.diagnostic.clone(),
-        },
-    };
-    let text = serde_json::to_string(&envelope).unwrap();
-    assert!(text.contains(r#""status":"error""#) && text.contains("missing_frontmatter"));
+    assert_eq!(error.reason.code(), "missing_frontmatter");
 }
 
 #[test]

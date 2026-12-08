@@ -30,8 +30,8 @@ pub fn build(node: &CommandNode) -> Command {
             ArgumentAction::Append => item.action(ArgAction::Append),
             ArgumentAction::Set => item.action(ArgAction::Set),
         };
-        if argument.nargs_any {
-            item = item.num_args(0..);
+        if let Some(default) = &argument.default {
+            item = item.default_value(default.clone());
         }
         if !argument.choices.is_empty() {
             item = item.value_parser(PossibleValuesParser::new(argument.choices.clone()));

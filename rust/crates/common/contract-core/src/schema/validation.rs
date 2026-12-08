@@ -72,13 +72,18 @@ impl SchemaDocument {
         Ok(())
     }
 
-    /// Validate an example or scaffold against the generated wire schema.
+    /// Validate declared example data against the generated wire schema.
     /// Formal parsing, domain invariants and operation authorization stay separate.
     pub fn matches(&self, value: &ContractValue) -> bool {
         self.matches_node(self.keywords(), value, 0)
     }
 
-    fn matches_node(&self, schema: &StandardSchema, value: &ContractValue, depth: usize) -> bool {
+    pub(crate) fn matches_node(
+        &self,
+        schema: &StandardSchema,
+        value: &ContractValue,
+        depth: usize,
+    ) -> bool {
         if depth > 128 {
             return false;
         }
@@ -101,10 +106,13 @@ impl SchemaDocument {
                 | (InstanceType::String, ContractValue::String(_))
                 | (InstanceType::Object, ContractValue::Object(_))
                 | (InstanceType::Array, ContractValue::Array(_))
-                | (InstanceType::Integer, ContractValue::Integer(_))
-                | (InstanceType::Number, ContractValue::Integer(_) | ContractValue::Number(_)) => {
-                    true
-                }
+                | (InstanceType::Integer, ContractValue::Integer(_) | ContractValue::Unsigned(_))
+                | (
+                    InstanceType::Number,
+                    ContractValue::Integer(_)
+                    | ContractValue::Unsigned(_)
+                    | ContractValue::Number(_),
+                ) => true,
                 (InstanceType::Integer, ContractValue::Number(value)) => value.fract() == 0.0,
                 _ => false,
             };
@@ -220,6 +228,7 @@ impl SchemaDocument {
                     })
             }
             ContractValue::Integer(number) => number_matches(node, *number as f64),
+            ContractValue::Unsigned(number) => number_matches(node, *number as f64),
             ContractValue::Number(number) => number_matches(node, *number),
             _ => true,
         }
@@ -232,6 +241,9 @@ fn literal_matches(literal: &ScalarLiteral, value: &ContractValue) -> bool {
         (ScalarLiteral::String(a), ContractValue::String(b)) => a == b,
         (ScalarLiteral::Boolean(a), ContractValue::Boolean(b)) => a == b,
         (ScalarLiteral::Integer(a), ContractValue::Integer(b)) => a == b,
+        (ScalarLiteral::Unsigned(a), ContractValue::Unsigned(b)) => a == b,
+        (ScalarLiteral::Unsigned(a), ContractValue::Integer(b)) => u64::try_from(*b) == Ok(*a),
+        (ScalarLiteral::Integer(a), ContractValue::Unsigned(b)) => u64::try_from(*a) == Ok(*b),
         (ScalarLiteral::Number(a), ContractValue::Number(b)) => a == b,
         (ScalarLiteral::Number(a), ContractValue::Integer(b)) => *a == *b as f64,
         (ScalarLiteral::Integer(a), ContractValue::Number(b)) => *a as f64 == *b,

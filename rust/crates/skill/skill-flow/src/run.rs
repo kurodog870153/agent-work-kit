@@ -5,9 +5,8 @@ use skill_feature::{
     discover as discover_children, plan_switch, resolve as resolve_set, validate_all,
 };
 use skill_model::{
-    ChildData, DISCOVER_RESPONSE, DiscoverData, DocumentKind, ErrorData, RESOLVE_REQUEST,
-    RESOLVE_RESPONSE, Reason, RequestDto, ResolveData, SWITCH_RESPONSE, SkillError, SourceData,
-    SwitchData, VALIDATE_RESPONSE, ValidateData,
+    ChildData, DiscoverData, DocumentKind, ErrorData, RESOLVE_REQUEST, Reason, RequestDto,
+    ResolveData, SkillError, SourceData, SwitchData, ValidateData,
 };
 
 /// Convert to the Feature request after checking the declared schema.
@@ -80,7 +79,6 @@ pub fn discover(
 ) -> Result<DiscoverData, SkillError> {
     let found = discover_children(store, skill, node)?;
     Ok(DiscoverData {
-        schema: DISCOVER_RESPONSE,
         skill: skill.to_owned(),
         node: node.to_owned(),
         children: found
@@ -105,7 +103,6 @@ fn resolve_dto(store: &impl SourceStore, dto: RequestDto) -> Result<Resolution, 
 pub fn resolve(store: &impl SourceStore, dto: RequestDto) -> Result<ResolveData, SkillError> {
     let resolution = resolve_dto(store, dto)?;
     Ok(ResolveData {
-        schema: RESOLVE_RESPONSE,
         sources: resolution.sources.iter().map(source_data).collect(),
     })
 }
@@ -125,7 +122,6 @@ pub fn switch(
     let text =
         |sources: Vec<skill_model::SourceRef>| sources.iter().map(ToString::to_string).collect();
     Ok(SwitchData {
-        schema: SWITCH_RESPONSE,
         reused: text(delta.reused),
         added: text(delta.added),
         dropped: text(delta.dropped),
@@ -136,7 +132,6 @@ pub fn switch(
 pub fn validate(store: &impl SourceStore) -> Result<ValidateData, SkillError> {
     let report = validate_all(store)?;
     Ok(ValidateData {
-        schema: VALIDATE_RESPONSE,
         valid: report.is_valid(),
         checked: report.checked.iter().map(ToString::to_string).collect(),
         failures: report.failures.iter().map(source_error).collect(),
