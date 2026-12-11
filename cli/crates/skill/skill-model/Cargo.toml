@@ -1,4 +1,5 @@
 [package]
+license.workspace = true
 name = "skill-model"
 version.workspace = true
 edition.workspace = true

@@ -135,7 +135,7 @@ def build_packages(repository, output, platform, work_binary, skill_binary, comm
             "tag": tag,
             "commit": commit,
             "target": config["target"],
-            "license": "PolyForm Noncommercial License 1.0.0",
+            "license": "MIT",
             "tested_environment": tested_environment,
         }
         for index, (host, target) in enumerate(targets.items()):

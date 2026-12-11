@@ -1,4 +1,5 @@
 [package]
+license.workspace = true
 name = "work-flow"
 version.workspace = true
 edition.workspace = true

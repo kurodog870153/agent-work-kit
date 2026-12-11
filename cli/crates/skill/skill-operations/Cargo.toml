@@ -1,4 +1,5 @@
 [package]
+license.workspace = true
 name = "skill-operations"
 version.workspace = true
 edition.workspace = true
