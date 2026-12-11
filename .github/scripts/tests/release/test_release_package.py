@@ -152,6 +152,8 @@ class ReleasePackageTests(unittest.TestCase):
                 with zipfile.ZipFile(path) as archive:
                     identity = json.loads(archive.read("release-info.json"))
                     self.assertEqual(identity["host"], host)
+                    self.assertEqual(identity["license"], "MIT")
+                    self.assertEqual(archive.read("LICENSE"), (repository / "LICENSE").read_bytes())
                     self.assertEqual(identity["target"], PLATFORMS[platform]["target"])
                     self.assertEqual(archive.read("instructions/global-instructions.md"),
                                      b"instructions/global-instructions.md")

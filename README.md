@@ -56,5 +56,5 @@ Work 的 Task 按需組合適用技術規範，將必要限制、決策及驗收
 
 ## 6. 授權
 
-本專案採用 [PolyForm Noncommercial License 1.0.0](LICENSE)。商業用途需要著作權人另行授權；詳細條款以 [LICENSE](LICENSE) 為準。
+本專案自有資源採用 [MIT License](LICENSE)，允許個人及商業使用、修改與散布，詳細條款以 LICENSE 為準。第三方依賴及資源仍適用各自的授權條款；使用者自行產生的工作紀錄及業務程式碼不因使用本工具而適用本專案的 MIT 授權。
 
