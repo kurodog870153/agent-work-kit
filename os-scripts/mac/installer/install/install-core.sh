@@ -77,9 +77,9 @@ if [[ "$installer_mode" == package ]]; then
 else
     version="$(cat -- "$installer_root/VERSION")" || exit 1
     version="${version%$'\n'}"
-    rust_version="$(sed -n 's/^version = "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' "$installer_root/rust/Cargo.toml")" || exit 1
-    installer_work_binary="$installer_root/rust/target/release/work"
-    installer_skill_binary="$installer_root/rust/target/release/skill"
+    rust_version="$(sed -n 's/^version = "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' "$installer_root/cli/Cargo.toml")" || exit 1
+    installer_work_binary="$installer_root/cli/target/release/work"
+    installer_skill_binary="$installer_root/cli/target/release/skill"
 fi
 installer_version_valid "$version" && installer_version_valid "$rust_version" ||
     { installer_fail 'release or Rust workspace version is missing or invalid'; exit 1; }
@@ -189,7 +189,7 @@ fi
 # --- Binaries ------------------------------------------------------------------------------------------------
 if [[ "$installer_cli_dry_run" != 1 ]]; then
     if [[ "$installer_mode" == source ]]; then
-        (cd -- "$installer_root/rust" && cargo build --release --locked -p work-cli -p skill-cli) || { installer_fail 'Rust build failed'; exit 1; }
+        (cd -- "$installer_root/cli" && cargo build --release --locked -p work-cli -p skill-cli) || { installer_fail 'Rust build failed'; exit 1; }
     fi
     for binary in "$installer_work_binary" "$installer_skill_binary"; do
         [[ -f "$binary" && ! -L "$binary" && -x "$binary" ]] && "$binary" --help >/dev/null 2>&1 ||

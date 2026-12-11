@@ -18,7 +18,11 @@ PUBLICATION_JOBS = (
     ("Release Publication", "prepare-and-publish-release"),
     ("Post-publication Verification", "verify-published-release"),
 )
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([A-Za-z0-9.-]+))?(?:\+([A-Za-z0-9.-]+))?")
+PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+VERSION = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    rf"(?:-({PRERELEASE_ID}(?:\.{PRERELEASE_ID})*))?(?:\+([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?"
+)
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
@@ -56,8 +60,8 @@ def normalize_candidate(context, result, job, source, files):
         return raw.strip() if isinstance(raw, str) else None
 
     project = version_change(text_at("baseline", "VERSION"), text_at("candidate", "VERSION"))
-    rust = version_change(_rust_version(text_at("baseline", "rust/Cargo.toml")),
-                          _rust_version(text_at("candidate", "rust/Cargo.toml")))
+    rust = version_change(_rust_version(text_at("baseline", "workspace-manifest")),
+                          _rust_version(text_at("candidate", "workspace-manifest")))
     tag = f"v{project.candidate}" if project.candidate else None
     path = f".github/release-metadata/{tag}.md" if tag else None
     metadata = text_at("candidate", path) if path else None

@@ -12,7 +12,7 @@ from rust_toolchain import rust_toolchain
 class RustToolchainTests(unittest.TestCase):
     def test_uses_rust_version_instead_of_package_version(self):
         with tempfile.TemporaryDirectory() as directory:
-            manifest = Path(directory) / "rust/Cargo.toml"
+            manifest = Path(directory) / "cli/Cargo.toml"
             manifest.parent.mkdir()
             manifest.write_text('[workspace.package]\nversion = "1.0.0"\nrust-version = "1.99.1"\n', encoding="utf-8")
             self.assertEqual(rust_toolchain(repository=directory), "1.99.1")
@@ -23,7 +23,7 @@ class RustToolchainTests(unittest.TestCase):
 
     def test_rejects_non_exact_rust_version(self):
         with tempfile.TemporaryDirectory() as directory:
-            manifest = Path(directory) / "rust/Cargo.toml"
+            manifest = Path(directory) / "cli/Cargo.toml"
             manifest.parent.mkdir()
             manifest.write_text('[workspace.package]\nrust-version = "1.99"\n', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "exact stable Rust release"):

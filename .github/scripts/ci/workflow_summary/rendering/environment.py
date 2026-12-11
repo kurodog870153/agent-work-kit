@@ -2,7 +2,7 @@ from ..models.provenance import Availability
 from .markdown import PLATFORMS, Detail, display, heading, join, literal, source_link, table
 
 
-RUST = (
+CLI = (
     ("Runner OS", "runner_os"), ("CPU Architecture", "runner_arch"), ("Runner Image", "runner_image"),
     ("Rust Toolchain", "toolchain"), ("Rust Compiler", "rustc"), ("Cargo", "cargo"), ("Target Triple", "target"),
 )
@@ -22,8 +22,8 @@ def environment_section(data, index):
         )), any(item.availability is Availability.UNAVAILABLE or (
             item.value is not None and any(key not in dict(item.value) for _, key in rows)) for item in values)
 
-    rust, rust_abnormal = runner("rust_environment", RUST)
+    cli, cli_abnormal = runner("cli_environment", CLI)
     package, package_abnormal = runner("package_environment", PACKAGE)
     return [Detail("Detailed Runner Environment", join(
-        heading(3, "Rust Runner", rust), heading(3, "Package Runner", package),
-    ), len(RUST) + len(PACKAGE), source_link(data.context), rust_abnormal or package_abnormal)]
+        heading(3, "CLI Runner", cli), heading(3, "Package Runner", package),
+    ), len(CLI) + len(PACKAGE), source_link(data.context), cli_abnormal or package_abnormal)]

@@ -16,7 +16,7 @@ def installed_smoke(host_skills_dir):
     """Only deployment risks, after actual producer/ZIP/installed identity checks."""
     release_scripts = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(release_scripts.parent / "ci"))
-    from rust_validation_steps import consume_binaries
+    from cli_validation_steps import consume_binaries
     identity_path = Path(os.environ["VALIDATED_BINARY_IDENTITY"])
     platform = "windows-x64-msvc" if sys.platform == "win32" else "macos-arm64"
     identity = consume_binaries(identity_path.parent, platform, os.environ["GITHUB_SHA"],

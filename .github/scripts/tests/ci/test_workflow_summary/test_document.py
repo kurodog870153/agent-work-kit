@@ -11,7 +11,7 @@ from workflow_summary.models.context import WorkflowKind
 from workflow_summary.models.diagnostics import Category, Diagnostic
 from workflow_summary.models.provenance import EvidenceSource
 from workflow_summary.models.summary import Completeness
-from workflow_summary.normalization.base import PREFLIGHT, RUST_STEPS
+from workflow_summary.normalization.base import PREFLIGHT, CLI_STEPS
 from workflow_summary.normalization.release import PUBLICATION_JOBS
 from workflow_summary.normalization.status import measurement, step_result
 from workflow_summary.normalization.summary import normalize_summary
@@ -45,7 +45,7 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
 
         jobs = {
             "preflight": record(*(step for _, step in PREFLIGHT)),
-            "rust-validation-evidence": record(), "confirm-base-validation": record(),
+            "strict-validation-evidence": record(), "confirm-base-validation": record(),
             "confirm-candidate-validation": record(),
             "validate-candidate": record("Validate candidate version, availability and metadata",
                                          conclusion="failure" if kind is WorkflowKind.PR else "success"),
@@ -55,8 +55,8 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
         for platform, os, role, arch in (
             ("macos-arm64", "macOS", "macos", "ARM64"), ("windows-x64-msvc", "Windows", "windows", "x64"),
         ):
-            jobs[f"validate-and-build-rust-{role}"] = record(*(
-                step for label, step, _ in RUST_STEPS
+            jobs[f"validate-and-build-cli-{role}"] = record(*(
+                step for label, step, _ in CLI_STEPS
                 if not (kind is WorkflowKind.PR and role == "macos" and label == "Clippy")
             ), seconds=50)
             jobs[f"build-and-verify-{role}-package"] = record(
@@ -126,8 +126,8 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
         job_sources = {key: EvidenceSource("owner/repo", 42, "a" * 40, 1, job_id=index)
                        for index, key in enumerate(jobs, 100)}
         files = {("baseline", "VERSION"): "5.0.0", ("candidate", "VERSION"): "5.1.0",
-                 ("baseline", "rust/Cargo.toml"): '[workspace.package]\nversion = "2.0.0"',
-                 ("candidate", "rust/Cargo.toml"): '[workspace.package]\nversion = "2.0.0"',
+                 ("baseline", "workspace-manifest"): '[workspace.package]\nversion = "2.0.0"',
+                 ("candidate", "workspace-manifest"): '[workspace.package]\nversion = "2.0.0"',
                  ("candidate", ".github/release-metadata/v5.1.0.md"): "---\ntitle: v5.1.0 — Example\n---\n"}
         if mutate:
             mutate(jobs, evidence)
@@ -168,14 +168,14 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
             "| Runner Image | macos-rust | windows-rust |",
             "| Runner Image | macos-package | windows-package |",
             "| Job | macOS | Windows |\n| --- | --- | --- |",
-            "#### Rust Phase Duration\n\n| Phase | macOS | Windows |\n| --- | --- | --- |",
+            "#### CLI Phase Duration\n\n| Phase | macOS | Windows |\n| --- | --- | --- |",
             "#### Package and Installer Phase Duration\n\n| Phase | macOS | Windows |\n| --- | --- | --- |",
             "#### Host Phase Duration\n\n| Phase | macOS Codex | macOS Claude | Windows Codex | Windows Claude |"
             "\n| --- | --- | --- | --- | --- |",
             "| macOS Codex | macOS Claude | Windows Codex | Windows Claude |",
             "| Batch Line Endings | N/A | Passed |", "Skipped — No separate Home volume available.",
             "| Cross-volume Recovery | Not Executed", "| Not Measured |",
-            "| Rust Producer Attempt | 1 (Reused) | 1 (Reused) |", "rust-tests-macos-arm64-attempt-1",
+            "| CLI Producer Attempt | 1 (Reused) | 1 (Reused) |", "rust-tests-macos-arm64-attempt-1",
             "Producer → Package → Installed", "| Workspace Test Identity | Matched |", "| Total | 1 | 1 |",
             "| Ignored | 0 | 0 |", "| Elapsed at Summary | ~10s |", "█" * 10 + " ~50s — Attempt 1 (Reused)",
             "█" * 20 + " ~1m 40s — Attempt 1 (Reused)", "<0.1s",
@@ -186,7 +186,7 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertIn(expected, text)
         self.assertNotIn("<details open>", text)
-        for earlier, later in (("Rust Validation", "Package Build"), ("| Package Build |", "| Package Integrity |"),
+        for earlier, later in (("CLI Validation", "Package Build"), ("| Package Build |", "| Package Integrity |"),
                                ("| Package Integrity |", "| Downloader E2E |"),
                                ("| Downloader E2E |", "| Installed Host Smoke |")):
             self.assertLess(text.index(earlier), text.index(later))
@@ -284,7 +284,7 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
             evidence[platform, "installer-core"].pop("duration_seconds")
 
         for mutate, scope, reason, absent, retained in (
-            (missing_rust, "Rust Runner Environment", "Missing Required Field",
+            (missing_rust, "CLI Runner Environment", "Missing Required Field",
              "| Cargo | Unavailable | cargo 1.100.0 |", "| Rust Compiler | rustc 1.100.0 | rustc 1.100.0 |"),
             (missing_package, "Package Runner Environment", "Missing Required Field",
              "| Image Version | Unavailable | 20261204.1 |", "| Runner Image | macos-package | windows-package |"),
@@ -310,7 +310,7 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
     def test_missing_data_expands_only_related_details(self):
         data = self.fixture(WorkflowKind.BRANCH)
         platform = data.base.platforms[0]
-        changed = replace(platform, rust_environment=replace(platform.rust_environment, value=(("runner_os", "macOS"),)))
+        changed = replace(platform, cli_environment=replace(platform.cli_environment, value=(("runner_os", "macOS"),)))
         text = render_summary(replace(data, base=replace(data.base, platforms=(changed, data.base.platforms[1]))))
         self.assertEqual(text.count("<details open>"), 1)
         self.assertIn("<details open>\n<summary>Detailed Runner Environment", text)

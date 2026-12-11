@@ -108,28 +108,28 @@ def _validation_terminal(context, needs):
     return stage if isinstance(stage, dict) else {}
 
 
-def _forwarded_attempt(stage, platform, rust):
+def _forwarded_attempt(stage, platform, cli):
     role = {"macos-arm64": "macos", "windows-x64-msvc": "windows"}.get(platform)
     outputs = stage.get("outputs")
-    key = f"{role}-{'rust' if rust else 'artifact'}-attempt"
+    key = f"{role}-{'cli' if cli else 'package'}-attempt"
     return outputs.get(key) if role and isinstance(outputs, dict) else None
 
 
-def validation_producer(context, needs, job, platform, *, rust):
+def validation_producer(context, needs, job, platform, *, cli):
     # Only the terminal's forwarded producer outputs establish consumption.
     # Missing outputs must never fall back to the latest producer job.
-    attempt = _forwarded_attempt(_validation_terminal(context, needs), platform, rust)
+    attempt = _forwarded_attempt(_validation_terminal(context, needs), platform, cli)
     if attempt in (None, ""):
         return DataValue(Availability.UNAVAILABLE)
     return producer_source(context, job, attempt, platform=platform)
 
 
-def observed_artifact_producer(context, needs, job, platform, upload, *, rust):
+def observed_artifact_producer(context, needs, job, platform, upload, *, cli):
     """Only recover an upload confirmed by the resolved Job when no consumer is proven."""
     stage = _validation_terminal(context, needs)
     if stage.get("result") not in ("failure", "cancelled", "skipped", "timed_out"):
         return None
-    if _forwarded_attempt(stage, platform, rust) not in (None, ""):
+    if _forwarded_attempt(stage, platform, cli) not in (None, ""):
         # Invalid or supplied consumer identity may not be replaced.
         return None
     step = find_step(job, upload)

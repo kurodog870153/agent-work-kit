@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from .records import Record
 
-from rust_validation_steps import TARGETS as PACKAGE_TARGETS
+from cli_validation_steps import TARGETS as PACKAGE_TARGETS
 
 
 def _read_platform(artifacts, producer, artifact_kind, filename, *, attempt_field="run_attempt", **fields):
@@ -25,7 +25,7 @@ def rust_tests(artifacts, producer):
 
 
 def binary_identity(artifacts, producer):
-    from rust_validation_steps import validate_binary_identity
+    from cli_validation_steps import validate_binary_identity
 
     record = _read_platform(artifacts, producer, "validated-binaries", "binary-identity.json",
                             attempt_field="producer_attempt", target=PACKAGE_TARGETS[producer.platform])
@@ -40,11 +40,11 @@ def binary_identity(artifacts, producer):
 
 def binary_simulation(artifacts, producer, identity):
     """Read the standalone report or the same producer's validated embedded report."""
-    from rust_validation_evidence import complete_host_simulation
+    from strict_validation_evidence import complete_host_simulation
 
     standalone = Record(issue="Missing Evidence File")
     if producer is not None:
-        source = replace(producer, artifact=f"rust-binary-host-simulation-{producer.platform}-attempt-{producer.attempt}",
+        source = replace(producer, artifact=f"binary-host-simulation-{producer.platform}-attempt-{producer.attempt}",
                          filename="binary-host-simulation.json")
         # This existing report has no run/commit fields of its own. Its envelope
         # is the exact run/attempt/platform artifact, not fabricated payload fields.
@@ -89,7 +89,7 @@ def package_metadata(artifacts, producer, version):
     })
 
 
-def installed_host(artifacts, producer, rust_producer, identity, version):
+def installed_host(artifacts, producer, cli_producer, identity, version):
     if not producer.host or not version:
         return Record(issue="Missing Required Field")
     record = _read_platform(
@@ -98,28 +98,28 @@ def installed_host(artifacts, producer, rust_producer, identity, version):
     )
     if record.data is None:
         return record
-    if rust_producer is None or identity.data is None:
+    if cli_producer is None or identity.data is None:
         # Only an observed failure can survive absence of the binary identity.
         if producer.observed_only and record.data.get("status") in ("failed", "timed_out", "cancelled"):
             return record
         return Record(issue="Missing Required Field", source=record.source)
     if ((producer.repository, producer.run_id, producer.commit, producer.platform) !=
-            (rust_producer.repository, rust_producer.run_id, rust_producer.commit, rust_producer.platform)
-            or rust_producer.attempt > producer.attempt
-            or str(identity.data.get("producer_attempt")) != str(rust_producer.attempt)):
+            (cli_producer.repository, cli_producer.run_id, cli_producer.commit, cli_producer.platform)
+            or cli_producer.attempt > producer.attempt
+            or str(identity.data.get("producer_attempt")) != str(cli_producer.attempt)):
         return Record(issue="Identity Mismatch", source=record.source)
     digest = identity.data.get("sha256")
     if not isinstance(digest, dict) or not digest:
         return Record(issue="Missing Required Field", source=record.source)
-    if (str(record.data.get("producer_attempt")) != str(rust_producer.attempt)
+    if (str(record.data.get("producer_attempt")) != str(cli_producer.attempt)
             or record.data.get("binary_sha256") != digest):
         return Record(issue="Identity Mismatch", source=record.source)
     if record.data.get("status") == "passed":
-        from rust_validation_evidence import complete_host_simulation
+        from strict_validation_evidence import complete_host_simulation
 
         simulation = record.data.get("simulation")
         if (not complete_host_simulation(simulation, "installed")
                 or simulation.get("binary_sha256") != digest
-                or str(simulation.get("producer_attempt")) != str(rust_producer.attempt)):
+                or str(simulation.get("producer_attempt")) != str(cli_producer.attempt)):
             return Record(issue="Invalid Evidence", source=record.source)
     return record

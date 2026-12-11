@@ -34,7 +34,7 @@ metadata:
 3. Work 與 Skill 為獨立 Rust 領域，互不引用 Library Crate，由 Host 透過各自 CLI 協調。
 4. 各 CLI 提供自身公開契約，不再維護獨立 Contract Skill、Tooling CLI、Work Routing Catalog 或 Workflow 專屬載入機制。
 
-Rust 職責及依賴遵循 [Rust Workspace 架構](../rust/architecture.md)。
+Rust 職責及依賴遵循 [CLI 架構](../cli/architecture.md)。
 
 ## 2. 文件及階層契約
 

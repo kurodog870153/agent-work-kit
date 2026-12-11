@@ -13,7 +13,7 @@ metadata:
 ## 1. 版本管理
 
 1. Release Version 以根目錄 `VERSION` 為唯一權威來源，使用合法 SemVer，不含 `v` 前綴，單行並以換行結尾；Release Tag 使用對應的 `vX.Y.Z`。除非使用者明確指定，版本不帶 prerelease 或 build 後綴。
-2. Rust Workspace Version 以 `rust/Cargo.toml` 的 `workspace.package.version` 為權威來源，與 Release Version 獨立管理。Release 升版不要求同步調整 Rust workspace、crate 版本或 Cargo.lock。
+2. Rust Workspace Version 以 `cli/Cargo.toml` 的 `workspace.package.version` 為權威來源，與 Release Version 獨立管理。Release 升版不要求同步調整 Rust workspace、crate 版本或 Cargo.lock。
 3. 預設升 patch；僅在使用者明確指定時升 minor 或 major，不得依變更類型自行提高升版等級。
 4. 升版前確認當前分支版本、遠端 `main` 版本、本地及遠端 Tag，以及任何狀態的 GitHub Release（含 Draft、prerelease）。以 `main` 版本與已使用的最高 `vX.Y.Z` 版本中較大者為基準，依 SemVer 比較；缺少必要版本證據時不得以推測結果升版。
 5. 當前分支版本已大於 `main`、未被任何 Tag 或 Release 使用且符合指定升版等級時，保留現值，不重複升版。版本不高於 `main`、已被占用或使用者要求更高升版等級時，從上述基準重新計算，不從當前分支版本再累加。

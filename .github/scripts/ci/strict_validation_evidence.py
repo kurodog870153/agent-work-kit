@@ -165,19 +165,19 @@ def workspace_differences(left, right):
     return differences
 
 
-def validate_evidence(rust_directories, host_directories, commit, run_id, attempts, host_attempts, binary_directories, package_directories, package_result_directories):
-    from rust_validation_steps import consume_binaries
+def validate_evidence(rust_directories, host_directories, commit, run_id, cli_attempts, package_attempts, binary_directories, package_directories, package_result_directories):
+    from cli_validation_steps import consume_binaries
     results = {}
     for platform in PLATFORMS:
-        rust = load_workspace_result(rust_directories[platform], commit, platform, run_id, attempts[platform])
-        producer = consume_binaries(binary_directories[platform], platform, commit, run_id, attempts[platform])
-        installed = load_installed_host_evidence(host_directories[platform], platform, commit, run_id, host_attempts[platform])
-        validate_package_results(package_result_directories[platform], commit, run_id, host_attempts[platform], platform)
+        rust = load_workspace_result(rust_directories[platform], commit, platform, run_id, cli_attempts[platform])
+        producer = consume_binaries(binary_directories[platform], platform, commit, run_id, cli_attempts[platform])
+        installed = load_installed_host_evidence(host_directories[platform], platform, commit, run_id, package_attempts[platform])
+        validate_package_results(package_result_directories[platform], commit, run_id, package_attempts[platform], platform)
         native_path = Path(package_result_directories[platform]) / "installer-core.json"
         if not native_path.is_file():
             raise ValueError(f"Installer Core evidence missing: {platform}")
         cross_volume = validate_native_core_record(json.loads(native_path.read_text(encoding="utf-8")),
-                                                   commit, run_id, host_attempts[platform], platform)
+                                                   commit, run_id, package_attempts[platform], platform)
         print(f"{platform}: cross-volume recovery {cross_volume['status']}"
               + (f" ({cross_volume['reason']})" if cross_volume['status'] == 'skipped' else ""))
         if rust.get("target") != producer["target"] or rust.get("checkout_commit") != commit:
@@ -194,10 +194,10 @@ def validate_evidence(rust_directories, host_directories, commit, run_id, attemp
                     info.get("host") != host or info.get("version") != record["version"] or
                     hashlib.sha256(archive.read_bytes()).hexdigest() != record["zip_sha256"]):
                 raise ValueError("installed ZIP identity mismatch")
-            if (record.get("producer_attempt") != attempts[platform] or
+            if (record.get("producer_attempt") != cli_attempts[platform] or
                     record.get("binary_sha256") != producer["sha256"] or
                     record["simulation"].get("binary_sha256") != producer["sha256"] or
-                    record["simulation"].get("producer_attempt") != attempts[platform]):
+                    record["simulation"].get("producer_attempt") != cli_attempts[platform]):
                 raise ValueError(f"installed binary provenance mismatch: {host} {platform}")
         results[platform] = rust
         print(f"{platform}: {rust['test_count']} Rust tests, {rust['doc_tests']['passed']} doc tests; binary and installed identity valid")
@@ -214,16 +214,16 @@ def main():
         parser.add_argument(f"--package-{platform}", required=True, type=Path)
         parser.add_argument(f"--package-results-{platform}", required=True, type=Path)
         parser.add_argument(f"--installed-host-{platform}", required=True, type=Path)
-        parser.add_argument(f"--attempt-{platform}", required=True)
-        parser.add_argument(f"--host-attempt-{platform}", required=True)
+        parser.add_argument(f"--cli-attempt-{platform}", required=True)
+        parser.add_argument(f"--package-attempt-{platform}", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
     rust = {platform: getattr(args, f"rust_{platform.replace('-', '_')}") for platform in PLATFORMS}
     hosts = {platform: getattr(args, f"installed_host_{platform.replace('-', '_')}") for platform in PLATFORMS}
-    attempts = {platform: getattr(args, f"attempt_{platform.replace('-', '_')}") for platform in PLATFORMS}
-    host_attempts = {platform: getattr(args, f"host_attempt_{platform.replace('-', '_')}") for platform in PLATFORMS}
-    validate_evidence(rust, hosts, args.commit, args.run_id, attempts, host_attempts,
+    cli_attempts = {platform: getattr(args, f"cli_attempt_{platform.replace('-', '_')}") for platform in PLATFORMS}
+    package_attempts = {platform: getattr(args, f"package_attempt_{platform.replace('-', '_')}") for platform in PLATFORMS}
+    validate_evidence(rust, hosts, args.commit, args.run_id, cli_attempts, package_attempts,
                       {platform: getattr(args, f"binary_{platform.replace('-', '_')}") for platform in PLATFORMS},
                       {platform: getattr(args, f"package_{platform.replace('-', '_')}") for platform in PLATFORMS},
                       {platform: getattr(args, f"package_results_{platform.replace('-', '_')}") for platform in PLATFORMS})

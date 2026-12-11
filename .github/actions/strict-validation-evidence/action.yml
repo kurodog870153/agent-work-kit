@@ -1,16 +1,16 @@
-name: rust validation evidence
+name: strict validation evidence
 description: Validate Rust workspace and installed Host evidence.
 inputs:
-  macos-rust-attempt:
+  macos-cli-attempt:
     description: Attempt producing macOS Rust test evidence.
     required: true
-  windows-rust-attempt:
+  windows-cli-attempt:
     description: Attempt producing Windows Rust test evidence.
     required: true
-  macos-artifact-attempt:
+  macos-package-attempt:
     description: Attempt producing macOS installed Host evidence.
     required: true
-  windows-artifact-attempt:
+  windows-package-attempt:
     description: Attempt producing Windows installed Host evidence.
     required: true
 runs:
@@ -19,62 +19,62 @@ runs:
     - name: Download macOS Rust workspace results
       uses: actions/download-artifact@v8
       with:
-        name: rust-test-results-macos-arm64-attempt-${{ inputs.macos-rust-attempt }}
+        name: rust-test-results-macos-arm64-attempt-${{ inputs.macos-cli-attempt }}
         path: evidence/rust-macos
     - name: Download Windows Rust workspace results
       uses: actions/download-artifact@v8
       with:
-        name: rust-test-results-windows-x64-msvc-attempt-${{ inputs.windows-rust-attempt }}
+        name: rust-test-results-windows-x64-msvc-attempt-${{ inputs.windows-cli-attempt }}
         path: evidence/rust-windows
     - name: Download macOS installed Host evidence
       uses: actions/download-artifact@v8
       with:
-        name: installed-host-simulation-macos-arm64-attempt-${{ inputs.macos-artifact-attempt }}
+        name: installed-host-simulation-macos-arm64-attempt-${{ inputs.macos-package-attempt }}
         path: evidence/installed-host-macos
     - name: Download Windows installed Host evidence
       uses: actions/download-artifact@v8
       with:
-        name: installed-host-simulation-windows-x64-msvc-attempt-${{ inputs.windows-artifact-attempt }}
+        name: installed-host-simulation-windows-x64-msvc-attempt-${{ inputs.windows-package-attempt }}
         path: evidence/installed-host-windows
     - name: Download macos validated binary producer
       uses: actions/download-artifact@v8
       with:
-        name: validated-binaries-macos-arm64-attempt-${{ inputs.macos-rust-attempt }}
+        name: validated-binaries-macos-arm64-attempt-${{ inputs.macos-cli-attempt }}
         path: evidence/binary-macos
     - name: Download windows validated binary producer
       uses: actions/download-artifact@v8
       with:
-        name: validated-binaries-windows-x64-msvc-attempt-${{ inputs.windows-rust-attempt }}
+        name: validated-binaries-windows-x64-msvc-attempt-${{ inputs.windows-cli-attempt }}
         path: evidence/binary-windows
     - name: Download macos validated packages
       uses: actions/download-artifact@v8
       with:
-        name: validated-packages-macos-arm64-attempt-${{ inputs.macos-artifact-attempt }}
+        name: validated-packages-macos-arm64-attempt-${{ inputs.macos-package-attempt }}
         path: evidence/packages-macos
     - name: Download windows validated packages
       uses: actions/download-artifact@v8
       with:
-        name: validated-packages-windows-x64-msvc-attempt-${{ inputs.windows-artifact-attempt }}
+        name: validated-packages-windows-x64-msvc-attempt-${{ inputs.windows-package-attempt }}
         path: evidence/packages-windows
     - name: Download macOS package validation results
       uses: actions/download-artifact@v8
       with:
-        name: package-validation-macos-arm64-attempt-${{ inputs.macos-artifact-attempt }}
+        name: package-validation-macos-arm64-attempt-${{ inputs.macos-package-attempt }}
         path: evidence/package-results-macos
     - name: Download Windows package validation results
       uses: actions/download-artifact@v8
       with:
-        name: package-validation-windows-x64-msvc-attempt-${{ inputs.windows-artifact-attempt }}
+        name: package-validation-windows-x64-msvc-attempt-${{ inputs.windows-package-attempt }}
         path: evidence/package-results-windows
-    - name: Validate Rust and installed Host evidence
+    - name: Validate cross-platform evidence
       shell: bash
       env:
-        MACOS_RUST_ATTEMPT: ${{ inputs.macos-rust-attempt }}
-        WINDOWS_RUST_ATTEMPT: ${{ inputs.windows-rust-attempt }}
-        MACOS_HOST_ATTEMPT: ${{ inputs.macos-artifact-attempt }}
-        WINDOWS_HOST_ATTEMPT: ${{ inputs.windows-artifact-attempt }}
+        MACOS_CLI_ATTEMPT: ${{ inputs.macos-cli-attempt }}
+        WINDOWS_CLI_ATTEMPT: ${{ inputs.windows-cli-attempt }}
+        MACOS_PACKAGE_ATTEMPT: ${{ inputs.macos-package-attempt }}
+        WINDOWS_PACKAGE_ATTEMPT: ${{ inputs.windows-package-attempt }}
       run: |
-        python3 -B .github/scripts/ci/rust_validation_evidence.py \
+        python3 -B .github/scripts/ci/strict_validation_evidence.py \
           --package-results-macos-arm64 evidence/package-results-macos \
           --package-results-windows-x64-msvc evidence/package-results-windows \
           --package-macos-arm64 evidence/packages-macos \
@@ -85,8 +85,8 @@ runs:
           --rust-windows-x64-msvc evidence/rust-windows \
           --installed-host-macos-arm64 evidence/installed-host-macos \
           --installed-host-windows-x64-msvc evidence/installed-host-windows \
-          --attempt-macos-arm64 "$MACOS_RUST_ATTEMPT" \
-          --attempt-windows-x64-msvc "$WINDOWS_RUST_ATTEMPT" \
-          --host-attempt-macos-arm64 "$MACOS_HOST_ATTEMPT" \
-          --host-attempt-windows-x64-msvc "$WINDOWS_HOST_ATTEMPT" \
+          --cli-attempt-macos-arm64 "$MACOS_CLI_ATTEMPT" \
+          --cli-attempt-windows-x64-msvc "$WINDOWS_CLI_ATTEMPT" \
+          --package-attempt-macos-arm64 "$MACOS_PACKAGE_ATTEMPT" \
+          --package-attempt-windows-x64-msvc "$WINDOWS_PACKAGE_ATTEMPT" \
           --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"

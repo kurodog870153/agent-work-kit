@@ -14,7 +14,7 @@ from release_package_integrity import verify_binary_identity
 def run_installed_host_simulation(layout, report, zip_path, info, platform):
     release_scripts = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(release_scripts.parent / "ci"))
-    from rust_validation_steps import binary_hashes, consume_binaries
+    from cli_validation_steps import binary_hashes, consume_binaries
     report.mkdir(parents=True, exist_ok=True)
     evidence = report / f"{layout.host}-{platform}.json"
     raw_evidence = report / f"{layout.host}-{platform}.tmp"

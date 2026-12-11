@@ -7,19 +7,19 @@ on:
         value: ${{ jobs.verify-windows-release-package-checksums.outputs.tag }}
       version:
         value: ${{ jobs.verify-windows-release-package-checksums.outputs.version }}
-      macos-artifact-attempt:
+      macos-package-attempt:
         value: ${{ jobs.verify-macos-release-package-checksums.outputs.artifact-attempt }}
-      windows-artifact-attempt:
+      windows-package-attempt:
         value: ${{ jobs.verify-windows-release-package-checksums.outputs.artifact-attempt }}
-      macos-rust-attempt:
-        value: ${{ jobs.verify-windows-release-package-checksums.outputs.macos-rust-attempt }}
-      windows-rust-attempt:
-        value: ${{ jobs.verify-windows-release-package-checksums.outputs.windows-rust-attempt }}
+      macos-cli-attempt:
+        value: ${{ jobs.verify-windows-release-package-checksums.outputs.macos-cli-attempt }}
+      windows-cli-attempt:
+        value: ${{ jobs.verify-windows-release-package-checksums.outputs.windows-cli-attempt }}
     inputs:
-      macos-rust-attempt:
+      macos-cli-attempt:
         type: string
         default: ''
-      windows-rust-attempt:
+      windows-cli-attempt:
         type: string
         default: ''
 
@@ -33,8 +33,8 @@ jobs:
     outputs:
       artifact-attempt: ${{ steps.artifact-attempt.outputs.value }}
     env:
-      VALIDATED_BINARY_IDENTITY: ${{ github.workspace }}/rust/.ci-binaries/binary-identity.json
-      BINARY_PRODUCER_ATTEMPT: ${{ inputs.macos-rust-attempt }}
+      VALIDATED_BINARY_IDENTITY: ${{ github.workspace }}/cli/.ci-binaries/binary-identity.json
+      BINARY_PRODUCER_ATTEMPT: ${{ inputs.macos-cli-attempt }}
     steps:
       - name: Check out source for macOS package
         uses: actions/checkout@v7
@@ -62,19 +62,19 @@ jobs:
       - name: Download validated release binaries
         uses: actions/download-artifact@v8
         with:
-          name: validated-binaries-macos-arm64-attempt-${{ inputs.macos-rust-attempt }}
-          path: rust/.ci-binaries
+          name: validated-binaries-macos-arm64-attempt-${{ inputs.macos-cli-attempt }}
+          path: cli/.ci-binaries
       - name: Verify validated binary identity
         id: binary-identity
-        working-directory: rust
+        working-directory: cli
         env:
-          PRODUCER_ATTEMPT: ${{ inputs.macos-rust-attempt }}
-        run: python3 -B ../.github/scripts/ci/rust_validation_steps.py consume --directory .ci-binaries --platform macos-arm64 --attempt "$PRODUCER_ATTEMPT"
+          PRODUCER_ATTEMPT: ${{ inputs.macos-cli-attempt }}
+        run: python3 -B ../.github/scripts/ci/cli_validation_steps.py consume --directory .ci-binaries --platform macos-arm64 --attempt "$PRODUCER_ATTEMPT"
       - name: Package and verify macOS ZIP
         run: |
           python3 -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase installer-core -- bash .github/scripts/tests/release/mac/install/test_install.sh
           version="$(cat VERSION)"
-          python3 -B .github/scripts/release/release_package.py package --output dist --evidence dist/package-validation --platform macos-arm64 --work-binary rust/.ci-binaries/work --skill-binary rust/.ci-binaries/skill --binary-identity rust/.ci-binaries/binary-identity.json --commit "$GITHUB_SHA" --runner-label macos-latest --runner-os "$RUNNER_OS" --runner-arch "$RUNNER_ARCH" --runner-image "${ImageOS:?missing runner image}" --runner-image-version "${ImageVersion:?missing runner image version}" --os-name "$(sw_vers -productName)" --os-version "$(sw_vers -productVersion)" --os-build "$(sw_vers -buildVersion)"
+          python3 -B .github/scripts/release/release_package.py package --output dist --evidence dist/package-validation --platform macos-arm64 --work-binary cli/.ci-binaries/work --skill-binary cli/.ci-binaries/skill --binary-identity cli/.ci-binaries/binary-identity.json --commit "$GITHUB_SHA" --runner-label macos-latest --runner-os "$RUNNER_OS" --runner-arch "$RUNNER_ARCH" --runner-image "${ImageOS:?missing runner image}" --runner-image-version "${ImageVersion:?missing runner image version}" --os-name "$(sw_vers -productName)" --os-version "$(sw_vers -productVersion)" --os-build "$(sw_vers -buildVersion)"
           for host in codex claude; do
             zip="dist/agent-work-kit-v${version}-${host}-macos-arm64.zip"
             (cd dist && shasum -a 256 "${zip##*/}") >> dist/SHA256SUMS.txt
@@ -84,7 +84,7 @@ jobs:
             python3 -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase "downloader-$host" -- python3 -B .github/scripts/release/release_downloader_e2e.py --zip "$zip" --checksums dist/SHA256SUMS.txt --platform macos-arm64
           done
       - name: Fetch locked Source Installer dependencies
-        working-directory: rust
+        working-directory: cli
         run: cargo fetch --locked
       - name: Verify macOS release installation
         id: installed-e2e
@@ -127,8 +127,8 @@ jobs:
     outputs:
       artifact-attempt: ${{ steps.artifact-attempt.outputs.value }}
     env:
-      VALIDATED_BINARY_IDENTITY: ${{ github.workspace }}/rust/.ci-binaries/binary-identity.json
-      BINARY_PRODUCER_ATTEMPT: ${{ inputs.windows-rust-attempt }}
+      VALIDATED_BINARY_IDENTITY: ${{ github.workspace }}/cli/.ci-binaries/binary-identity.json
+      BINARY_PRODUCER_ATTEMPT: ${{ inputs.windows-cli-attempt }}
     steps:
       - name: Check out source for Windows package
         uses: actions/checkout@v7
@@ -171,21 +171,21 @@ jobs:
       - name: Download validated release binaries
         uses: actions/download-artifact@v8
         with:
-          name: validated-binaries-windows-x64-msvc-attempt-${{ inputs.windows-rust-attempt }}
-          path: rust/.ci-binaries
+          name: validated-binaries-windows-x64-msvc-attempt-${{ inputs.windows-cli-attempt }}
+          path: cli/.ci-binaries
       - name: Verify validated binary identity
         id: binary-identity
-        working-directory: rust
+        working-directory: cli
         env:
-          PRODUCER_ATTEMPT: ${{ inputs.windows-rust-attempt }}
-        run: python -B ../.github/scripts/ci/rust_validation_steps.py consume --directory .ci-binaries --platform windows-x64-msvc --attempt "$env:PRODUCER_ATTEMPT"
+          PRODUCER_ATTEMPT: ${{ inputs.windows-cli-attempt }}
+        run: python -B ../.github/scripts/ci/cli_validation_steps.py consume --directory .ci-binaries --platform windows-x64-msvc --attempt "$env:PRODUCER_ATTEMPT"
       - name: Package and verify Windows ZIP
         run: |
           python -B .github/scripts/ci/package_validation_results.py run --directory dist/package-validation --phase installer-core -- powershell.exe -NoProfile -File .github/scripts/tests/release/windows/install/test_install.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content VERSION -Raw).Trim()
           $os = Get-CimInstance Win32_OperatingSystem
-          python -B .github/scripts/release/release_package.py package --output dist --evidence dist/package-validation --platform windows-x64-msvc --work-binary rust/.ci-binaries/work.exe --skill-binary rust/.ci-binaries/skill.exe --binary-identity rust/.ci-binaries/binary-identity.json --commit $env:GITHUB_SHA --runner-label windows-latest --runner-os $env:RUNNER_OS --runner-arch $env:RUNNER_ARCH --runner-image $env:ImageOS --runner-image-version $env:ImageVersion --os-name $os.Caption --os-version $os.Version --os-build $os.BuildNumber
+          python -B .github/scripts/release/release_package.py package --output dist --evidence dist/package-validation --platform windows-x64-msvc --work-binary cli/.ci-binaries/work.exe --skill-binary cli/.ci-binaries/skill.exe --binary-identity cli/.ci-binaries/binary-identity.json --commit $env:GITHUB_SHA --runner-label windows-latest --runner-os $env:RUNNER_OS --runner-arch $env:RUNNER_ARCH --runner-image $env:ImageOS --runner-image-version $env:ImageVersion --os-name $os.Caption --os-version $os.Version --os-build $os.BuildNumber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $checksumLines = @()
           foreach ($installerHost in @('codex', 'claude')) {
@@ -202,7 +202,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - name: Fetch locked Source Installer dependencies
-        working-directory: rust
+        working-directory: cli
         run: cargo fetch --locked
       - name: Verify Windows release installation
         id: installed-e2e
@@ -272,8 +272,8 @@ jobs:
       tag: ${{ steps.identity.outputs.tag }}
       version: ${{ steps.identity.outputs.version }}
       artifact-attempt: ${{ needs.build-and-verify-windows-package.outputs.artifact-attempt }}
-      macos-rust-attempt: ${{ inputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ inputs.windows-rust-attempt }}
+      macos-cli-attempt: ${{ inputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ inputs.windows-cli-attempt }}
     steps:
       - name: Check out source for Windows checksum verification
         uses: actions/checkout@v7

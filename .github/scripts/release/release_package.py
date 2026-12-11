@@ -16,7 +16,7 @@ from pathlib import Path
 
 from release_package_integrity import MANIFEST, hash_files, tree_files, verify_binary_identity, verify_zip, write_manifest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
-from rust_validation_steps import consume_binaries
+from cli_validation_steps import consume_binaries
 from package_validation_results import record_phase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "version-guard"))
@@ -71,7 +71,7 @@ def checked_version(repository):
 
 
 def checked_workspace_version(repository):
-    with (repository / "rust/Cargo.toml").open("rb") as stream:
+    with (repository / "cli/Cargo.toml").open("rb") as stream:
         return tomllib.load(stream)["workspace"]["package"]["version"]
 
 

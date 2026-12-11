@@ -1,5 +1,5 @@
 name: Set up Python for CI tests
-description: Install the Python runtime and dependencies used by Rust validation tests.
+description: Install the Python runtime and dependencies used by validation suites.
 runs:
   using: composite
   steps:

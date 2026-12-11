@@ -73,7 +73,7 @@ def normalize_summary(context, generated, needs, jobs, job_sources, evidence, ev
         rows.extend((*base.preflight, *base.jobs))
         timed_rows.extend(base.jobs)
         for platform in base.platforms:
-            platform_rows = (*platform.rust, *platform.package, *platform.hosts, *platform.installer,
+            platform_rows = (*platform.cli, *platform.package, *platform.hosts, *platform.installer,
                              platform.checksum, *platform.jobs)
             rows.extend(platform_rows)
             timed_rows.extend(platform_rows)
@@ -104,6 +104,15 @@ def normalize_summary(context, generated, needs, jobs, job_sources, evidence, ev
                 or not candidate.title or not candidate.baseline_commit
             ):
                 diagnostics.append(evidence_issue("Candidate Version and Metadata", "Missing Required Field"))
+            for side, label, version in (
+                ("baseline", "Baseline Rust Workspace Version", candidate.rust.baseline),
+                ("candidate", "Candidate Rust Workspace Version", candidate.rust.candidate),
+            ):
+                issue = (evidence_issues or {}).get(f"{side}-workspace-manifest")
+                if issue and (candidate.validation.status is not Status.SKIPPED or issue != "Missing Required Field"):
+                    diagnostics.append(evidence_issue(label, issue))
+                elif version is None and (version_files or {}).get((side, "workspace-manifest")) is not None:
+                    diagnostics.append(evidence_issue(label, "Invalid Evidence"))
         if kind is WorkflowKind.PUBLISH:
             publication, problems = normalize_publication(context, jobs, job_sources, evidence, evidence_sources,
                                                           expected_assets, candidate_tag=candidate.tag)

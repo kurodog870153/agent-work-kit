@@ -59,8 +59,8 @@ def project_version(root):
 
 
 def checked_project_version(root):
-    rust = root / "rust"
-    manifest = tomllib.loads((rust / "Cargo.toml").read_text(encoding="utf-8"))
+    workspace = root / "cli"
+    manifest = tomllib.loads((workspace / "Cargo.toml").read_text(encoding="utf-8"))
     validate_lock(root, manifest)
     return project_version(root)
 
@@ -75,7 +75,7 @@ def validate_workspace(root, baseline_version):
 
 
 def validate_lock(root, manifest):
-    rust = root / "rust"
+    workspace = root / "cli"
     cargo_version = workspace_version(manifest)
     parse_version(cargo_version)
 
@@ -83,20 +83,20 @@ def validate_lock(root, manifest):
     names = set()
     expected_versions = {}
     for member in members:
-        paths = sorted(Path(path) for path in glob.glob(str(rust / member)))
+        paths = sorted(Path(path) for path in glob.glob(str(workspace / member)))
         if not paths:
             raise ValueError(f"workspace member pattern matches no directories: {member}")
         for path in paths:
             package = tomllib.loads((path / "Cargo.toml").read_text(encoding="utf-8"))["package"]
             if package.get("version") != {"workspace": True}:
-                raise ValueError(f"{path.relative_to(rust)} must inherit workspace.package.version")
+                raise ValueError(f"{path.relative_to(workspace)} must inherit workspace.package.version")
             name = package["name"]
             if name in names:
                 raise ValueError(f"duplicate workspace package: {name}")
             names.add(name)
             expected_versions[name] = cargo_version
 
-    lock = tomllib.loads((rust / "Cargo.lock").read_text(encoding="utf-8"))
+    lock = tomllib.loads((workspace / "Cargo.lock").read_text(encoding="utf-8"))
     locked = {package["name"]: package["version"] for package in lock["package"] if package["name"] in names}
     if set(locked) != names or any(value != expected_versions[name] for name, value in locked.items()):
         raise ValueError("Cargo.lock workspace versions do not match their package versions")

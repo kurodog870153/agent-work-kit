@@ -9,11 +9,11 @@ from .artifacts import Artifacts, package_checksums
 from .jobs import collect_jobs, find_step, observed_artifact_producer, producer_source, validation_producer
 from .publication import observed_release_verification, release_content, signed_checksums
 from .records import Record
-from .repository import read_commit_text
+from .repository import read_commit_text, read_workspace_manifest
 
 BASE_JOBS = {
-    "validation": ("preflight", "rust-validation-evidence", "confirm-base-validation"),
-    "rust-validation": ("validate-and-build-rust-macos", "validate-and-build-rust-windows"),
+    "validation": ("preflight", "strict-validation-evidence", "confirm-base-validation"),
+    "cli-validation": ("validate-and-build-cli-macos", "validate-and-build-cli-windows"),
     "build-and-validate-packages": (
         "build-and-verify-macos-package", "build-and-verify-windows-package",
         "verify-macos-release-package-checksums", "verify-windows-release-package-checksums",
@@ -55,27 +55,29 @@ def _versions(context):
     version = raw.strip() if isinstance(raw, str) else None
     if not version or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?", version):
         version = None
-    files = {}
+    files, issues = {}, {}
     if context.kind is WorkflowKind.BRANCH:
-        return files, version
+        return files, version, issues
     files["candidate", "VERSION"] = raw
-    files["candidate", "rust/Cargo.toml"] = read_commit_text(context, "rust/Cargo.toml").data
-    for path in ("VERSION", "rust/Cargo.toml"):
-        files["baseline", path] = read_commit_text(context, path, baseline=True).data
-    if version is None:
-        return files, None
-    path = f".github/release-metadata/v{version}.md"
-    files["candidate", path] = read_commit_text(context, path).data
-    return files, version
+    files["baseline", "VERSION"] = read_commit_text(context, "VERSION", baseline=True).data
+    for side in ("baseline", "candidate"):
+        manifest = read_workspace_manifest(context, baseline=side == "baseline")
+        files[side, "workspace-manifest"] = manifest.data
+        if manifest.issue:
+            issues[f"{side}-workspace-manifest"] = manifest.issue
+    if version is not None:
+        path = f".github/release-metadata/v{version}.md"
+        files["candidate", path] = read_commit_text(context, path).data
+    return files, version, issues
 
 
 def _platform_evidence(artifacts, needs, jobs, platform, version, store):
     context = artifacts.context
     role = platform.split("-", 1)[0]
-    rust_job = jobs.get(f"validate-and-build-rust-{role}")
+    cli_job = jobs.get(f"validate-and-build-cli-{role}")
     package_job = jobs.get(f"build-and-verify-{role}-package")
-    rust = validation_producer(context, needs, rust_job, platform, rust=True).value
-    package = validation_producer(context, needs, package_job, platform, rust=False).value
+    rust = validation_producer(context, needs, cli_job, platform, cli=True).value
+    package = validation_producer(context, needs, package_job, platform, cli=False).value
     unresolved = Record(issue="Unresolved Producer Attempt")
 
     def save(key, record):
@@ -83,23 +85,23 @@ def _platform_evidence(artifacts, needs, jobs, platform, version, store):
 
     os_name = "macOS" if role == "macos" else "Windows"
 
-    def selected(producer, job, upload, *, is_rust, performed=None):
+    def selected(producer, job, upload, *, is_cli_producer, performed=None):
         if producer is not None:
             return producer
         actual = find_step(job, performed) if performed else None
         if actual and actual.get("outcome", actual.get("conclusion")) == "skipped":
             return None
-        return observed_artifact_producer(context, needs, job, platform, upload, rust=is_rust)
+        return observed_artifact_producer(context, needs, job, platform, upload, cli=is_cli_producer)
 
-    rust_report = selected(rust, rust_job, "Upload Rust test evidence", is_rust=True)
-    binary_producer = selected(rust, rust_job, "Upload validated release binaries", is_rust=True)
-    simulation_producer = selected(rust, rust_job, "Upload Host simulation evidence", is_rust=True,
+    rust_report = selected(rust, cli_job, "Upload Rust test evidence", is_cli_producer=True)
+    binary_producer = selected(rust, cli_job, "Upload validated release binaries", is_cli_producer=True)
+    simulation_producer = selected(rust, cli_job, "Upload Host simulation evidence", is_cli_producer=True,
                                    performed="Simulate Host behaviour with the release binaries")
-    phase_producer = selected(package, package_job, f"Upload {os_name} package validation results", is_rust=False,
+    phase_producer = selected(package, package_job, f"Upload {os_name} package validation results", is_cli_producer=False,
                               performed=f"Package and verify {os_name} ZIP")
-    zip_producer = selected(package, package_job, f"Upload {os_name} release ZIPs", is_rust=False)
-    checksum_producer = selected(package, package_job, f"Upload {os_name} ZIP checksums", is_rust=False)
-    installed_producer = selected(package, package_job, f"Upload {os_name} Host simulation evidence", is_rust=False,
+    zip_producer = selected(package, package_job, f"Upload {os_name} release ZIPs", is_cli_producer=False)
+    checksum_producer = selected(package, package_job, f"Upload {os_name} ZIP checksums", is_cli_producer=False)
+    installed_producer = selected(package, package_job, f"Upload {os_name} Host simulation evidence", is_cli_producer=False,
                                   performed=f"Verify {os_name} release installation")
 
     identity = validation.binary_identity(artifacts, binary_producer) if binary_producer else unresolved
@@ -176,8 +178,8 @@ def collect_summary(context, needs):
     jobs = _observed_jobs(context)
     job_sources = {role: source for role, job in jobs.items()
                    if (source := producer_source(context, job).value) is not None}
-    version_files, version = _versions(context)
-    evidence, evidence_sources, issues = {}, {}, {}
+    version_files, version, issues = _versions(context)
+    evidence, evidence_sources = {}, {}
 
     def store(key, record):
         if record.data is not None:

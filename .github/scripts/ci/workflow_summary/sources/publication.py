@@ -34,7 +34,7 @@ def signed_checksums(artifacts, job, outputs, version, expected_assets):
     for platform in PLATFORMS:
         role = platform.split("-", 1)[0]
         # A missing forwarded output is not permission to guess from the latest Job.
-        package = producer_source(artifacts.context, None, outputs.get(f"{role}-artifact-attempt"),
+        package = producer_source(artifacts.context, None, outputs.get(f"{role}-package-attempt"),
                                   platform=platform).value
         if package is None:
             return Record(issue="Unresolved Producer Attempt", source=signed_source)

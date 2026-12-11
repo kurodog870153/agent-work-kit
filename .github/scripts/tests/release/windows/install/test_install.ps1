@@ -103,7 +103,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'skills') -Destination (Join-Path $root 'skills') -Recurse
     Copy-Item -LiteralPath (Join-Path $repoRoot 'instructions/global-instructions.md') -Destination (Join-Path $root 'instructions')
     foreach ($name in 'work', 'skill') {
-        $binary = Join-Path $repoRoot "rust/target/release/$name.exe"
+        $binary = Join-Path $repoRoot "cli/target/release/$name.exe"
         if (-not (Test-Path -LiteralPath $binary -PathType Leaf) -or ((Get-Item -LiteralPath $binary -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { Fail "Native binary required: $binary" }
         Copy-Item -LiteralPath $binary -Destination (Join-Path $root "bin/$name.exe")
     }

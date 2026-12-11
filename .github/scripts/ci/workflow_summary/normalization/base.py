@@ -19,7 +19,7 @@ PREFLIGHT = (
     ("Approved Actions", "Check approved workflow actions"),
     ("Platform-independent Tests", "Test platform-independent scripts"),
 )
-RUST_STEPS = (
+CLI_STEPS = (
     ("Checkout Integrity", "Verify checkout preserves repository line endings", None),
     ("Formatting", "Check Rust formatting", None),
     ("Clippy", "Check Rust lints", None),
@@ -29,7 +29,7 @@ RUST_STEPS = (
     ("Release Binary Build", "Build Work and Skill release binaries", None),
     ("Binary Host Simulation", "Simulate Host behaviour with the release binaries", "binary"),
 )
-RUST_ENV = ("runner_os", "runner_arch", "runner_image", "toolchain", "rustc", "cargo", "target")
+CLI_ENV = ("runner_os", "runner_arch", "runner_image", "toolchain", "rustc", "cargo", "target")
 PACKAGE_ENV = ("runner_label", "runner_os", "cpu_architecture", "runner_image_name", "runner_image_version",
                "os_name", "os_version", "os_build")
 
@@ -72,15 +72,15 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
         def observed(label, key, *, phase=False):
             return _row_from_record(label, record(key), source(key), issues.get((platform, key)), phase=phase)
 
-        rust_job = f"validate-and-build-rust-{role}"
+        cli_job = f"validate-and-build-cli-{role}"
         package_job = f"build-and-verify-{role}-package"
         checksum_job = f"verify-{role}-release-package-checksums"
         rust_report = record("rust-tests") or {}
         binary = record("binary-identity") or {}
         hashes = binary_hashes(binary)
         rust = []
-        for label, actual, phase in RUST_STEPS:
-            row = step(label, rust_job, actual, require_outcome=phase in ("test", "doc"))
+        for label, actual, phase in CLI_STEPS:
+            row = step(label, cli_job, actual, require_outcome=phase in ("test", "doc"))
             if phase in ("test", "doc"):
                 detail = rust_report.get("phases", {}).get(phase) if isinstance(rust_report.get("phases"), dict) else None
                 proof = _row_from_record(label, detail, source("rust-tests"), issues.get((platform, "rust-tests")))
@@ -207,19 +207,19 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
                            doc_not_executed=rust[4].status is Status.SKIPPED)
         rust_context = binary.get("environment")
         rust_context = rust_context if isinstance(rust_context, dict) else {}
-        rust_values = _fields({**rust_context, **{key: rust_report[key] for key in RUST_ENV
-                                                if rust_report.get(key)}}, RUST_ENV)
-        rust_skipped = step_result("Rust Runner Environment", jobs.get(rust_job),
+        rust_values = _fields({**rust_context, **{key: rust_report[key] for key in CLI_ENV
+                                                if rust_report.get(key)}}, CLI_ENV)
+        rust_skipped = step_result("CLI Runner Environment", jobs.get(cli_job),
                                    "Record runner environment").status is Status.SKIPPED
         package_skipped = combined.status is Status.SKIPPED
-        conflicts = {key for key in RUST_ENV if rust_context.get(key) and rust_report.get(key)
+        conflicts = {key for key in CLI_ENV if rust_context.get(key) and rust_report.get(key)
                      and rust_context[key] != rust_report[key]}
         if conflicts:
-            diagnostics.append(evidence_issue("Rust Runner Environment", "Conflicting Evidence",
+            diagnostics.append(evidence_issue("CLI Runner Environment", "Conflicting Evidence",
                                               source=source("rust-tests"), platform=platform))
             rust_values = tuple(item for item in (rust_values or ()) if item[0] not in conflicts) or None
-        elif not rust_skipped and len(rust_values or ()) != len(RUST_ENV):
-            diagnostics.append(evidence_issue("Rust Runner Environment",
+        elif not rust_skipped and len(rust_values or ()) != len(CLI_ENV):
+            diagnostics.append(evidence_issue("CLI Runner Environment",
                                               "Missing Required Field" if rust_values else "Missing Evidence File",
                                               source=source("rust-tests"), platform=platform))
         # A platform-wide Package Runner field is confirmed only when both
@@ -257,11 +257,11 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
                   missing=Availability.NOT_EXECUTED if rust[-1].status is Status.SKIPPED else Availability.UNAVAILABLE),
             tuple(identities),
             tuple(replace(job_result(label, jobs.get(key), job_sources.get(key)), platform=platform)
-                  for label, key in (("Rust Job", rust_job), ("Package Job", package_job), ("Checksum Job", checksum_job))),
+                  for label, key in (("CLI Job", cli_job), ("Package Job", package_job), ("Checksum Job", checksum_job))),
             artifact_sources, package_producer,
         ))
     shared = tuple(job_result(label, jobs.get(key), job_sources.get(key)) for label, key in (
-        ("Preflight", "preflight"), ("Strict Evidence Gate", "rust-validation-evidence"),
+        ("Preflight", "preflight"), ("Strict Evidence Gate", "strict-validation-evidence"),
         ("Confirm Base", "confirm-base-validation"),
     ))
     preflight = tuple(step_result(label, jobs.get("preflight"), actual, job_sources.get("preflight"))
@@ -269,7 +269,7 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
     comparisons = consistency(*(item.statistics for item in platforms))
     if shared[1].status is Status.PASSED:
         required = (*preflight, *(row for item in platforms for row in
-                     (*item.rust, *item.package, *item.hosts, *item.installer, item.checksum)))
+                     (*item.cli, *item.package, *item.hosts, *item.installer, item.checksum)))
         contradictory = [row for row in required
                          if row.status in (Status.FAILED, Status.CANCELLED, Status.TIMED_OUT)
                          or (row.status is Status.SKIPPED and row.reason != RECOVERY_SKIP)]
