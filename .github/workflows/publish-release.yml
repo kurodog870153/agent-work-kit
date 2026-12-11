@@ -30,12 +30,12 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
-      macos-artifact-attempt: ${{ needs.candidate-validation.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.candidate-validation.outputs.windows-artifact-attempt }}
+      macos-package-attempt: ${{ needs.candidate-validation.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.candidate-validation.outputs.windows-package-attempt }}
       tag: ${{ steps.version.outputs.tag }}
       artifact-attempt: ${{ steps.artifact-attempt.outputs.value }}
-      macos-rust-attempt: ${{ needs.candidate-validation.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.candidate-validation.outputs.windows-rust-attempt }}
+      macos-cli-attempt: ${{ needs.candidate-validation.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.candidate-validation.outputs.windows-cli-attempt }}
     steps:
       - name: Check out source for release content
         uses: actions/checkout@v7
@@ -80,12 +80,12 @@ jobs:
     permissions:
       contents: write
     outputs:
-      macos-artifact-attempt: ${{ needs.prepare-release-content.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.prepare-release-content.outputs.windows-artifact-attempt }}
+      macos-package-attempt: ${{ needs.prepare-release-content.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.prepare-release-content.outputs.windows-package-attempt }}
       tag: ${{ steps.tag.outputs.tag }}
       release-content-artifact-attempt: ${{ needs.prepare-release-content.outputs.artifact-attempt }}
-      macos-rust-attempt: ${{ needs.prepare-release-content.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.prepare-release-content.outputs.windows-rust-attempt }}
+      macos-cli-attempt: ${{ needs.prepare-release-content.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.prepare-release-content.outputs.windows-cli-attempt }}
     steps:
       - name: Check out source for version tag
         uses: actions/checkout@v7
@@ -118,13 +118,13 @@ jobs:
       contents: read
       actions: read
     outputs:
-      macos-artifact-attempt: ${{ needs.create-release-tag.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.create-release-tag.outputs.windows-artifact-attempt }}
+      macos-package-attempt: ${{ needs.create-release-tag.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.create-release-tag.outputs.windows-package-attempt }}
       tag: ${{ needs.create-release-tag.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       release-content-artifact-attempt: ${{ needs.create-release-tag.outputs.release-content-artifact-attempt }}
-      macos-rust-attempt: ${{ needs.create-release-tag.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.create-release-tag.outputs.windows-rust-attempt }}
+      macos-cli-attempt: ${{ needs.create-release-tag.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.create-release-tag.outputs.windows-cli-attempt }}
     steps:
       - name: Check out source for tag validation
         uses: actions/checkout@v7
@@ -162,10 +162,10 @@ jobs:
       attestations: write
       artifact-metadata: write
     outputs:
-      macos-artifact-attempt: ${{ needs.validate-release-publication.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.validate-release-publication.outputs.windows-artifact-attempt }}
-      macos-rust-attempt: ${{ needs.validate-release-publication.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.validate-release-publication.outputs.windows-rust-attempt }}
+      macos-package-attempt: ${{ needs.validate-release-publication.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.validate-release-publication.outputs.windows-package-attempt }}
+      macos-cli-attempt: ${{ needs.validate-release-publication.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.validate-release-publication.outputs.windows-cli-attempt }}
       tag: ${{ needs.validate-release-publication.outputs.tag }}
       version: ${{ needs.validate-release-publication.outputs.version }}
       release-content-artifact-attempt: ${{ needs.validate-release-publication.outputs.release-content-artifact-attempt }}
@@ -180,14 +180,14 @@ jobs:
         uses: ./.github/actions/verify-release-package-checksums
         with:
           platform: macos-arm64
-          package-artifact: validated-packages-macos-arm64-attempt-${{ needs.validate-release-publication.outputs.macos-artifact-attempt }}
-          checksum-artifact: checksums-validated-packages-macos-arm64-attempt-${{ needs.validate-release-publication.outputs.macos-artifact-attempt }}
+          package-artifact: validated-packages-macos-arm64-attempt-${{ needs.validate-release-publication.outputs.macos-package-attempt }}
+          checksum-artifact: checksums-validated-packages-macos-arm64-attempt-${{ needs.validate-release-publication.outputs.macos-package-attempt }}
       - name: Download and verify validated Windows release ZIPs
         uses: ./.github/actions/verify-release-package-checksums
         with:
           platform: windows-x64-msvc
-          package-artifact: validated-packages-windows-x64-msvc-attempt-${{ needs.validate-release-publication.outputs.windows-artifact-attempt }}
-          checksum-artifact: checksums-validated-packages-windows-x64-msvc-attempt-${{ needs.validate-release-publication.outputs.windows-artifact-attempt }}
+          package-artifact: validated-packages-windows-x64-msvc-attempt-${{ needs.validate-release-publication.outputs.windows-package-attempt }}
+          checksum-artifact: checksums-validated-packages-windows-x64-msvc-attempt-${{ needs.validate-release-publication.outputs.windows-package-attempt }}
       - name: Check immutable releases setting
         env:
           GH_TOKEN: ${{ secrets.RELEASE_ADMIN_READ_TOKEN }}
@@ -250,10 +250,10 @@ jobs:
       actions: read
       attestations: read
     outputs:
-      macos-artifact-attempt: ${{ needs.verify-and-attest-release-assets.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.verify-and-attest-release-assets.outputs.windows-artifact-attempt }}
-      macos-rust-attempt: ${{ needs.verify-and-attest-release-assets.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.verify-and-attest-release-assets.outputs.windows-rust-attempt }}
+      macos-package-attempt: ${{ needs.verify-and-attest-release-assets.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.verify-and-attest-release-assets.outputs.windows-package-attempt }}
+      macos-cli-attempt: ${{ needs.verify-and-attest-release-assets.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.verify-and-attest-release-assets.outputs.windows-cli-attempt }}
       release-content-artifact-attempt: ${{ needs.verify-and-attest-release-assets.outputs.release-content-artifact-attempt }}
       tag: ${{ needs.verify-and-attest-release-assets.outputs.tag }}
       version: ${{ needs.verify-and-attest-release-assets.outputs.version }}
@@ -341,10 +341,10 @@ jobs:
     if: always()
     needs: prepare-and-publish-release
     outputs:
-      macos-artifact-attempt: ${{ needs.prepare-and-publish-release.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.prepare-and-publish-release.outputs.windows-artifact-attempt }}
-      macos-rust-attempt: ${{ needs.prepare-and-publish-release.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.prepare-and-publish-release.outputs.windows-rust-attempt }}
+      macos-package-attempt: ${{ needs.prepare-and-publish-release.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.prepare-and-publish-release.outputs.windows-package-attempt }}
+      macos-cli-attempt: ${{ needs.prepare-and-publish-release.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.prepare-and-publish-release.outputs.windows-cli-attempt }}
       release-content-artifact-attempt: ${{ needs.prepare-and-publish-release.outputs.release-content-artifact-attempt }}
       artifact-attempt: ${{ needs.prepare-and-publish-release.outputs.artifact-attempt }}
       manifest_sha256: ${{ needs.prepare-and-publish-release.outputs.manifest_sha256 }}

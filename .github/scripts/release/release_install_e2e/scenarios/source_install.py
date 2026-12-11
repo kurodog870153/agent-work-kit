@@ -12,7 +12,7 @@ from ..verification import assert_installation, assert_installed_resolution, ass
 
 def verify_source_install(source, root, host, platform, info, common, run_installer):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2].parent / "ci"))
-    from rust_validation_steps import consume_binaries
+    from cli_validation_steps import consume_binaries
 
     source_home = root / "source install"
     source_home.mkdir()

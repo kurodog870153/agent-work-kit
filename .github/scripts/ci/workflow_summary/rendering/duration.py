@@ -39,9 +39,9 @@ def duration_section(data, index):
                       label=label, names=names)
 
     jobs = tuple(platform.jobs for platform in platforms)
-    job_table = bars(jobs, label="Job", names=("Rust Validation", "Package Validation", "Package Checksum Verification"))
+    job_table = bars(jobs, label="Job", names=("CLI Validation", "Package Validation", "Package Checksum Verification"))
     comparisons = (
-        ("Rust Phase Duration", tuple(platform.rust for platform in platforms), PLATFORMS),
+        ("CLI Phase Duration", tuple(platform.cli for platform in platforms), PLATFORMS),
         ("Package and Installer Phase Duration",
          tuple((*platform.package, *platform.installer, platform.checksum) for platform in platforms), PLATFORMS),
         ("Host Phase Duration", hosts(platforms, ("Package Build", "Package Integrity", "Downloader E2E",

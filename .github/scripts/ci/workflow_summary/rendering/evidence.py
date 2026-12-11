@@ -13,8 +13,8 @@ def evidence_section(data):
                 else attempt(context, source))
 
     attempts = (
-        ("Rust Producer Attempt", *(producer(platform.statistics.workspace.source or platform.binary_hashes.source,
-                                             platform.rust) for platform in platforms)),
+        ("CLI Producer Attempt", *(producer(platform.statistics.workspace.source or platform.binary_hashes.source,
+                                             platform.cli) for platform in platforms)),
         ("Package Producer Attempt", *(producer(platform.package_producer, (*platform.hosts, *platform.installer))
                                        for platform in platforms)),
     )
@@ -49,7 +49,7 @@ def evidence_section(data):
         table(("Artifact", "Producer Attempt", "Source"), artifacts) if artifacts else
         ("Artifacts: Not Executed" if all(
             row.status is ValidationStatus.SKIPPED and not row.issue
-            for platform in platforms for row in (*platform.rust, *platform.hosts, *platform.installer)
+            for platform in platforms for row in (*platform.cli, *platform.hosts, *platform.installer)
         ) else "Artifacts: Unavailable"),
         table(("Host Package", "ZIP", "ZIP SHA256", "Producer → Package → Installed"), packages),
     ), len(hashes) + len(artifacts) + len(packages), source_link(context), abnormal)

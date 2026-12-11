@@ -49,11 +49,11 @@ function Invoke-InstallerCore {
         $skillBinary = Join-Path $Root 'bin/skill.exe'
     } else {
         $version = ([IO.File]::ReadAllText((Join-Path $Root 'VERSION'))).Trim()
-        $match = [regex]::Match([IO.File]::ReadAllText((Join-Path $Root 'rust/Cargo.toml')), '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"\r?$')
+        $match = [regex]::Match([IO.File]::ReadAllText((Join-Path $Root 'cli/Cargo.toml')), '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"\r?$')
         if (-not $match.Success) { throw 'Rust workspace version is missing or invalid' }
         $rustVersion = $match.Groups[1].Value
-        $workBinary = Join-Path $Root 'rust/target/release/work.exe'
-        $skillBinary = Join-Path $Root 'rust/target/release/skill.exe'
+        $workBinary = Join-Path $Root 'cli/target/release/work.exe'
+        $skillBinary = Join-Path $Root 'cli/target/release/skill.exe'
     }
     if (-not (Test-InstallerVersion $version) -or -not (Test-InstallerVersion $rustVersion)) { throw 'release or Rust workspace version is missing or invalid' }
     Assert-InstallerSources -Root $Root
@@ -157,7 +157,7 @@ function Invoke-InstallerCore {
     # --- Binaries ---
     if (-not $cli.DryRun) {
         if ($Mode -eq 'source') {
-            Push-Location (Join-Path $Root 'rust')
+            Push-Location (Join-Path $Root 'cli')
             try {
                 & cargo build --release --locked -p work-cli -p skill-cli
                 if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }

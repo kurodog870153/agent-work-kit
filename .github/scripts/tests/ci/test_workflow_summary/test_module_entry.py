@@ -38,10 +38,10 @@ class EntryTests(unittest.TestCase):
     def test_repository_collection_separates_observed_jobs_and_consumed_attempts(self):
         root = CI_SCRIPTS.parents[2]
         context = read_context(WorkflowKind.BRANCH, workflow_env(root))
-        label = "base validation / rust validation / validate and build rust (macOS)"
+        label = "base validation / cli validation / validate and build cli (macOS)"
         job = {"id": 12, "name": label, "conclusion": "failure", "run_attempt": 2}
         needs = {"base-validation": {"result": "failure", "outputs": {
-            "macos-rust-attempt": "1", "macos-artifact-attempt": "2",
+            "macos-cli-attempt": "1", "macos-package-attempt": "2",
         }}}
 
         def committed_text(context, filename, *, baseline=False):
@@ -54,8 +54,8 @@ class EntryTests(unittest.TestCase):
                 patch.object(collection, "run_attempt", return_value={}), \
                 patch.object(collection.Artifacts, "_read", return_value=Record(issue="Missing Evidence File")) as read:
             (jobs, job_sources, evidence, sources), options = collection.collect_summary(context, needs)
-        self.assertEqual(jobs["validate-and-build-rust-macos"], job)
-        self.assertEqual(job_sources["validate-and-build-rust-macos"].attempt, 2)
+        self.assertEqual(jobs["validate-and-build-cli-macos"], job)
+        self.assertEqual(job_sources["validate-and-build-cli-macos"].attempt, 2)
         rust = sources["macos-arm64", "rust-tests"]
         self.assertEqual(rust.attempt, 1)
         self.assertIsNone(rust.job_id)

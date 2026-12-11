@@ -3,14 +3,14 @@ name: base validation
 on:
   workflow_call:
     outputs:
-      macos-artifact-attempt:
-        value: ${{ jobs.confirm-base-validation.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt:
-        value: ${{ jobs.confirm-base-validation.outputs.windows-artifact-attempt }}
-      macos-rust-attempt:
-        value: ${{ jobs.confirm-base-validation.outputs.macos-rust-attempt }}
-      windows-rust-attempt:
-        value: ${{ jobs.confirm-base-validation.outputs.windows-rust-attempt }}
+      macos-package-attempt:
+        value: ${{ jobs.confirm-base-validation.outputs.macos-package-attempt }}
+      windows-package-attempt:
+        value: ${{ jobs.confirm-base-validation.outputs.windows-package-attempt }}
+      macos-cli-attempt:
+        value: ${{ jobs.confirm-base-validation.outputs.macos-cli-attempt }}
+      windows-cli-attempt:
+        value: ${{ jobs.confirm-base-validation.outputs.windows-cli-attempt }}
       tag:
         value: ${{ jobs.confirm-base-validation.outputs.tag }}
       version:
@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: python3 -B .github/scripts/release/check_workflow_actions.py
       - name: Set up validation Python dependencies
-        uses: ./.github/actions/setup-rust-validation-python
+        uses: ./.github/actions/setup-validation-python
       - name: Test platform-independent scripts
         shell: bash
         run: |
@@ -48,70 +48,70 @@ jobs:
           python3 -B -m unittest discover -s .github/scripts/tests/release -p 'test_*.py'
           python3 -B -m unittest discover -s .github/scripts/tests/version-guard -p 'test_*.py'
 
-  rust-ci:
-    name: rust validation
+  cli-ci:
+    name: cli validation
     needs: preflight
-    uses: ./.github/workflows/rust-validation.yml
+    uses: ./.github/workflows/cli-validation.yml
     permissions:
       contents: read
       actions: read
 
   package-ci:
     name: build and validate packages
-    needs: rust-ci
+    needs: cli-ci
     uses: ./.github/workflows/build-and-validate-packages.yml
     with:
-      macos-rust-attempt: ${{ needs.rust-ci.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.rust-ci.outputs.windows-rust-attempt }}
+      macos-cli-attempt: ${{ needs.cli-ci.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.cli-ci.outputs.windows-cli-attempt }}
     permissions:
       contents: read
       actions: read
 
-  rust-validation-evidence:
-    name: rust validation evidence
+  strict-validation-evidence:
+    name: strict validation evidence
     needs: package-ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
     outputs:
-      macos-artifact-attempt: ${{ needs.package-ci.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.package-ci.outputs.windows-artifact-attempt }}
-      macos-rust-attempt: ${{ needs.package-ci.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.package-ci.outputs.windows-rust-attempt }}
+      macos-package-attempt: ${{ needs.package-ci.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.package-ci.outputs.windows-package-attempt }}
+      macos-cli-attempt: ${{ needs.package-ci.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.package-ci.outputs.windows-cli-attempt }}
       tag: ${{ needs.package-ci.outputs.tag }}
       version: ${{ needs.package-ci.outputs.version }}
     steps:
-      - name: Check out source for rust validation evidence
+      - name: Check out source for strict validation evidence
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Validate Rust and installed Host evidence
-        uses: ./.github/actions/rust-validation-evidence
+      - name: Validate cross-platform evidence
+        uses: ./.github/actions/strict-validation-evidence
         with:
-          macos-artifact-attempt: ${{ needs.package-ci.outputs.macos-artifact-attempt }}
-          windows-artifact-attempt: ${{ needs.package-ci.outputs.windows-artifact-attempt }}
-          macos-rust-attempt: ${{ needs.package-ci.outputs.macos-rust-attempt }}
-          windows-rust-attempt: ${{ needs.package-ci.outputs.windows-rust-attempt }}
+          macos-package-attempt: ${{ needs.package-ci.outputs.macos-package-attempt }}
+          windows-package-attempt: ${{ needs.package-ci.outputs.windows-package-attempt }}
+          macos-cli-attempt: ${{ needs.package-ci.outputs.macos-cli-attempt }}
+          windows-cli-attempt: ${{ needs.package-ci.outputs.windows-cli-attempt }}
 
   confirm-base-validation:
     name: confirm base validation
     if: always()
-    needs: rust-validation-evidence
+    needs: strict-validation-evidence
     runs-on: ubuntu-latest
     outputs:
-      macos-artifact-attempt: ${{ needs.rust-validation-evidence.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.rust-validation-evidence.outputs.windows-artifact-attempt }}
-      macos-rust-attempt: ${{ needs.rust-validation-evidence.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.rust-validation-evidence.outputs.windows-rust-attempt }}
-      tag: ${{ needs.rust-validation-evidence.outputs.tag }}
-      version: ${{ needs.rust-validation-evidence.outputs.version }}
+      macos-package-attempt: ${{ needs.strict-validation-evidence.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.strict-validation-evidence.outputs.windows-package-attempt }}
+      macos-cli-attempt: ${{ needs.strict-validation-evidence.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.strict-validation-evidence.outputs.windows-cli-attempt }}
+      tag: ${{ needs.strict-validation-evidence.outputs.tag }}
+      version: ${{ needs.strict-validation-evidence.outputs.version }}
     steps:
-      - name: Require Rust workspace evidence to pass
+      - name: Require strict validation evidence to pass
         env:
-          EVIDENCE_VALIDATION: ${{ needs.rust-validation-evidence.result }}
+          EVIDENCE_VALIDATION: ${{ needs.strict-validation-evidence.result }}
         run: |
           if [[ "$EVIDENCE_VALIDATION" != success ]]; then
-            echo "Rust workspace evidence did not pass: $EVIDENCE_VALIDATION"
+            echo "Strict validation evidence did not pass: $EVIDENCE_VALIDATION"
             exit 1
           fi

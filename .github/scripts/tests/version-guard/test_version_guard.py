@@ -54,18 +54,18 @@ class VersionGuardTests(unittest.TestCase):
     def test_workspace_and_lock(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            rust = root / "rust"
-            (rust / "crates" / "sample").mkdir(parents=True)
+            workspace = root / "cli"
+            (workspace / "crates" / "sample").mkdir(parents=True)
             baseline = "0.1.0\n"
             (root / "VERSION").write_text("0.2.0\n", encoding="utf-8")
-            (rust / "crates" / "sample" / "Cargo.toml").write_text(
+            (workspace / "crates" / "sample" / "Cargo.toml").write_text(
                 '[package]\nname = "sample"\nversion.workspace = true\n', encoding="utf-8"
             )
-            (rust / "Cargo.toml").write_text(
+            (workspace / "Cargo.toml").write_text(
                 '[workspace]\nmembers = ["crates/sample"]\n[workspace.package]\nversion = "0.1.0"\n',
                 encoding="utf-8",
             )
-            lock = rust / "Cargo.lock"
+            lock = workspace / "Cargo.lock"
             lock.write_text('[[package]]\nname = "sample"\nversion = "0.1.0"\n', encoding="utf-8")
             self.assertEqual(guard.validate_workspace(root, baseline), "0.2.0")
             for version in ["0.1.0", "0.0.9", "invalid"]:
@@ -73,7 +73,7 @@ class VersionGuardTests(unittest.TestCase):
                 with self.subTest(version=version), self.assertRaises(ValueError):
                     guard.validate_workspace(root, baseline)
             (root / "VERSION").write_text("0.2.0\n", encoding="utf-8")
-            (rust / "Cargo.toml").write_text(
+            (workspace / "Cargo.toml").write_text(
                 '[workspace]\nmembers = ["crates/sample"]\n[workspace.package]\nversion = "0.2.0"\n',
                 encoding="utf-8",
             )
@@ -82,7 +82,7 @@ class VersionGuardTests(unittest.TestCase):
             lock.write_text('[[package]]\nname = "sample"\nversion = "0.1.0"\n', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Cargo.lock workspace versions"):
                 guard.validate_workspace(root, baseline)
-            (rust / "Cargo.toml").write_text(
+            (workspace / "Cargo.toml").write_text(
                 '[workspace]\nmembers = ["crates/sample"]\n[workspace.package]\nversion = "0.1.0"\n',
                 encoding="utf-8",
             )
@@ -90,56 +90,69 @@ class VersionGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Cargo.lock workspace versions"):
                 guard.validate_workspace(root, baseline)
 
+    def test_legacy_candidate_workspace_cannot_pass_version_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "rust"
+            workspace.mkdir()
+            (workspace / "Cargo.toml").write_text(
+                '[workspace]\nmembers = []\n[workspace.package]\nversion = "1.0.0"\n', encoding="utf-8")
+            (workspace / "Cargo.lock").write_text("package = []\n", encoding="utf-8")
+            (root / "VERSION").write_text("2.0.0\n", encoding="utf-8")
+            with self.assertRaises(FileNotFoundError) as error:
+                guard.validate_workspace(root, "1.0.0")
+            self.assertEqual(Path(error.exception.filename), root / "cli/Cargo.toml")
+
     def test_tooling_inherits_workspace_version(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            rust = root / "rust"
-            tooling = rust / "crates/skill/skill-cli"
+            workspace = root / "cli"
+            tooling = workspace / "crates/skill/skill-cli"
             tooling.mkdir(parents=True)
             (root / "VERSION").write_text("2.0.0\n", encoding="utf-8")
-            (rust / "Cargo.toml").write_text(
+            (workspace / "Cargo.toml").write_text(
                 '[workspace]\nmembers = ["crates/skill/skill-cli"]\n'
                 '[workspace.package]\nversion = "2.0.0"\n', encoding="utf-8"
             )
             manifest = '[package]\nname = "skill-cli"\nversion.workspace = true\n'
             (tooling / "Cargo.toml").write_text(manifest, encoding="utf-8")
-            (rust / "Cargo.lock").write_text(
+            (workspace / "Cargo.lock").write_text(
                 '[[package]]\nname = "skill-cli"\nversion = "2.0.0"\n', encoding="utf-8"
             )
-            self.assertEqual(guard.validate_lock(root, guard.tomllib.loads((rust / "Cargo.toml").read_text())), "2.0.0")
+            self.assertEqual(guard.validate_lock(root, guard.tomllib.loads((workspace / "Cargo.toml").read_text())), "2.0.0")
             (tooling / "Cargo.toml").write_text(manifest.replace("version.workspace = true", 'version = "2.0.0"'), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "must inherit workspace"):
-                guard.validate_lock(root, guard.tomllib.loads((rust / "Cargo.toml").read_text()))
+                guard.validate_lock(root, guard.tomllib.loads((workspace / "Cargo.toml").read_text()))
             (tooling / "Cargo.toml").write_text(manifest, encoding="utf-8")
-            (rust / "Cargo.lock").write_text(
+            (workspace / "Cargo.lock").write_text(
                 '[[package]]\nname = "skill-cli"\nversion = "1.0.0"\n', encoding="utf-8"
             )
             with self.assertRaisesRegex(ValueError, "Cargo.lock workspace versions"):
-                guard.validate_lock(root, guard.tomllib.loads((rust / "Cargo.toml").read_text()))
+                guard.validate_lock(root, guard.tomllib.loads((workspace / "Cargo.toml").read_text()))
 
     def test_glob_members_validate_every_package_and_reject_empty_pattern(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            rust = root / "rust"
+            workspace = root / "cli"
             (root / "VERSION").write_text("2.0.0\n", encoding="utf-8")
             for name in ("skill-api", "skill-model"):
-                crate = rust / "crates/skill" / name
+                crate = workspace / "crates/skill" / name
                 crate.mkdir(parents=True)
                 (crate / "Cargo.toml").write_text(
                     f'[package]\nname = "{name}"\nversion.workspace = true\n', encoding="utf-8"
                 )
-            manifest_path = rust / "Cargo.toml"
+            manifest_path = workspace / "Cargo.toml"
             manifest_path.write_text(
                 '[workspace]\nmembers = ["crates/skill/*"]\n'
                 '[workspace.package]\nversion = "2.0.0"\n', encoding="utf-8"
             )
-            (rust / "Cargo.lock").write_text(
+            (workspace / "Cargo.lock").write_text(
                 '[[package]]\nname = "skill-api"\nversion = "2.0.0"\n'
                 '[[package]]\nname = "skill-model"\nversion = "2.0.0"\n', encoding="utf-8"
             )
             manifest = guard.tomllib.loads(manifest_path.read_text())
             self.assertEqual(guard.validate_lock(root, manifest), "2.0.0")
-            (rust / "crates/skill/skill-model/Cargo.toml").write_text(
+            (workspace / "crates/skill/skill-model/Cargo.toml").write_text(
                 '[package]\nname = "skill-model"\nversion = "2.0.0"\n', encoding="utf-8"
             )
             with self.assertRaisesRegex(ValueError, "must inherit workspace"):

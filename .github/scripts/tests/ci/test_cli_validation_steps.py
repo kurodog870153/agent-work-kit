@@ -1,4 +1,4 @@
-"""Check shared Rust validation commands and cross-platform step parity."""
+"""Check shared CLI validation commands and cross-platform step parity."""
 
 import json
 import os
@@ -12,13 +12,13 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / ".github/scripts/ci"))
-from rust_validation_steps import TARGETS, build_release_binaries, set_up_toolchain, simulate_host, consume_binaries
-from rust_validation_evidence import REQUIRED_EVIDENCE
+from cli_validation_steps import TARGETS, build_release_binaries, set_up_toolchain, simulate_host, consume_binaries
+from strict_validation_evidence import REQUIRED_EVIDENCE
 from host_simulation.simulation import required_scenario_names
 
 
 class RustValidationTests(unittest.TestCase):
-    @patch("rust_validation_steps.run_checked")
+    @patch("cli_validation_steps.run_checked")
     def test_setup_installs_pinned_toolchain_and_components(self, run_checked):
         with patch.dict(os.environ, {"RUSTUP_TOOLCHAIN": "1.90.0-x86_64-pc-windows-msvc"}):
             set_up_toolchain()
@@ -30,7 +30,7 @@ class RustValidationTests(unittest.TestCase):
             ],
         )
 
-    @patch("rust_validation_steps.run_checked")
+    @patch("cli_validation_steps.run_checked")
     def test_build_and_simulation_deliver_only_the_tested_binaries(self, run_checked):
         build_release_binaries()
         self.assertEqual([call.args for call in run_checked.call_args_list], [
@@ -63,7 +63,7 @@ class RustValidationTests(unittest.TestCase):
                         self.assertIn(f"target/release/skill{suffix}", command)
                         Path(".ci-results/binary-host-simulation.json").write_text(json.dumps(simulation), encoding="utf-8")
                     run_checked.side_effect = simulate
-                    with patch("rust_validation_steps.sys.platform", platform), patch.dict(os.environ, {
+                    with patch("cli_validation_steps.sys.platform", platform), patch.dict(os.environ, {
                         "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}):
                         simulate_host()
                     identity = consume_binaries(Path(".ci-binaries"), label, "a" * 40, "123", "1")
@@ -80,9 +80,9 @@ class RustValidationTests(unittest.TestCase):
                     os.chdir(previous)
 
     def test_platform_jobs_preserve_scope_and_gate_dependencies(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/rust-validation.yml").read_text(encoding="utf-8"))
-        mac = workflow["jobs"]["validate-and-build-rust-macos"]["steps"]
-        windows = workflow["jobs"]["validate-and-build-rust-windows"]["steps"]
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cli-validation.yml").read_text(encoding="utf-8"))
+        mac = workflow["jobs"]["validate-and-build-cli-macos"]["steps"]
+        windows = workflow["jobs"]["validate-and-build-cli-windows"]["steps"]
         required = {"formatting", "clippy", "workspace-tests", "doc-tests", "test-results-report", "test-results-gate", "release-build", "binary-simulation"}
         for steps in (mac, windows):
             by_role = {step["id"]: step for step in steps if "id" in step}
@@ -98,7 +98,7 @@ class RustValidationTests(unittest.TestCase):
             self.assertNotIn("--no-run", commands)
             self.assertIn("nextest run --workspace --all-targets --all-features --ignore-default-filter", commands)
             self.assertNotIn("unittest discover", commands)
-            upload = next(step for step in steps if step.get("with", {}).get("path") == "rust/.ci-binaries/*")
+            upload = next(step for step in steps if step.get("with", {}).get("path") == "cli/.ci-binaries/*")
             self.assertGreater(steps.index(upload), positions["binary-simulation"])
             self.assertTrue(upload["with"]["include-hidden-files"])
             self.assertEqual(upload["with"]["if-no-files-found"], "error")

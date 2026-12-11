@@ -32,8 +32,8 @@ $RECYCLE.BIN/
 *.lnk
 
 ### Rust
-/rust/target/
-/rust/.ci-results/
+/cli/target/
+/cli/.ci-results/
 
 # Transport only; runtime and formal evidence remain visible.
 /outputs/work/transactions/

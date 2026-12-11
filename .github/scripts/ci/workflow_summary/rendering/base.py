@@ -20,7 +20,7 @@ def base_section(data, index):
     evidence, detail = evidence_section(data)
     return [join(
         heading(3, f"{index}.1 Preflight Validation", results(base.preflight)),
-        heading(3, f"{index}.2 Rust Validation", matrix(tuple(platform.rust for platform in platforms))),
+        heading(3, f"{index}.2 CLI Validation", matrix(tuple(platform.cli for platform in platforms))),
         heading(3, f"{index}.3 Package Validation", package),
         heading(3, f"{index}.4 Strict Evidence Validation", evidence),
     ), detail]

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -16,6 +17,7 @@ from .fixtures import run_env, simulation_payload
 from workflow_summary.context import read_context
 from workflow_summary.models.context import WorkflowKind
 from workflow_summary.models.provenance import Availability, EvidenceSource
+from workflow_summary.models.release import VersionChange
 from workflow_summary.models.summary import ComparisonStatus, Completeness, PublicationStatus, ValidationStatus
 from workflow_summary.normalization.release import normalize_publication
 from workflow_summary.normalization.summary import normalize_summary
@@ -24,6 +26,7 @@ from workflow_summary.sources.artifacts import Artifacts, checksum_entries, pack
 from workflow_summary.sources.jobs import validation_producer
 from workflow_summary.sources.publication import observed_release_verification, release_content, signed_checksums
 from workflow_summary.sources.records import Record
+from workflow_summary.sources.repository import read_workspace_manifest
 from workflow_summary.sources.summary import _platform_evidence, _publication_evidence, collect_summary
 
 
@@ -31,25 +34,104 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
     def setUp(self):
         self.context = read_context(WorkflowKind.PUBLISH, run_env(attempt=3))
 
+    def test_workspace_versions_use_only_manifests_from_fixed_commits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*arguments):
+                return subprocess.run(["git", *arguments], cwd=root, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def commit(project, **manifests):
+                for folder in ("rust", "cli"):
+                    manifest = root / folder / "Cargo.toml"
+                    if folder in manifests:
+                        manifest.parent.mkdir(exist_ok=True)
+                        manifest.write_text(manifests[folder], encoding="utf-8")
+                    else:
+                        manifest.unlink(missing_ok=True)
+                (root / "VERSION").write_text(project, encoding="utf-8")
+                git("add", ".")
+                git("-c", "user.name=Summary Test", "-c", "user.email=summary@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Fixture")
+                return git("rev-parse", "HEAD")
+
+            def manifest(version):
+                return f'[workspace.package]\nversion = "{version}"\n'
+
+            git("init")
+            old = commit("1.1.0", rust=manifest("1.0.0"))
+            new = commit("1.2.0", cli=manifest("1.2.0"))
+            same = commit("1.3.0", cli=manifest("1.2.0"))
+            missing = commit("1.4.0")
+            both = commit("1.5.0", rust=manifest("1.0.0"), cli=manifest("1.2.0"))
+            invalid_toml = commit("1.6.0", cli="[invalid")
+            invalid_version = commit("1.7.0", rust=manifest("1.2.0-01"))
+            commit("99.0.0", cli=manifest("99.0.0"))
+            (root / "cli/Cargo.toml").write_text(manifest("98.0.0"), encoding="utf-8")
+
+            generated = datetime(2026, 12, 4, tzinfo=timezone.utc)
+            cases = (
+                (old, new, VersionChange.MINOR, None, None),
+                (new, same, VersionChange.UNCHANGED, None, None),
+                (missing, new, VersionChange.UNAVAILABLE, "Baseline", "Missing Required Field"),
+                (both, new, VersionChange.UNAVAILABLE, "Baseline", "Conflicting Evidence"),
+                (invalid_toml, new, VersionChange.UNAVAILABLE, "Baseline", "Invalid Evidence"),
+                (invalid_version, new, VersionChange.UNAVAILABLE, "Baseline", "Invalid Evidence"),
+                ("f" * 40, new, VersionChange.UNAVAILABLE, "Baseline", "Source Access Failure"),
+                (new, old, VersionChange.UNAVAILABLE, "Candidate", "Missing Required Field"),
+                (new, missing, VersionChange.UNAVAILABLE, "Candidate", "Missing Required Field"),
+                (new, both, VersionChange.UNAVAILABLE, "Candidate", "Conflicting Evidence"),
+                (new, invalid_toml, VersionChange.UNAVAILABLE, "Candidate", "Invalid Evidence"),
+                (new, "f" * 40, VersionChange.UNAVAILABLE, "Candidate", "Source Access Failure"),
+            )
+            for baseline, candidate, change, side, reason in cases:
+                with self.subTest(baseline=baseline, candidate=candidate):
+                    context = replace(self.context, kind=WorkflowKind.PR, repository_root=root,
+                                      version_baseline_sha=baseline, commit=candidate)
+                    needs = {"candidate-validation": {"result": "failure"}}
+                    with (patch("workflow_summary.sources.summary.collect_jobs", return_value={}),
+                          patch("workflow_summary.sources.summary.run_attempt", return_value={})):
+                        inputs, options = collect_summary(context, needs)
+                    result = normalize_summary(context, generated, needs, *inputs, **options)
+                    rendered = render_summary(result)
+                    self.assertEqual(result.candidate.baseline_commit, baseline)
+                    self.assertIs(result.candidate.rust.change, change)
+                    self.assertNotIn("98.0.0", rendered)
+                    self.assertNotIn("99.0.0", rendered)
+                    if side:
+                        self.assertIn(f"{side} Rust Workspace Version", rendered)
+                        self.assertTrue(any(item.scope == f"{side} Rust Workspace Version" and item.reason == reason
+                                            for item in result.diagnostics))
+                    else:
+                        self.assertEqual(result.candidate.rust.baseline, "1.0.0" if baseline == old else "1.2.0")
+                        self.assertEqual(result.candidate.rust.candidate, "1.2.0")
+
+            context = replace(self.context, repository_root=root, version_baseline_sha=new)
+            with patch("workflow_summary.sources.repository.read_commit_text",
+                       return_value=Record(issue="Source Access Failure")) as read:
+                self.assertEqual(read_workspace_manifest(context, baseline=True).issue, "Source Access Failure")
+            read.assert_called_once_with(context, "cli/Cargo.toml", baseline=True)
+
     def test_validation_outputs_select_consumed_attempt_per_platform(self):
         job = {"id": 19, "run_attempt": 3}
         for kind, terminal in ((WorkflowKind.BRANCH, "base-validation"), (WorkflowKind.PR, "candidate-validation"),
                                (WorkflowKind.PUBLISH, "verify-published-release")):
             with self.subTest(kind=kind):
                 context = replace(self.context, kind=kind)
-                needs = {terminal: {"outputs": {"macos-rust-attempt": "1", "macos-artifact-attempt": "2",
-                                                "windows-artifact-attempt": "3", "windows-rust-attempt": "4"}}}
-                rust = validation_producer(context, needs, job, "macos-arm64", rust=True).value
-                package = validation_producer(context, needs, job, "macos-arm64", rust=False).value
-                windows = validation_producer(context, needs, job, "windows-x64-msvc", rust=False).value
+                needs = {terminal: {"outputs": {"macos-cli-attempt": "1", "macos-package-attempt": "2",
+                                                "windows-package-attempt": "3", "windows-cli-attempt": "4"}}}
+                rust = validation_producer(context, needs, job, "macos-arm64", cli=True).value
+                package = validation_producer(context, needs, job, "macos-arm64", cli=False).value
+                windows = validation_producer(context, needs, job, "windows-x64-msvc", cli=False).value
                 self.assertEqual((rust.attempt, package.attempt, windows.attempt), (1, 2, 3))
                 self.assertIsNone(rust.job_id)
                 self.assertEqual(windows.job_id, 19)
-                self.assertIsNone(validation_producer(context, needs, job, "windows-x64-msvc", rust=True).value)
-                self.assertIsNone(validation_producer(context, {}, job, "macos-arm64", rust=True).value)
+                self.assertIsNone(validation_producer(context, needs, job, "windows-x64-msvc", cli=True).value)
+                self.assertIsNone(validation_producer(context, {}, job, "macos-arm64", cli=True).value)
         for kind in (WorkflowKind.PUBLISH, WorkflowKind.CREDENTIALS):
             self.assertIsNone(validation_producer(replace(self.context, kind=kind), {}, job,
-                                                 "macos-arm64", rust=True).value)
+                                                 "macos-arm64", cli=True).value)
 
     @patch("workflow_summary.sources.artifacts.subprocess.run")
     def test_platform_collector_recovers_only_verified_observed_evidence(self, run):
@@ -58,7 +140,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
         names = {
             "tests": f"rust-test-results-{platform}-attempt-1",
             "identity": f"validated-binaries-{platform}-attempt-1",
-            "simulation": f"rust-binary-host-simulation-{platform}-attempt-1",
+            "simulation": f"binary-host-simulation-{platform}-attempt-1",
             "package": f"package-validation-{platform}-attempt-1",
         }
         origin = {"commit": context.commit, "run_id": str(context.run_id),
@@ -84,7 +166,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
             step("Package and verify macOS ZIP", "failure"), step("Upload macOS package validation results"),
             step("Verify macOS release installation", "skipped"), step("Upload macOS Host simulation evidence"),
         ]}
-        jobs = {"validate-and-build-rust-macos": rust, "build-and-verify-macos-package": package}
+        jobs = {"validate-and-build-cli-macos": rust, "build-and-verify-macos-package": package}
         payloads = {
             names["tests"]: {"test-results.json": report},
             names["identity"]: {"binary-identity.json": identity},
@@ -109,7 +191,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
             return {key[1]: record for key, record in collected.items()}, set(downloaded)
 
         run.side_effect = download
-        consumed = {"base-validation": {"result": "success", "outputs": {"macos-rust-attempt": "1"}}}
+        consumed = {"base-validation": {"result": "success", "outputs": {"macos-cli-attempt": "1"}}}
         results, downloaded = collect(consumed)
         self.assertEqual(downloaded, {names["tests"], names["identity"], names["simulation"]})
         self.assertEqual(results["binary-simulation"].data, {"status": "passed"})
@@ -142,19 +224,19 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
             step("Upload Rust test evidence"), step("Simulate Host behaviour with the release binaries", "skipped"),
             step("Upload Host simulation evidence"), step("Upload validated release binaries", "skipped"),
         ]}
-        result, downloaded = collect(failed, {"validate-and-build-rust-macos": failed_rust})
+        result, downloaded = collect(failed, {"validate-and-build-cli-macos": failed_rust})
         self.assertEqual(downloaded, {names["tests"]})
         self.assertEqual(result["rust-tests"].data["phases"]["test"]["status"], "failed")
         self.assertIsNone(result["binary-simulation"].data)
 
         for invalid in (
             {"base-validation": {"result": "success", "outputs": {}}},
-            {"base-validation": {"result": "failure", "outputs": {"macos-rust-attempt": "invalid"}}},
+            {"base-validation": {"result": "failure", "outputs": {"macos-cli-attempt": "invalid"}}},
         ):
-            result, downloaded = collect(invalid, {"validate-and-build-rust-macos": failed_rust})
+            result, downloaded = collect(invalid, {"validate-and-build-cli-macos": failed_rust})
             self.assertEqual(downloaded, set())
             self.assertEqual(result["rust-tests"].issue, "Unresolved Producer Attempt")
-        result, downloaded = collect(failed, {"validate-and-build-rust-macos": {**failed_rust, "run_attempt": None}})
+        result, downloaded = collect(failed, {"validate-and-build-cli-macos": {**failed_rust, "run_attempt": None}})
         self.assertEqual(downloaded, set())
         self.assertIsNone(result["rust-tests"].data)
 
@@ -287,13 +369,13 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
         payloads = {
             f"rust-test-results-{platform}-attempt-1": {"test-results.json": report},
             f"validated-binaries-{platform}-attempt-1": {"binary-identity.json": binary},
-            f"rust-binary-host-simulation-{platform}-attempt-1": {"binary-host-simulation.json": binary["simulation"]},
+            f"binary-host-simulation-{platform}-attempt-1": {"binary-host-simulation.json": binary["simulation"]},
             f"package-validation-{platform}-attempt-1": package_records,
             f"validated-packages-{platform}-attempt-1": metadata,
             f"checksums-validated-packages-{platform}-attempt-1": {"SHA256SUMS.txt": manifest},
             f"installed-host-simulation-{platform}-attempt-1": installed,
         }
-        rust_name, package_name, checksum_name = ("validate and build rust (macOS)", "build macOS package", "verify macOS checksums")
+        rust_name, package_name, checksum_name = ("validate and build cli (macOS)", "build macOS package", "verify macOS checksums")
         timestamp = {"started_at": "2026-12-04T00:00:00Z", "completed_at": "2026-12-04T00:00:02Z"}
 
         def job(index, steps, result="success"):
@@ -311,7 +393,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
             checksum_name: job(12, ("Verify macOS package checksums",)),
         }
         needs = {"base-validation": {"result": "failure", "outputs": {
-            "macos-rust-attempt": "1", "macos-artifact-attempt": "1",
+            "macos-cli-attempt": "1", "macos-package-attempt": "1",
         }}}
         root = CI_SCRIPTS.parents[2]
         generated = datetime(2026, 12, 4, 0, 1, tzinfo=timezone.utc)
@@ -394,8 +476,8 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
 
         result, rendered = pipeline(unresolved)
         macos = result.base.platforms[0]
-        self.assertIs(macos.rust[2].status, ValidationStatus.FAILED)
-        self.assertIs(macos.rust[3].status, ValidationStatus.UNAVAILABLE)
+        self.assertIs(macos.cli[2].status, ValidationStatus.FAILED)
+        self.assertIs(macos.cli[3].status, ValidationStatus.UNAVAILABLE)
         self.assertIs(macos.jobs[0].duration.availability, Availability.UNAVAILABLE)
         self.assertIs(macos.hosts[0].status, ValidationStatus.UNAVAILABLE)
         self.assertTrue(any(item.reason == "Unresolved Producer Attempt" for item in result.diagnostics))
@@ -428,13 +510,13 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
             "validate base preflight": job(1, "failure", (
                 ("Check workflow YAML syntax", "success"), ("Check approved workflow actions", "failure"),
                 ("Test platform-independent scripts", "skipped"))),
-            "validate and build rust (macOS)": job(2, "skipped"),
-            "validate and build rust (Windows)": job(3, "skipped"),
+            "validate and build cli (macOS)": job(2, "skipped"),
+            "validate and build cli (Windows)": job(3, "skipped"),
             "build macOS package": job(4, "skipped"),
             "build Windows package": job(5, "skipped"),
             "verify macOS checksums": job(6, "skipped"),
             "verify Windows checksums": job(7, "skipped"),
-            "rust validation evidence": job(8, "skipped"),
+            "strict validation evidence": job(8, "skipped"),
             "confirm base validation": job(9, "failure"),
             "validate release candidate": job(10, "skipped"),
             "confirm candidate validation": job(11, "failure"),
@@ -465,8 +547,6 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
                 return Record(data=(root / path).read_text(encoding="utf-8"))
             if path == "VERSION":
                 return Record(data="0.9.0" if baseline else version)
-            if path == "rust/Cargo.toml":
-                return Record(data='[workspace.package]\nversion = "1.0.0"')
             return Record(data=f"---\ntitle: {tag} — Example\n---\n")
 
         def pipeline(pages, *, failures=None, invalid_content=False, candidate_failed=False, skipped_report=False):
@@ -502,6 +582,8 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
             with (patch.object(sys, "path", [release_scripts, *sys.path]),
                   patch("workflow_summary.sources.summary.collect_jobs", return_value=snapshot),
                   patch("workflow_summary.sources.summary.read_commit_text", side_effect=committed_text),
+                  patch("workflow_summary.sources.summary.read_workspace_manifest",
+                        return_value=Record(data='[workspace.package]\nversion = "1.0.0"')),
                   patch("workflow_summary.sources.summary.run_attempt", return_value={
                       "id": context.run_id, "run_attempt": 1, "run_started_at": timestamp["started_at"]}),
                   patch("workflow_summary.sources.api.read_api", return_value=pages),
@@ -561,8 +643,8 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
         }
         outputs = {"artifact-attempt": "2", "version": "1.0.0", "tag": "v1.0.0",
                    "manifest_sha256": sha256(manifest(signed)).hexdigest()}
-        outputs.update({"macos-artifact-attempt": "1", "windows-artifact-attempt": "2",
-                        "macos-rust-attempt": "1", "windows-rust-attempt": "1",
+        outputs.update({"macos-package-attempt": "1", "windows-package-attempt": "2",
+                        "macos-cli-attempt": "1", "windows-cli-attempt": "1",
                         "release-content-artifact-attempt": "1", "verification-artifact-key": "v1.0.0"})
         expected_assets = set(signed) | {"SHA256SUMS.txt"}
         signed_digests = {**signed, "SHA256SUMS.txt": outputs["manifest_sha256"]}
@@ -588,7 +670,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
             for overrides, reason in (
                 ({"manifest_sha256": "f" * 64}, "Identity Mismatch"),
                 ({"artifact-attempt": "4"}, "Unresolved Producer Attempt"),
-                ({"macos-artifact-attempt": None}, "Unresolved Producer Attempt"),
+                ({"macos-package-attempt": None}, "Unresolved Producer Attempt"),
                 ({"tag": "v2.0.0"}, "Identity Mismatch"),
                 ({"version": "2.0.0"}, "Identity Mismatch"),
                 ({"artifact-attempt": ""}, "Missing Required Field"),
@@ -664,7 +746,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
                 self.assertEqual(signed_checksums(artifacts, None, outputs, "1.0.0",
                                                   expected_assets).issue, expected)
         with Artifacts(self.context) as artifacts:
-            future_package = {**outputs, "macos-artifact-attempt": "3"}
+            future_package = {**outputs, "macos-package-attempt": "3"}
             self.assertEqual(signed_checksums(artifacts, None, future_package, "1.0.0",
                                               expected_assets).issue, "Identity Mismatch")
 

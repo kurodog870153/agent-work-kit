@@ -12,7 +12,7 @@ root="$scratch/package"; mkdir -p "$root/bin" "$root/instructions" "$scratch/hom
 cp -R -- "$repo_root/skills" "$root/skills"
 cp -- "$repo_root/instructions/global-instructions.md" "$root/instructions/"
 for name in work skill; do
-    binary="$repo_root/rust/target/release/$name"
+    binary="$repo_root/cli/target/release/$name"
     [[ -f "$binary" && ! -L "$binary" && -x "$binary" ]] || fail "Native binary required: $binary"
     cp -- "$binary" "$root/bin/$name" || fail "Copy native binary: $name"
 done

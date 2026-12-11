@@ -10,7 +10,7 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 
 
 def rust_version(repository=REPOSITORY):
-    with (Path(repository) / "rust/Cargo.toml").open("rb") as stream:
+    with (Path(repository) / "cli/Cargo.toml").open("rb") as stream:
         version = tomllib.load(stream)["workspace"]["package"]["rust-version"]
     if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("workspace rust-version must be an exact stable Rust release")

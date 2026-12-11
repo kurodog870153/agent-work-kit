@@ -47,13 +47,13 @@ class HostIdentity:
 @dataclass(frozen=True)
 class PlatformValidation:
     platform: str
-    rust: tuple[Validation, ...]
+    cli: tuple[Validation, ...]
     package: tuple[Validation, ...]
     hosts: tuple[Validation, ...]
     installer: tuple[Validation, ...]
     checksum: Validation
     statistics: RustStatistics
-    rust_environment: DataValue[tuple[tuple[str, str], ...]]
+    cli_environment: DataValue[tuple[tuple[str, str], ...]]
     package_environment: DataValue[tuple[tuple[str, str], ...]]
     binary_hashes: DataValue[tuple[tuple[str, str], ...]]
     host_identity: tuple[HostIdentity, ...]

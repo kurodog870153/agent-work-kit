@@ -20,12 +20,13 @@ class ReleasePackageTests(unittest.TestCase):
         workspace_version = "0.0.0" if release_version != "0.0.0" else "0.0.1"
         with tempfile.TemporaryDirectory() as directory:
             repository = Path(directory)
-            rust = repository / "rust"
-            rust.mkdir()
+            workspace = repository / "cli"
+            workspace.mkdir()
             (repository / "VERSION").write_text(f"{release_version}\n", encoding="ascii")
-            (rust / "Cargo.toml").write_text(
+            (workspace / "Cargo.toml").write_text(
                 f'[workspace.package]\nversion = "{workspace_version}"\n', encoding="utf-8"
             )
+            self.assertEqual(checked_workspace_version(repository), workspace_version)
             with patch("version_guard.validate_lock", return_value=workspace_version):
                 self.assertEqual(checked_version(repository), release_version)
 

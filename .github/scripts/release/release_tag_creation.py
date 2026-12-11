@@ -1,4 +1,4 @@
-"""Create a version tag after all Rust CI jobs pass at HEAD."""
+"""Create a version tag after formal candidate validation passes at HEAD."""
 
 import argparse
 import json

@@ -119,7 +119,7 @@ class BranchValidationTests(unittest.TestCase):
                                  for job in data["jobs"].values() for step in job.get("steps", [])))
 
     def test_base_dependency_chain_and_fail_closed_confirm(self):
-        chain = ("preflight", "rust-ci", "package-ci", "rust-validation-evidence", "confirm-base-validation")
+        chain = ("preflight", "cli-ci", "package-ci", "strict-validation-evidence", "confirm-base-validation")
         for previous, current in zip(chain, chain[1:]):
             self.assertEqual(self.base["jobs"][current]["needs"], previous)
         for source, final in ((self.base, "confirm-base-validation"), (self.candidate, "confirm-candidate-validation")):
@@ -163,13 +163,13 @@ class BranchValidationTests(unittest.TestCase):
         for source, terminal in ((self.base, "confirm-base-validation"), (self.candidate, "confirm-candidate-validation")):
             output = triggers(source)["workflow_call"]["outputs"]
             for platform in ("macos", "windows"):
-                for suffix in ("rust-attempt", "artifact-attempt"):
+                for suffix in ("cli-attempt", "package-attempt"):
                     key = f"{platform}-{suffix}"
                     self.assertEqual(output[key]["value"], f"${{{{ jobs.{terminal}.outputs.{key} }}}}")
 
         publish = workflow("publish-release.yml")["jobs"]
-        forwarded = ("macos-rust-attempt", "windows-rust-attempt",
-                     "macos-artifact-attempt", "windows-artifact-attempt")
+        forwarded = ("macos-cli-attempt", "windows-cli-attempt",
+                     "macos-package-attempt", "windows-package-attempt")
         for current, previous in (
             ("verify-and-attest-release-assets", "validate-release-publication"),
             ("prepare-and-publish-release", "verify-and-attest-release-assets"),
@@ -188,7 +188,7 @@ class BranchValidationTests(unittest.TestCase):
         self.assertEqual(publish["generate-workflow-summary"]["needs"], "verify-published-release")
 
     def test_common_validation_is_read_only_and_packages_do_not_rebuild(self):
-        for filename in ("validation.yml", "release-candidate-validation.yml", "rust-validation.yml", "build-and-validate-packages.yml"):
+        for filename in ("validation.yml", "release-candidate-validation.yml", "cli-validation.yml", "build-and-validate-packages.yml"):
             data = workflow(filename)
             self.assertNotIn("write", data.get("permissions", {}).values())
             for job in data["jobs"].values():
@@ -199,7 +199,7 @@ class BranchValidationTests(unittest.TestCase):
         for obsolete in ("RELEASE_MODE", "inputs.release", "cargo build", "pr-release-"):
             self.assertNotIn(obsolete, package)
         self.assertIn("validated-binaries-", package)
-        self.assertIn("rust_validation_steps.py consume", package)
+        self.assertIn("cli_validation_steps.py consume", package)
         self.assertIn("release/native", package)
         # Fresh Package runners consume binaries, not the Rust Producer's Cargo cache.
         # Fetch locked dependencies before the independent offline Source Installer build.
@@ -211,7 +211,7 @@ class BranchValidationTests(unittest.TestCase):
                          if "cargo fetch" in step.get("run", "")]
                 self.assertEqual(len(fetch), 1)
                 index, step = fetch[0]
-                self.assertEqual(step["working-directory"], "rust")
+                self.assertEqual(step["working-directory"], "cli")
                 self.assertEqual(step["run"].strip(), "cargo fetch --locked")
                 self.assertNotIn("continue-on-error", step)
                 self.assertNotIn("if", step)
@@ -228,7 +228,7 @@ class BranchValidationTests(unittest.TestCase):
         for previous, current in zip(chain, chain[1:]):
             self.assertEqual(jobs[current]["needs"], previous)
         self.assertNotIn("package-ci", jobs)
-        self.assertNotIn("rust-ci", jobs)
+        self.assertNotIn("cli-ci", jobs)
         tag = jobs["create-release-tag"]
         self.assertEqual(tag["permissions"], {"contents": "write"})
         runs = "\n".join(step.get("run", "") for step in tag["steps"])
@@ -242,7 +242,7 @@ class BranchValidationTests(unittest.TestCase):
         attest_index = next(index for index, step in enumerate(verify["steps"])
                             if step.get("uses", "").startswith("actions/attest@"))
         for (index, step), platform, key in zip(verifiers, ("macos-arm64", "windows-x64-msvc"), ("macos", "windows")):
-            attempt = "${{ needs.validate-release-publication.outputs." + key + "-artifact-attempt }}"
+            attempt = "${{ needs.validate-release-publication.outputs." + key + "-package-attempt }}"
             self.assertEqual(step["with"], {"platform": platform,
                              "package-artifact": f"validated-packages-{platform}-attempt-{attempt}",
                              "checksum-artifact": f"checksums-validated-packages-{platform}-attempt-{attempt}"})

@@ -1,4 +1,4 @@
-"""Shared Rust validation steps for macOS and Windows CI."""
+"""Shared CLI validation steps for macOS and Windows CI."""
 
 import argparse
 import hashlib
@@ -40,7 +40,7 @@ def binary_hashes(directory, platform):
 
 
 def validate_binary_identity(identity, platform, commit, run_id, attempt):
-    from rust_validation_evidence import complete_host_simulation
+    from strict_validation_evidence import complete_host_simulation
     if not isinstance(identity, dict):
         raise ValueError("invalid binary identity")
     if (platform not in TARGETS or identity.get("platform") != platform or

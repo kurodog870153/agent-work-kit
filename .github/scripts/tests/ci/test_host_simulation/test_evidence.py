@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "release"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ci"))
 from host_simulation.evidence import scenario_evidence as record, scenario_names
 from host_simulation.simulation import required_scenario_names
-from rust_validation_evidence import complete_capability_scenarios
+from strict_validation_evidence import complete_capability_scenarios
 
 
 peer = ModuleType("host_simulation.scenarios.peer")

@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ci"))
-from rust_validation_evidence import PLATFORMS, HOSTS, REQUIRED_EVIDENCE, validate_evidence
-from rust_validation_steps import TARGETS, binary_hashes
+from strict_validation_evidence import PLATFORMS, HOSTS, REQUIRED_EVIDENCE, validate_evidence
+from cli_validation_steps import TARGETS, binary_hashes
 from package_validation_results import CROSS_VOLUME_SKIP_REASON
 from host_simulation.simulation import required_scenario_names
 COMMIT = "a" * 40

@@ -62,8 +62,8 @@ class ReleaseGateTests(unittest.TestCase):
         sha = "a" * 40
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "rust").mkdir()
-            (root / "rust/Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            (root / "cli").mkdir()
+            (root / "cli/Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
             (root / "VERSION").write_text("1.0.4\n", encoding="utf-8")
             def api(path, *_):
                 if "/git/ref/tags/" in path:

@@ -30,7 +30,7 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
 
     def test_terminal_success_stays_success_with_missing_or_failed_supporting_rows(self):
         summary = self.normalize(WorkflowKind.BRANCH, {"base-validation": {"result": "success"}},
-                                 {"rust-validation-evidence": {"conclusion": "failure"}})
+                                 {"strict-validation-evidence": {"conclusion": "failure"}})
         self.assertIs(summary.outcome.value, ValidationStatus.PASSED)
         self.assertIs(summary.base.strict_gate.status, ValidationStatus.FAILED)
         self.assertIs(summary.completeness, Completeness.INCOMPLETE)
@@ -62,7 +62,7 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
                 {"name": "Check workflow YAML syntax", "conclusion": "success"},
                 {"name": "Check approved workflow actions", "outcome": "failure", "conclusion": "success"},
             ]},
-            "validate-and-build-rust-macos": {"conclusion": "success", "steps": [
+            "validate-and-build-cli-macos": {"conclusion": "success", "steps": [
                 {"name": "Run Rust unit and integration tests", "conclusion": "success"},
                 {"name": "Simulate Host behaviour with the release binaries", "outcome": "failure"},
             ]},
@@ -83,11 +83,11 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
         }
         summary = self.normalize(WorkflowKind.BRANCH, jobs=jobs, evidence=evidence)
         macos = summary.base.platforms[0]
-        self.assertEqual(len(macos.rust), 8)
-        self.assertIs(macos.rust[3].status, ValidationStatus.FAILED)
-        self.assertEqual(macos.rust[3].duration.value.seconds, 0)
-        self.assertEqual(macos.rust[-1].issue, "Conflicting Evidence")
-        self.assertIs(macos.rust[-1].status, ValidationStatus.FAILED)
+        self.assertEqual(len(macos.cli), 8)
+        self.assertIs(macos.cli[3].status, ValidationStatus.FAILED)
+        self.assertEqual(macos.cli[3].duration.value.seconds, 0)
+        self.assertEqual(macos.cli[-1].issue, "Conflicting Evidence")
+        self.assertIs(macos.cli[-1].status, ValidationStatus.FAILED)
         self.assertIs(summary.base.preflight[1].status, ValidationStatus.FAILED)
         self.assertIs(summary.base.preflight[2].status, ValidationStatus.UNAVAILABLE)
         self.assertIs(macos.package[2].status, ValidationStatus.NOT_APPLICABLE)
@@ -157,7 +157,7 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
         self.assertIs(summary.base.strict_gate.status, ValidationStatus.UNAVAILABLE)
 
     def test_platform_job_and_step_outcomes_are_independent(self):
-        job_id = "validate-and-build-rust-macos"
+        job_id = "validate-and-build-cli-macos"
         for raw, expected in (
             ("success", ValidationStatus.PASSED), ("failure", ValidationStatus.FAILED),
             ("cancelled", ValidationStatus.CANCELLED), ("timed_out", ValidationStatus.TIMED_OUT),
@@ -170,9 +170,9 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
                 self.assertIs(summary.outcome.value, ValidationStatus.PASSED)
                 self.assertIs(macos.jobs[0].status, expected)
                 self.assertIs(windows.jobs[0].status, ValidationStatus.UNAVAILABLE)
-                self.assertIs(macos.rust[1].status, ValidationStatus.SKIPPED if raw == "skipped"
+                self.assertIs(macos.cli[1].status, ValidationStatus.SKIPPED if raw == "skipped"
                               else ValidationStatus.UNAVAILABLE)
-                self.assertIs(macos.rust[-1].status, ValidationStatus.SKIPPED if raw == "skipped"
+                self.assertIs(macos.cli[-1].status, ValidationStatus.SKIPPED if raw == "skipped"
                               else ValidationStatus.UNAVAILABLE)
 
     def test_installed_failure_and_binary_simulation_use_independent_evidence(self):
@@ -181,7 +181,7 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
             (platform, "binary-simulation"): {"status": "passed"},
             (platform, "installed-host-codex"): {"status": "failed", "duration_seconds": 7},
         }).base.platforms[0]
-        self.assertIs(result.rust[-1].status, ValidationStatus.PASSED)
+        self.assertIs(result.cli[-1].status, ValidationStatus.PASSED)
         self.assertIs(result.hosts[3].status, ValidationStatus.FAILED)
         self.assertEqual(result.hosts[3].duration.value.seconds, 7)
         self.assertIs(result.hosts[7].status, ValidationStatus.UNAVAILABLE)
@@ -193,12 +193,12 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
         key = (platform, "binary-identity")
         # Raw digest/status alone cannot stand in for source-validated evidence.
         result = self.normalize(WorkflowKind.BRANCH, evidence={key: identity}).base.platforms[0]
-        self.assertIs(result.rust[-1].status, ValidationStatus.UNAVAILABLE)
+        self.assertIs(result.cli[-1].status, ValidationStatus.UNAVAILABLE)
         result = self.normalize(WorkflowKind.BRANCH, evidence={
             key: identity, (platform, "binary-simulation"): {"status": "passed"},
         }).base.platforms[0]
-        self.assertIs(result.rust[-1].status, ValidationStatus.PASSED)
-        self.assertIs(result.rust[-1].duration.availability, Availability.UNAVAILABLE)
+        self.assertIs(result.cli[-1].status, ValidationStatus.PASSED)
+        self.assertIs(result.cli[-1].duration.availability, Availability.UNAVAILABLE)
 
     def test_cross_volume_uses_native_core_on_both_platforms(self):
         skipped = {"status": "skipped", "reason": RECOVERY_SKIP}
@@ -223,8 +223,8 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
     def test_candidate_uses_independent_versions_and_committed_title(self):
         context = replace(read_context(WorkflowKind.PR, self.env), version_baseline_sha="d" * 40)
         files = {("baseline", "VERSION"): "1.2.3", ("candidate", "VERSION"): "2.0.0",
-                 ("baseline", "rust/Cargo.toml"): '[workspace.package]\nversion = "1.2.3"',
-                 ("candidate", "rust/Cargo.toml"): '[workspace.package]\nversion = "1.2.3"',
+                 ("baseline", "workspace-manifest"): '[workspace.package]\nversion = "1.2.3"',
+                 ("candidate", "workspace-manifest"): '[workspace.package]\nversion = "1.2.3"',
                  ("candidate", ".github/release-metadata/v2.0.0.md"): "---\ntitle: v2.0.0 — Candidate change\n---\n"}
         summary = self.normalize(WorkflowKind.PR, {"candidate-validation": {"result": "cancelled"}},
                                  context=context, version_files=files)

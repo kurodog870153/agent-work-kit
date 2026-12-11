@@ -28,8 +28,8 @@ $programs = @(
     $env:ComSpec
     (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe')
     (Get-Command cargo.exe -ErrorAction Stop).Source
-    (Join-Path (Resolve-Path rust/target/release) 'work.exe')
-    (Join-Path (Resolve-Path rust/target/release) 'skill.exe')
+    (Join-Path (Resolve-Path cli/target/release) 'work.exe')
+    (Join-Path (Resolve-Path cli/target/release) 'skill.exe')
 )
 foreach ($program in $programs) {
     if (-not (Test-Path -LiteralPath $program -PathType Leaf)) {

@@ -3,14 +3,14 @@ name: release candidate validation
 on:
   workflow_call:
     outputs:
-      macos-artifact-attempt:
-        value: ${{ jobs.confirm-candidate-validation.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt:
-        value: ${{ jobs.confirm-candidate-validation.outputs.windows-artifact-attempt }}
-      macos-rust-attempt:
-        value: ${{ jobs.confirm-candidate-validation.outputs.macos-rust-attempt }}
-      windows-rust-attempt:
-        value: ${{ jobs.confirm-candidate-validation.outputs.windows-rust-attempt }}
+      macos-package-attempt:
+        value: ${{ jobs.confirm-candidate-validation.outputs.macos-package-attempt }}
+      windows-package-attempt:
+        value: ${{ jobs.confirm-candidate-validation.outputs.windows-package-attempt }}
+      macos-cli-attempt:
+        value: ${{ jobs.confirm-candidate-validation.outputs.macos-cli-attempt }}
+      windows-cli-attempt:
+        value: ${{ jobs.confirm-candidate-validation.outputs.windows-cli-attempt }}
       tag:
         value: ${{ jobs.confirm-candidate-validation.outputs.tag }}
       version:
@@ -34,10 +34,10 @@ jobs:
     needs: base-validation
     runs-on: ubuntu-latest
     outputs:
-      macos-artifact-attempt: ${{ needs.base-validation.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.base-validation.outputs.windows-artifact-attempt }}
-      macos-rust-attempt: ${{ needs.base-validation.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.base-validation.outputs.windows-rust-attempt }}
+      macos-package-attempt: ${{ needs.base-validation.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.base-validation.outputs.windows-package-attempt }}
+      macos-cli-attempt: ${{ needs.base-validation.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.base-validation.outputs.windows-cli-attempt }}
       tag: ${{ needs.base-validation.outputs.tag }}
       version: ${{ needs.base-validation.outputs.version }}
     steps:
@@ -57,10 +57,10 @@ jobs:
     needs: validate-candidate
     runs-on: ubuntu-latest
     outputs:
-      macos-artifact-attempt: ${{ needs.validate-candidate.outputs.macos-artifact-attempt }}
-      windows-artifact-attempt: ${{ needs.validate-candidate.outputs.windows-artifact-attempt }}
-      macos-rust-attempt: ${{ needs.validate-candidate.outputs.macos-rust-attempt }}
-      windows-rust-attempt: ${{ needs.validate-candidate.outputs.windows-rust-attempt }}
+      macos-package-attempt: ${{ needs.validate-candidate.outputs.macos-package-attempt }}
+      windows-package-attempt: ${{ needs.validate-candidate.outputs.windows-package-attempt }}
+      macos-cli-attempt: ${{ needs.validate-candidate.outputs.macos-cli-attempt }}
+      windows-cli-attempt: ${{ needs.validate-candidate.outputs.windows-cli-attempt }}
       tag: ${{ needs.validate-candidate.outputs.tag }}
       version: ${{ needs.validate-candidate.outputs.version }}
     steps:

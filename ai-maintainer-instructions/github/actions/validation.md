@@ -15,15 +15,15 @@ metadata:
 | Workflow | 觸發及責任 |
 | --- | --- |
 | branch-validation.yml | 僅 workflow_dispatch 手動選取分支，呼叫共用 L01 Base Validation。 |
-| validation.yml | L01：Preflight → 雙平台 Rust Producer → 雙平台 Package Consumer → Strict Evidence Gate → Confirm Base。 |
+| validation.yml | L01：Preflight → 雙平台 CLI Producer → 雙平台 Package Consumer → Strict Evidence Gate → Confirm Base。 |
 | release-candidate-validation.yml | L02：呼叫 L01 一次，再驗證 Candidate Version、Availability、Metadata／Content 與 Confirm Candidate。 |
 | pr-release-validation.yml | pull_request；保留合併前完整驗證及版本、發布內容等條件。 |
 | pr-release-credentials-validation.yml | 維持既有 PR Credentials 驗證。 |
 | publish-release.yml | L03：呼叫 L02 一次，完整通過後才建立 Tag，使用同 Run 已驗證 Package 發布。 |
 
 1. Branch 與 PR Validation 各自獨立，不新增跨 Workflow 跳過、結果重用或 PR 存在判斷機制。
-2. Branch 與 PR 重用共用 Preflight、Rust Validation、Package Validation、嚴格證據驗收與 Summary 呈現機制；不複製測試、建置或驗收邏輯。
-3. 所有入口重用相同 L01；平台無關 Python Pure／Mock／Workflow 測試由 Preflight 每 Run 一次，Native Shell／Process／Filesystem 測試只在適用平台執行。Rust Windows/macOS 並行，Package 嚴格依賴 Rust Producer，不以 Release Mode 省略驗證。所有必要 Job 及證據成功才通過；Confirm 使用 always() 拒絕上游失敗、取消或必要 Skip。
+2. Branch 與 PR 重用共用 Preflight、CLI Validation、Package Validation、嚴格證據驗收與 Summary 呈現機制；不複製測試、建置或驗收邏輯。
+3. 所有入口重用相同 L01；平台無關 Python Pure／Mock／Workflow 測試由 Preflight 每 Run 一次，Native Shell／Process／Filesystem 測試只在適用平台執行。CLI Windows/macOS 並行，Package 嚴格依賴 CLI Producer，不以 Release Mode 省略驗證。所有必要 Job 及證據成功才通過；Confirm 使用 always() 拒絕上游失敗、取消或必要 Skip。
 4. Branch 不執行 PR 專屬 Version Guard、Release Metadata、Credentials 或發布操作；不新增驗證範圍選項。
 5. Branch Validation 以 Ref 為群組，重新手動觸發時取消同一 Ref 的舊任務；PR Release Validation 與 PR Release Credentials Validation 各自以 PR Number 為群組，新的執行取消同一 PR、同一 Workflow 的舊任務。各 Workflow 使用獨立群組前綴，不互相取消，不影響其他 Ref 或 PR。
 6. Publish Release 維持既有 `cancel-in-progress: false` 與排程契約，不中止進行中的正式發布。
@@ -63,7 +63,7 @@ metadata:
 
 ## 5. Producer 與 Consumer 身分
 
-1. Rust Producer 在相同 Run 內記錄 Commit、Platform／Target、實際 Producer Attempt、Build Environment、Work/Skill SHA256 及 Binary Simulation 證據；受測前後檔案不得改變。Package 只能下載明確 Producer Artifact，缺失、錯誤來源或 Hash 不符時拒絕，不提供 fallback build。
+1. CLI Producer 在相同 Run 內記錄 Commit、Platform／Target、實際 Producer Attempt、Build Environment、Work/Skill SHA256 及 Binary Simulation 證據；受測前後檔案不得改變。Package 只能下載明確 Producer Artifact，缺失、錯誤來源或 Hash 不符時拒絕，不提供 fallback build。
 2. 封裝前 Binary、ZIP 中 Binary 與各 Host 實際安裝 Binary 必須與受測 SHA256 一致；同 Commit 不足以證明相同產物。Source Build 不以 CI Hash 代替其自身原生驗證，也不得覆蓋正式封裝輸入。
 3. Strict Evidence Gate 直接核對同 Run 的實際 Rust、Binary、ZIP／Checksum 與 Installed 證據；必要具名情境從受驗版本現行執行定義取得，不能由 Evidence 自述必要清單證明完整。JUnit／Doc／Phase 非空、唯一、統計一致、完整 scope、無必要 failed/skipped/ignored 才通過。沿用 Package Validation Artifact 的 Installer Core 結果，按實際 Package Producer Attempt 核對 Commit／Run／Platform／Exit Code、單一跨磁碟結果；只接受實際 Passed 或上述明確環境 SKIP，缺失、重複、其他 SKIP、失敗或來源錯誤拒絕。不新增 Job／Artifact。
 4. Artifact 名稱統一反映功能、平台及實際生產 Attempt；Package 不依 Branch／PR／Publish 分流。部分 Re-run 只接受同 Run／SHA 的有效原 Producer，經相鄰 outputs 原值傳遞 Attempt，不按 latest 任意選取或跨 Run 重用。

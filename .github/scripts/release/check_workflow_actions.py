@@ -16,14 +16,14 @@ APPROVED = {
     "actions/attest@v4",
     "taiki-e/install-action@v2",
     "ruby/setup-ruby@v1",
-    "./.github/workflows/rust-validation.yml",
+    "./.github/workflows/cli-validation.yml",
     "./.github/workflows/validation.yml",
     "./.github/workflows/release-candidate-validation.yml",
     "./.github/workflows/build-and-validate-packages.yml",
-    "./.github/actions/rust-validation-evidence",
+    "./.github/actions/strict-validation-evidence",
     "./.github/actions/verify-release-package-checksums",
     "./.github/actions/select-release-rust-toolchain",
-    "./.github/actions/setup-rust-validation-python",
+    "./.github/actions/setup-validation-python",
     "./.github/actions/verify-windows-batch-line-endings",
 }
 RUBY_REFERENCES = r"""

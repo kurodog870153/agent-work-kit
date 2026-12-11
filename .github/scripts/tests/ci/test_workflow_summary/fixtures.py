@@ -15,7 +15,7 @@ def run_env(*, run_id=4, attempt=2, **overrides):
 
 
 def simulation_payload(mode, hashes=None, attempt=1):
-    from rust_validation_evidence import REQUIRED_EVIDENCE, required_scenario_names
+    from strict_validation_evidence import REQUIRED_EVIDENCE, required_scenario_names
 
     scenarios = {name: {"status": "passed", "scripted_turns": ["input"],
                         "observed_cli": ["work status: exit 0"], "assertions": ["verified"]}

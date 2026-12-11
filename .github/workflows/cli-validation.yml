@@ -1,16 +1,16 @@
-name: rust validation
+name: cli validation
 
 on:
   workflow_call:
     outputs:
-      macos-rust-attempt:
-        value: ${{ jobs.validate-and-build-rust-macos.outputs.artifact-attempt }}
-      windows-rust-attempt:
-        value: ${{ jobs.validate-and-build-rust-windows.outputs.artifact-attempt }}
+      macos-cli-attempt:
+        value: ${{ jobs.validate-and-build-cli-macos.outputs.artifact-attempt }}
+      windows-cli-attempt:
+        value: ${{ jobs.validate-and-build-cli-windows.outputs.artifact-attempt }}
 
 jobs:
-  validate-and-build-rust-macos:
-    name: validate and build rust (macOS)
+  validate-and-build-cli-macos:
+    name: validate and build cli (macOS)
     runs-on: macos-latest
     outputs:
       artifact-attempt: ${{ steps.artifact-attempt.outputs.value }}
@@ -19,10 +19,10 @@ jobs:
       actions: read
     defaults:
       run:
-        working-directory: rust
+        working-directory: cli
     steps:
-      - &rust_checkout
-        name: Check out source for Rust validation
+      - &cli_checkout
+        name: Check out source for CLI validation
         uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -40,7 +40,7 @@ jobs:
         working-directory: .
         run: python3 -B .github/scripts/ci/check_checkout_line_endings.py
       - name: Set up Rust toolchain
-        run: python3 -B ../.github/scripts/ci/rust_validation_steps.py setup
+        run: python3 -B ../.github/scripts/ci/cli_validation_steps.py setup
       - &install_nextest
         name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -77,10 +77,10 @@ jobs:
         with:
           name: rust-test-results-macos-arm64-attempt-${{ github.run_attempt }}
           path: |
-            rust/.ci-results/*.json
-            rust/.ci-results/test.log
-            rust/.ci-results/doc.log
-            rust/target/nextest/ci/junit.xml
+            cli/.ci-results/*.json
+            cli/.ci-results/test.log
+            cli/.ci-results/doc.log
+            cli/target/nextest/ci/junit.xml
           retention-days: 90
           if-no-files-found: warn
           include-hidden-files: true
@@ -90,29 +90,29 @@ jobs:
         run: python3 ../.github/scripts/ci/rust_test_results.py enforce --directory .ci-results --junit target/nextest/ci/junit.xml --min-doc-tests 1
       - name: Build Work and Skill release binaries
         id: release-build
-        run: python3 -B ../.github/scripts/ci/rust_validation_steps.py build
+        run: python3 -B ../.github/scripts/ci/cli_validation_steps.py build
       - name: Simulate Host behaviour with the release binaries
         id: binary-simulation
-        run: python3 -B ../.github/scripts/ci/rust_validation_steps.py simulation
+        run: python3 -B ../.github/scripts/ci/cli_validation_steps.py simulation
       - name: Upload Host simulation evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: rust-binary-host-simulation-macos-arm64-attempt-${{ github.run_attempt }}
-          path: rust/.ci-results/binary-host-simulation.json
+          name: binary-host-simulation-macos-arm64-attempt-${{ github.run_attempt }}
+          path: cli/.ci-results/binary-host-simulation.json
           include-hidden-files: true
           if-no-files-found: warn
       - name: Upload validated release binaries
         uses: actions/upload-artifact@v7
         with:
           name: validated-binaries-macos-arm64-attempt-${{ github.run_attempt }}
-          path: rust/.ci-binaries/*
+          path: cli/.ci-binaries/*
           include-hidden-files: true
           if-no-files-found: error
 
 
-  validate-and-build-rust-windows:
-    name: validate and build rust (Windows)
+  validate-and-build-cli-windows:
+    name: validate and build cli (Windows)
     runs-on: windows-latest
     outputs:
       artifact-attempt: ${{ steps.artifact-attempt.outputs.value }}
@@ -123,9 +123,9 @@ jobs:
       WORK_RUST_TARGET: x86_64-pc-windows-msvc
     defaults:
       run:
-        working-directory: rust
+        working-directory: cli
     steps:
-      - *rust_checkout
+      - *cli_checkout
       - name: Set up validation Python
         uses: actions/setup-python@v7
         with:
@@ -139,7 +139,7 @@ jobs:
         working-directory: .
         run: python -B .github/scripts/ci/check_checkout_line_endings.py
       - name: Set up Rust toolchain
-        run: python -B ../.github/scripts/ci/rust_validation_steps.py setup
+        run: python -B ../.github/scripts/ci/cli_validation_steps.py setup
       - *install_nextest
       - name: Record runner environment
         run: python -B ../.github/scripts/ci/rust_test_results.py environment --directory .ci-results --platform windows-x64-msvc --target $env:WORK_RUST_TARGET
@@ -171,10 +171,10 @@ jobs:
         with:
           name: rust-test-results-windows-x64-msvc-attempt-${{ github.run_attempt }}
           path: |
-            rust/.ci-results/*.json
-            rust/.ci-results/test.log
-            rust/.ci-results/doc.log
-            rust/target/nextest/ci/junit.xml
+            cli/.ci-results/*.json
+            cli/.ci-results/test.log
+            cli/.ci-results/doc.log
+            cli/target/nextest/ci/junit.xml
           retention-days: 90
           if-no-files-found: warn
           include-hidden-files: true
@@ -184,22 +184,22 @@ jobs:
         run: python ../.github/scripts/ci/rust_test_results.py enforce --directory .ci-results --junit target/nextest/ci/junit.xml --min-doc-tests 1
       - name: Build Work and Skill release binaries
         id: release-build
-        run: python -B ../.github/scripts/ci/rust_validation_steps.py build
+        run: python -B ../.github/scripts/ci/cli_validation_steps.py build
       - name: Simulate Host behaviour with the release binaries
         id: binary-simulation
-        run: python -B ../.github/scripts/ci/rust_validation_steps.py simulation
+        run: python -B ../.github/scripts/ci/cli_validation_steps.py simulation
       - name: Upload Host simulation evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: rust-binary-host-simulation-windows-x64-msvc-attempt-${{ github.run_attempt }}
-          path: rust/.ci-results/binary-host-simulation.json
+          name: binary-host-simulation-windows-x64-msvc-attempt-${{ github.run_attempt }}
+          path: cli/.ci-results/binary-host-simulation.json
           include-hidden-files: true
           if-no-files-found: warn
       - name: Upload validated release binaries
         uses: actions/upload-artifact@v7
         with:
           name: validated-binaries-windows-x64-msvc-attempt-${{ github.run_attempt }}
-          path: rust/.ci-binaries/*
+          path: cli/.ci-binaries/*
           include-hidden-files: true
           if-no-files-found: error

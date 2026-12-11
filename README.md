@@ -35,7 +35,7 @@ $work 為網站新增聯絡表單，送出後顯示成功或失敗訊息，並�
 
 若中途離開，稍後在新的對話請 Work 繼續同一份 Discussion，它會從已保存的記錄接續尚未回答的問題。要開始工作時，指定正式 TASK 並明確授權執行；Work 依已保存的規格、驗收條件與執行阻礙進行工作。執行、驗收與修訂都會保存在 Work 記錄，可從 Discussion、TASK、Execution 追溯到 Acceptance。
 
-Host AI 會透過安裝入口與內建契約探索所需操作；使用者只需描述目標與授權範圍。CLI 的契約與探索設計見 [Rust 架構](ai-maintainer-instructions/rust/architecture.md#4-公開契約與資料流)，Host 的使用責任見 [Skill 架構](ai-maintainer-instructions/skills/architecture.md#35-cli-契約)。
+Host AI 會透過安裝入口與內建契約探索所需操作；使用者只需描述目標與授權範圍。CLI 的契約與探索設計見 [CLI 架構](ai-maintainer-instructions/cli/architecture.md#4-公開契約與資料流)，Host 的使用責任見 [Skill 架構](ai-maintainer-instructions/skills/architecture.md#35-cli-契約)。
 
 Tooling 是獨立的 Skill，不依賴 Work 或 Global Instructions，可以單獨使用；Work 的操作需要工具規範時，Host 也會動態載入 Tooling。載入 Tooling 不代表授權執行工具。
 
@@ -45,13 +45,13 @@ Work 的 Task 按需組合適用技術規範，將必要限制、決策及驗收
 
 離線修復須另外授權、完整備份原始資料並隔離所有寫入，只在副本上驗證及處理。修復必須保留原始需求、確認、歷史及證據；無法確認資料語意或一致性時，保留備份並停止受影響的修復。
 
-修復能力與資料完整性限制見 [Rust 架構](ai-maintainer-instructions/rust/architecture.md#4-公開契約與資料流)，Host 審查與替換責任見 [Skill 架構](ai-maintainer-instructions/skills/architecture.md#4-work-skill)。
+修復能力與資料完整性限制見 [CLI 架構](ai-maintainer-instructions/cli/architecture.md#4-公開契約與資料流)，Host 審查與替換責任見 [Skill 架構](ai-maintainer-instructions/skills/architecture.md#4-work-skill)。
 
 ## 5. 進一步閱讀
 
 1. [AI 維護規範入口](ai-maintainer-instructions/README.md)。
 2. [Skill 架構](ai-maintainer-instructions/skills/architecture.md)。
-3. [Rust 架構](ai-maintainer-instructions/rust/architecture.md)。
+3. [CLI 架構](ai-maintainer-instructions/cli/architecture.md)。
 4. [安裝器架構](ai-maintainer-instructions/release/installer-architecture.md)。
 
 ## 6. 授權
