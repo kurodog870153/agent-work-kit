@@ -157,6 +157,11 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
                     f"{index}. {section}" for index, section in enumerate(["Validation Overview", *sections], 1)])
                 self.assertEqual("| Pull Request |" in text, kind in (WorkflowKind.PR, WorkflowKind.CREDENTIALS))
                 self.assertEqual("| Trusted Workflow Commit |" in text, kind is WorkflowKind.CREDENTIALS)
+                for label in ("Lean Toolchain", "Lean Proofs and Integrity"):
+                    if kind is WorkflowKind.CREDENTIALS:
+                        self.assertNotIn(label, text)
+                    else:
+                        self.assertIn(f"| {label} | Passed |", text)
                 self.assertEqual(text.count("<details"), text.count("</details>"))
                 for obsolete in ("Cargo Check", "Compile Tests", "CLI Smoke", "Step Details", "Actor"):
                     self.assertNotIn(obsolete, text)
@@ -283,6 +288,12 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
         def missing_phase_duration(jobs, evidence):
             evidence[platform, "installer-core"].pop("duration_seconds")
 
+        def missing_lean(jobs, evidence):
+            jobs["preflight"]["steps"].pop()
+
+        def failed_lean(jobs, evidence):
+            jobs["preflight"]["steps"][-1]["outcome"] = "failure"
+
         for mutate, scope, reason, absent, retained in (
             (missing_rust, "CLI Runner Environment", "Missing Required Field",
              "| Cargo | Unavailable | cargo 1.100.0 |", "| Rust Compiler | rustc 1.100.0 | rustc 1.100.0 |"),
@@ -294,6 +305,10 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
              "| Preflight | Unavailable |", "Strict Evidence Gate: Passed"),
             (missing_phase_duration, "Installer Core Duration", "Missing Required Field",
              "| Installer Core | Unavailable |", "| Installer Core | Passed | Passed |"),
+            (missing_lean, "Lean Proofs and Integrity", "Missing Step Record",
+             "| Lean Proofs and Integrity | Unavailable |", "| Lean Toolchain | Passed |"),
+            (failed_lean, "Strict Evidence Validation", "Conflicting Evidence",
+             "| Lean Proofs and Integrity | Failed |", "Strict Evidence Gate: Passed"),
         ):
             with self.subTest(scope=scope, reason=reason):
                 data = self.fixture(WorkflowKind.BRANCH, mutate)

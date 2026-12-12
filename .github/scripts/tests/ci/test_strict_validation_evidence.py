@@ -140,7 +140,8 @@ class RustValidationEvidenceTests(unittest.TestCase):
             attempts = dict.fromkeys(PLATFORMS, "1")
             path = rust["windows-x64-msvc"] / ".ci-results/test-results.json"
             original = path.read_text(encoding="utf-8")
-            for change in ("skipped", "unknown", "missing_outcome", "ignored_doc", "missing_doc_count"):
+            for change in ("failed", "cancelled", "timed_out", "skipped", "unknown", "missing_outcome",
+                           "ignored_doc", "missing_doc_count"):
                 with self.subTest(change=change):
                     result = json.loads(original)
                     if change == "ignored_doc":

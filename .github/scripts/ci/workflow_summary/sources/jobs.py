@@ -11,8 +11,10 @@ def collect_jobs(context):
     job_shas = {context.commit}
     if context.pr_head_sha:
         job_shas.add(context.pr_head_sha)
+    invalid_snapshot = False
 
     def read(suffix, attempt=None):
+        nonlocal invalid_snapshot
         for _ in range(2):
             try:
                 response = subprocess.run(
@@ -30,8 +32,8 @@ def collect_jobs(context):
                     name = job["name"]
                     if (type(job_id) is not int or job_id <= 0 or job_id in ids
                             or not isinstance(name, str) or not name or name in names
-                            or job.get("run_id", context.run_id) != context.run_id
-                            or job.get("head_sha", context.commit) not in job_shas):
+                            or type(job.get("run_id")) is not int or job["run_id"] != context.run_id
+                            or job.get("head_sha") not in job_shas):
                         raise ValueError("Invalid job identity")
                     reported = job.get("run_attempt")
                     if reported is not None and (
@@ -42,17 +44,26 @@ def collect_jobs(context):
                     ids.add(job_id)
                     names.add(name)
                 return jobs
-            except (OSError, AttributeError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            except (AttributeError, ValueError, KeyError, TypeError):
+                # Conflicting or incomplete provenance must not fall back to
+                # an older successful snapshot of this run.
+                invalid_snapshot = True
+                return None
+            except (OSError, subprocess.SubprocessError):
                 continue
         return None
 
     latest = read("/jobs?filter=latest&per_page=100")
+    if invalid_snapshot:
+        return {}
     jobs = {} if latest is None else {job["name"]: job for job in latest}
     unresolved = set(jobs)
     for attempt in range(context.attempt, 0, -1):
         if latest is not None and not unresolved:
             break
         records = read(f"/attempts/{attempt}/jobs?per_page=100", attempt)
+        if invalid_snapshot:
+            return {}
         if records is None:
             break
         for job in records:

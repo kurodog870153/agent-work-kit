@@ -12,9 +12,56 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "release"))
 from release_package import DOWNLOADERS, PLATFORMS, build_downloaders, build_packages, checked_version, checked_workspace_version, tracked_skill_files, write_outer_checksums
+from release_package_integrity import verify_binary_identity, verify_tree, verify_zip
 
 
 class ReleasePackageTests(unittest.TestCase):
+    def test_repository_maintainer_resources_stay_outside_release_packages(self):
+        repository = Path(__file__).resolve().parents[4]
+        platform = "windows-x64-msvc"
+        config = PLATFORMS[platform]
+        # Exercise the real repository allowlist and ZIP producer. These bytes
+        # and environment describe a fixture, not a native Windows validation.
+        environment = {field: "fixture" for field in (
+            "runner_os", "cpu_architecture", "runner_image_name", "runner_image_version",
+            "os_name", "os_version", "os_build")}
+        environment["runner_label"] = config["runner_label"]
+        expected = {path.as_posix() for path in tracked_skill_files(repository)}
+        expected.update(("instructions/global-instructions.md", "LICENSE", "README.md",
+                         Path(config["installer"]).name, "installer/cli/options.tsv",
+                         "release-info.json", *config["binaries"]))
+        expected.update((Path("installer") / Path(source).relative_to(
+            "os-scripts/windows/installer")).as_posix() for source in config["modules"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binaries = [root / name for name in ("work.exe", "skill.exe")]
+            for binary in binaries:
+                binary.write_bytes(f"fixture {binary.name}".encode())
+            identity = {"commit": "a" * 40, "platform": platform, "target": config["target"],
+                        "sha256": {name: hashlib.sha256(binary.read_bytes()).hexdigest()
+                                   for name, binary in zip(("work", "skill"), binaries)}}
+            archives = build_packages(repository, root / "output", platform, *binaries,
+                                      identity["commit"], environment, identity)
+            for host, path in zip(("codex", "claude"), archives):
+                with self.subTest(host=host):
+                    entries = verify_zip(path)
+                    self.assertEqual(set(entries), expected)
+                    self.assertFalse(any(
+                        part in {"formal-verification", ".lake", "ai-maintainer-instructions"}
+                        or part.endswith((".lean", ".olean"))
+                        or part in {"lean-toolchain", "lakefile.toml", "lake-manifest.json"}
+                        for name in entries for part in Path(name).parts))
+                    verify_binary_identity(path, identity)
+                    with zipfile.ZipFile(path) as archive:
+                        self.assertEqual(set(archive.namelist()), expected | {"SHA256SUMS"})
+                        self.assertEqual(json.loads(archive.read("release-info.json"))["host"], host)
+                        extracted = root / host
+                        archive.extractall(extracted)
+                    self.assertEqual(verify_tree(extracted), entries)
+                    (extracted / "bin/work.exe").write_bytes(b"changed")
+                    with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                        verify_tree(extracted)
+
     def test_release_version_is_independent_of_workspace_version(self):
         release_version = (Path(__file__).resolve().parents[4] / "VERSION").read_text(encoding="ascii").strip()
         workspace_version = "0.0.0" if release_version != "0.0.0" else "0.0.1"

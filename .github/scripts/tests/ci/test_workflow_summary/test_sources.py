@@ -57,7 +57,9 @@ class WorkflowSummarySourceTests(unittest.TestCase):
         self.assertEqual(producer_source(self.context, jobs["rust"]).value.attempt, 1)
 
     def jobs_response(self, jobs):
-        return subprocess.CompletedProcess([], 0, json.dumps([{"jobs": jobs}]).encode())
+        return subprocess.CompletedProcess([], 0, json.dumps([{"jobs": [
+            {"run_id": self.context.run_id, "head_sha": self.context.commit, **job} for job in jobs
+        ]}]).encode())
 
     @patch("workflow_summary.sources.jobs.subprocess.run")
     def test_jobs_retry_matches_actual_ids_across_attempts(self, run):

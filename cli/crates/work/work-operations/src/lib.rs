@@ -11,7 +11,7 @@ mod task;
 
 pub use codec::{decode, encode, record_digest, seal, unseal};
 pub use correction::new_correction;
-pub use digest::{approval_digest, digest};
+pub use digest::{approval_digest, digest, preview_digest_matches, preview_generation_digest};
 pub use discussion::{apply_round, new_discussion};
 pub use repair::{seal_record, validate_record};
 pub use task::{

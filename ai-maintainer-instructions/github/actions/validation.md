@@ -68,3 +68,7 @@ metadata:
 3. Strict Evidence Gate 直接核對同 Run 的實際 Rust、Binary、ZIP／Checksum 與 Installed 證據；必要具名情境從受驗版本現行執行定義取得，不能由 Evidence 自述必要清單證明完整。JUnit／Doc／Phase 非空、唯一、統計一致、完整 scope、無必要 failed/skipped/ignored 才通過。沿用 Package Validation Artifact 的 Installer Core 結果，按實際 Package Producer Attempt 核對 Commit／Run／Platform／Exit Code、單一跨磁碟結果；只接受實際 Passed 或上述明確環境 SKIP，缺失、重複、其他 SKIP、失敗或來源錯誤拒絕。不新增 Job／Artifact。
 4. Artifact 名稱統一反映功能、平台及實際生產 Attempt；Package 不依 Branch／PR／Publish 分流。部分 Re-run 只接受同 Run／SHA 的有效原 Producer，經相鄰 outputs 原值傳遞 Attempt，不按 latest 任意選取或跨 Run 重用。
 5. Summary 讀取正式 Gate 與當次實際證據，呈現 Binary Identity、跨平台差異及 Installed Smoke；不自行創造成功、不顯示已移除階段，不新增獨立 Summary Artifact、平行驗收框架或永久 Test Registry。
+
+## 6. Lean 正式驗證
+
+L01 Ubuntu Preflight 使用固定工具鏈執行依賴準備、乾淨專案建置、公理與 Kernel 完整性檢查，細節依 [Lean 架構](../../formal-verification/architecture.md)。必要 Step 失敗須沿既有相鄰相依與 Confirm 傳遞，不增加 Job／Artifact 或平行 Gate，不取代既有 Python、Rust、Native、Host Simulation 與交付驗證。以實際受驗 SHA 的 Run／Attempt／Step／Log 驗收，Lean 統計與 Rust Identity／Count／Digest／Doc 分開。

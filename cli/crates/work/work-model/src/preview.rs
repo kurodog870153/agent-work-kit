@@ -137,7 +137,8 @@ pub struct TaskPreviewSaveRequest {
     #[serde(default)]
     /// Planning dispositions for the scoped requirements.
     pub requirement_resolutions: Vec<RequirementResolution>,
-    /// Exact prior Preview digest, or null for expected absence. Not approval.
+    /// Exact prior Preview digest for one replacement, or null for expected absence.
+    /// Each successful save returns a fresh digest. This field does not grant approval.
     pub expected_digest: Option<String>,
 }
 

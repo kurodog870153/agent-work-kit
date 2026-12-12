@@ -1,0 +1,164 @@
+module
+
+public import AgentWorkKit.Installer.Entry
+
+@[expose] public section
+
+namespace AgentWorkKit.Installer.State
+
+open Identity Entry
+
+-- os-scripts/{mac,windows}/installer/{state,target,install/resources}; E2E verification and
+-- host_simulation/installed_entry.py. This is a semantic view after native
+-- strict JSON/path/type checks, not another parser/schema. readFacts covers
+-- the seven root keys, file record keys, decoded duplicate keys, absolute
+-- normalized base, version/status, legal paths/hash and Global consistency.
+-- Pretty JSON/UTF-8/LF and physical equality stay native test responsibilities.
+structure Record where
+  installation : Installation
+  versions : Versions
+  globalEnabled : Bool
+  files : List File
+  deriving DecidableEq, Repr
+
+structure Observation where
+  target : Installation
+  versions : Versions
+  actual : List File
+  readFacts : Bool
+  physicalSafe : Bool
+  entryPathsMatch : Bool
+  pendingTransaction : Bool
+  deriving DecidableEq, Repr
+
+def complete (g : Bool) (component : Nat → Component) (files : List File) : Prop :=
+  (∀ c ∈ required g, ∃ f ∈ files, component f.path = c) ∧
+    (∀ f ∈ files, component f.path ∈ required g) ∧
+    (files.filter (fun f => component f.path == .global)).length = if g then 1 else 0
+
+-- Publication consistency is distinct from consumer usability. A residual
+-- committed transaction may yield a successful installer warning, but the
+-- Installed reader refuses it until cleanup.
+structure Consistent (r : Record) (o : Observation) (component : Nat → Component) : Prop where
+  reader : o.readFacts = true
+  physical : o.physicalSafe = true
+  entries : o.entryPathsMatch = true
+  identity : r.installation = o.target
+  versions : r.versions = o.versions
+  unique : (r.files.map File.path).Nodup
+  actual : r.files.Perm o.actual
+  participants : complete r.globalEnabled component r.files
+
+def valid (r : Record) (o : Observation) (component : Nat → Component) : Prop :=
+  Consistent r o component ∧ o.pendingTransaction = false
+
+noncomputable def inspect (r : Record) (o : Observation) (component : Nat → Component) :
+    Option Record := by
+  classical
+  exact if valid r o component then some r else none
+
+theorem inspect_success_iff (r : Record) (o : Observation) (c : Nat → Component) :
+    inspect r o c = some r ↔ valid r o c := by
+  classical
+  simp [inspect]
+
+theorem state_existence_does_not_establish_validity (r : Record) (o : Observation)
+    (c : Nat → Component) (bad : ¬valid r o c) : inspect r o c = none := by
+  classical
+  simp [inspect, bad]
+
+theorem wrong_installation_rejects (r : Record) (o : Observation) (c : Nat → Component)
+    (bad : r.installation ≠ o.target) : inspect r o c = none := by
+  apply state_existence_does_not_establish_validity
+  exact fun h => bad h.1.identity
+
+theorem mixed_versions_reject (r : Record) (o : Observation) (c : Nat → Component)
+    (bad : r.versions ≠ o.versions) : inspect r o c = none := by
+  apply state_existence_does_not_establish_validity
+  exact fun h => bad h.1.versions
+
+theorem pending_transaction_is_not_valid_installation (r : Record) (o : Observation)
+    (c : Nat → Component) (h : o.pendingTransaction = true) : inspect r o c = none := by
+  apply state_existence_does_not_establish_validity
+  intro v
+  have pending := v.2
+  simp [h] at pending
+
+theorem consistent_publication_can_still_be_unusable (r : Record) (o : Observation)
+    (c : Nat → Component) (consistent : Consistent r o c)
+    (pending : o.pendingTransaction = true) : Consistent r o c ∧ ¬valid r o c := by
+  refine ⟨consistent, ?_⟩
+  intro v
+  have clear := v.2
+  simp [pending] at clear
+
+theorem missing_or_tampered_actual_resources_reject (r : Record) (o : Observation)
+    (c : Nat → Component) (bad : ¬r.files.Perm o.actual) : inspect r o c = none := by
+  apply state_existence_does_not_establish_validity
+  exact fun h => bad h.1.actual
+
+theorem invalid_reader_or_unsafe_entry_rejects (r : Record) (o : Observation)
+    (c : Nat → Component)
+    (bad : o.readFacts = false ∨ o.physicalSafe = false ∨ o.entryPathsMatch = false) :
+    inspect r o c = none := by
+  apply state_existence_does_not_establish_validity
+  intro h
+  have reader := h.1.reader
+  have physical := h.1.physical
+  have entries := h.1.entries
+  rcases bad with b | b | b <;> simp_all
+
+theorem success_links_state_to_exact_resources (r : Record) (o : Observation)
+    (c : Nat → Component) (h : valid r o c) :
+    r.installation = o.target ∧ r.versions = o.versions ∧ r.files.Perm o.actual :=
+  ⟨h.1.identity, h.1.versions, h.1.actual⟩
+
+theorem success_covers_every_required_participant (r : Record) (o : Observation)
+    (c : Nat → Component) (h : valid r o c) (part : Component)
+    (hp : part ∈ required r.globalEnabled) : ∃ f ∈ o.actual, c f.path = part := by
+  obtain ⟨f, hf, hc⟩ := h.1.participants.1 part hp
+  exact ⟨f, h.1.actual.mem_iff.mp hf, hc⟩
+
+theorem disabled_global_has_no_manifest_participant (g : Bool) (c : Nat → Component)
+    (files : List File) (h : complete g c files) (disabled : g = false)
+    (f : File) (hf : f ∈ files) : c f.path ≠ .global := by
+  intro bad
+  have member := h.2.1 f hf
+  rw [bad, disabled] at member
+  simp [required] at member
+
+theorem manifest_enumeration_order_is_irrelevant (r : Record) (o : Observation)
+    (c : Nat → Component) (other : List File) (h : o.actual.Perm other) :
+    valid r {o with actual := other} c ↔ valid r o c := by
+  constructor
+  · intro ⟨v, clear⟩
+    exact ⟨⟨v.reader, v.physical, v.entries, v.identity, v.versions, v.unique,
+      v.actual.trans h.symm, v.participants⟩, clear⟩
+  · intro ⟨v, clear⟩
+    exact ⟨⟨v.reader, v.physical, v.entries, v.identity, v.versions, v.unique,
+      v.actual.trans h, v.participants⟩, clear⟩
+
+-- One optional authority, not independent per-component states.
+def replace (_authority : Option Record) (next : Record) : Option Record := some next
+
+theorem publication_has_one_authoritative_state (old : Option Record) (next : Record) :
+    replace old next = some next := rfl
+
+def witnessComponent (n : Nat) : Component :=
+  match n with
+  | 0 => .work | 1 => .tooling | 2 => .shared | 3 => .workCli
+  | 4 => .skillCli | 5 => .hostWork | _ => .hostTooling
+
+def witnessRecord : Record := ⟨⟨1, .codex⟩, ⟨2, 3⟩, false,
+  [⟨0, 10⟩, ⟨1, 11⟩, ⟨2, 12⟩, ⟨3, 13⟩, ⟨4, 14⟩, ⟨5, 15⟩, ⟨6, 16⟩]⟩
+
+def witnessObservation : Observation :=
+  ⟨witnessRecord.installation, witnessRecord.versions, witnessRecord.files,
+    true, true, true, false⟩
+
+theorem valid_state_with_distinct_versions_is_reachable :
+    valid witnessRecord witnessObservation witnessComponent := by
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, .refl _, ?_⟩, rfl⟩ <;>
+    simp [witnessRecord, complete, required, witnessComponent]
+
+end AgentWorkKit.Installer.State

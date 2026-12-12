@@ -142,6 +142,36 @@ fn an_invalid_next_set_rejects_the_switch() {
 }
 
 #[test]
+fn invalid_old_sources_are_reported_as_a_full_context_reset() {
+    let mut store = store();
+    store.put("work", "instructions/task/instructions.md", "broken");
+    let switched = switch(&store, dto(&["task"]), dto(&["execute"])).unwrap();
+    assert!(switched.reset && switched.reused.is_empty() && switched.dropped.is_empty());
+    let reason = switched.reset_reason.unwrap();
+    assert_eq!(reason.common.reason, "missing_frontmatter");
+    assert_eq!(reason.scope.as_deref(), Some("branch"));
+    assert_eq!(reason.selection.as_deref(), Some("work"));
+    assert_eq!(
+        reason.source.as_deref(),
+        Some("skill(work):instructions/task/instructions.md")
+    );
+    assert_eq!(
+        switched.added,
+        [
+            "shared:bootstrap.md",
+            "skill(work):instructions/instructions.md",
+            "skill(work):instructions/execute/instructions.md"
+        ]
+    );
+    let mut wrong = dto(&["task"]);
+    wrong.schema = "wrong-schema".to_owned();
+    assert_eq!(
+        switch(&store, wrong, dto(&["execute"])).unwrap_err().reason,
+        Reason::InvalidRequest
+    );
+}
+
+#[test]
 fn independent_task_dimensions_and_references_leave_context_on_switch() {
     let mut store = store();
     let language = format!(
@@ -188,6 +218,7 @@ fn independent_task_dimensions_and_references_leave_context_on_switch() {
     let found = discover(&store, "work", "execute").unwrap();
     assert!(found.children.is_empty() && found.failures.is_empty());
     let switched = switch(&store, active, dto(&["execute"])).unwrap();
+    assert!(!switched.reset);
     assert_eq!(
         switched.reused,
         [

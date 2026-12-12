@@ -203,7 +203,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 1. 依實際組合及相依關係載入完整必要來源，按來源身分去重，Host 檢查適用性及語意相容性。
 2. 需求、操作、能力、適用條件或來源改變時，重新評估候選集合。
 3. 重用仍有效且適用的正文（包含跨 Skill 的同一 Shared Bootstrap／Module），只將新增或失效的正文重新帶入上下文。
-4. 切換前由 Skill CLI 驗證完整候選及相依關係、Host 確認語意無衝突，再整體替換有效集合。
+4. 切換前由 Skill CLI 驗證完整新候選及相依關係、Host 確認適用且語意無衝突，再整體替換有效集合。舊來源失效不阻擋有效新集合；此時 `skill switch` 回傳 `reset=true`，Host 清除整個舊上下文並按 `added` 順序完整載入，不重用舊正文。舊集合有效時維持增量切換；新集合無效仍拒絕，不退回失效舊集合。切換不授予操作權限。
 5. 不限制檔案讀取及異動偵測技術，不要求 SHA、Fingerprint、持久化 Selection Manifest 或版本綁定。
 
 ### 3.4 失敗處理
@@ -356,3 +356,7 @@ Tooling 為獨立 Runtime Skill，可單獨啟用，不另設 Tooling Rust 領�
 2. Installed Host Smoke 驗證各實體 Host 的 SKILL.md、同組 Shared／Root／CLI／State 路徑、非安裝 CWD、獨立 Work／Tooling Discovery／Resolve 及代表性正式讀寫。只有 Actions 規範的 Producer／ZIP／Installed Binary 身分鏈成立，才可用 Smoke 取代完整 Installed Simulation；身分未成立不得精簡。
 3. 具名情境必須在實際執行處定義前置、模擬輸入與決策、實際 CLI、Assertion 及結果。必要情境取自受驗版本的現行執行定義，不固定歷史案例編號／數量、不讓 Evidence 自述清單自證。沒有 CLI 的禁止操作情境須實際斷言無操作／無寫入。
 4. 腳本的固定決策僅為可重現模擬，不是真實 AI 語意判斷；不因此新增 Runtime 語意引擎、Workflow、Registry 或持久化選取權威。CI 執行次數、Artifact 及 Gate 由 Actions 規範定義。
+
+## 8. 形式化規格維護
+
+確定性的文件、來源、載入及正式資料規則，以及可精確表達的適用性／強度組合、功能決策、操作偏序、批准與恢復協議，依 [Lean 架構](../formal-verification/architecture.md) §2.1／§6.2 維護外部模型與實際變更範例。條件式進展不代表 AI 必然遵守或外部操作必然成功；Host 的自然語言判斷、真正授權及實際結果仍明列為外部責任。Runtime 規範與具名 Host Simulation 保留各自權威，不載入 Lean 或維護文件；純文件重排不強制改模型。

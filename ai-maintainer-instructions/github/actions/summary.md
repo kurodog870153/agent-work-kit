@@ -47,3 +47,7 @@ metadata:
 
 1. `.github/scripts/tests/ci/test_workflow_summary/` 按責任分組，使用既有 Preflight unittest discovery 一次執行。共用 Fixture 採可覆寫的合成輸入，每次建立新物件。保留 Model、狀態、比較、格式純測試，模擬 API／Artifact／Attempt，真實 Python module／Writer、實際 Credentials Bootstrap 與 Workflow Contract 測試。
 2. 四種文件需驗證章節、適用範圍、合法環境 Skip、可信失敗、缺失／資料衝突、重跑來源、受信任 SHA、安全 escaping、退出碼及裁減。以有效斷言維護覆蓋，只有替代覆蓋確認後才移除舊測試及實作。跨模組來源、狀態與完整性問題優先使用正式 Collector→Normalization→Rendering 路徑的整合正反向測試，只 mock 外部 Job/API/Git/Artifact I/O，重用合成 Fixture，不為每個反例新增 Test Method 或重複正式 Validator。使用合成 Secret 與模擬服務。正式 Runner、Credentials Workflow SHA、發布及 GitHub 原生渲染由實際適用事件的驗收證據確認。
+
+## 6. Lean 呈現邊界
+
+Base Preflight 分列 `Lean Toolchain` 與 `Lean Proofs and Integrity`，取同 Run／SHA 且已核實 Attempt 的實際 Step outcome；缺失或未確認來源保持 Unavailable，不使用舊成功補足。Lean 模組／定理與完整性輸出留在正式 Job Log，不加入 Rust Workspace／Doc 統計或新 Artifact。正式 Gate 及信任邊界依 [Lean 架構](../../formal-verification/architecture.md) 與 Actions 驗證規範，Summary 不重跑 Proof 或參與 Gate。

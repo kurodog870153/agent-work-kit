@@ -197,7 +197,7 @@ flowchart LR
 
 ### 5.3 Preview 批准
 
-1. TASK Preview Save／Review／Apply 以獨立 Preview ID 及 SHA-256 Approval Digest，綁定整體 Canonical Candidate 與明確的實際 Reviewed Dependencies（含不存在及相關集合）。
+1. TASK Preview Save／Review／Apply 以獨立 Preview ID 及含儲存序號的 SHA-256 Approval Digest，綁定整體 Canonical Candidate 與明確的實際 Reviewed Dependencies（含不存在及相關集合）。每次成功 Save 都產生新摘要，包含原樣重存。Store 在同一把鎖下分配持久序號並驗證預期摘要。清除 Preview 仍保留已分配序號。
 2. Record Digest 與 Approval Digest 語意分離；Correction 沿用獨立候選批准契約。
 3. Feature 在 Save 產生並驗證候選、實際 reviewed dependencies、相關集合及安全發布順序。
 4. 保存後由 Host 審查並取得確切 Digest 的獨立批准；Port 表達固定型別條件。
@@ -269,3 +269,7 @@ flowchart LR
 2. Windows／macOS 的共通 Link 測試使用同名 Identity 與等效的檔案／目錄拒絕斷言；Windows Junction／File Symbolic Link 與 macOS file／directory symlink 必須真實建立。能力或權限不足須明確失敗並保留診斷，不以 return／ignore／Silent Skip 通過。
 3. 持續清理沒有現行價值的歷史名稱黑名單、重複 Setup、Helper、參數及斷言；無完整承接證據者保留。不得為減量門檻、固定測試數量或形式覆蓋比例改變有效驗證，不建立永久測試 Registry。
 4. Workspace 的完整編譯、Discovery、Execution、Doc 及跨平台 Evidence 契約由 [Actions 驗證規範](../github/actions/validation.md) 定義；本節只定義測試責任，不重複 CI 編排。
+
+## 7. 形式化規格維護
+
+Work／Skill／Contract 外部業務契約變更時，依 [Lean 架構](../formal-verification/architecture.md) 同步核對模型、必要性質及現行來源。純實作重構不強制改 Lean；原有 Rust 測試及跨平台證據仍須保留。Lean 不參與 Cargo 建置或 Runtime，也不產生 Rust。

@@ -16,12 +16,15 @@ use work_model::{
     ReviewedDependencies, TASK_ACCEPTANCE_SCHEMA, TASK_PREVIEW_FILE_SCHEMA, TASK_SCHEMA,
     TaskPreview, TaskPreviewEnvelope, WorkError,
 };
-use work_operations::{approval_digest, decode, encode, seal, unseal};
+use work_operations::{
+    decode, encode, preview_digest_matches, preview_generation_digest, seal, unseal,
+};
 
 const LOCK_FILE: &str = "lock";
 const RECORDS: &str = "records";
 const PREVIEW: &str = "preview";
 const WRITE_TMP: &str = "write.tmp";
+const PREVIEW_GENERATION: &str = "preview-generation";
 const LOCK_ATTEMPTS: u32 = 100;
 const LOCK_WAIT: Duration = Duration::from_millis(20);
 
@@ -288,7 +291,7 @@ impl FsStore {
         let envelope: TaskPreviewEnvelope = decode(&text)?;
         if envelope.schema != TASK_PREVIEW_FILE_SCHEMA
             || &envelope.preview.id != id
-            || approval_digest(&envelope.preview)? != envelope.digest
+            || !preview_digest_matches(&envelope.preview, &envelope.digest)?
         {
             return Err(WorkError::new(
                 Reason::InvalidRecord,
@@ -402,11 +405,41 @@ impl FsStore {
         }
     }
 
+    // Reserve under the same root lock as Preview CAS. A reservation can leave
+    // a gap if publication fails. Keeping it outside the Preview prevents
+    // reusing a digest across cleanup and recreation.
+    fn reserve_preview_generation(&self) -> Result<u64, WorkError> {
+        let path = self.root.join(PREVIEW_GENERATION);
+        physical_entry(&path, false)?;
+        let previous = match fs::read_to_string(&path) {
+            Ok(text) => text
+                .parse::<u64>()
+                .map_err(|_| WorkError::new(Reason::InvalidRecord, "invalid Preview generation"))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(storage(&error, "read Preview generation")),
+        };
+        let generation = previous.checked_add(1).ok_or_else(|| {
+            WorkError::new(Reason::StorageFailure, "Preview generation exhausted")
+        })?;
+        self.clear_temporary()?;
+        self.publish(&path, &generation.to_string(), previous != 0)?;
+        Ok(generation)
+    }
+
     // Caller holds the root exclusive lock. Formal records are published with
-    // an atomic non-replacing hard link. Only non-formal previews can be replaced
-    // with a same-filesystem atomic rename.
+    // an atomic non-replacing hard link. Preview files and their generation
+    // counter can be replaced with a same-filesystem atomic rename.
     fn publish(&self, target: &Path, text: &str, replace: bool) -> Result<(), WorkError> {
         let temporary = self.root.join(WRITE_TMP);
+        #[cfg(test)]
+        let fault = if target
+            .file_name()
+            .is_some_and(|name| name == PREVIEW_GENERATION)
+        {
+            None
+        } else {
+            self.fault.get()
+        };
         let result = (|| {
             let mut file = OpenOptions::new()
                 .write(true)
@@ -429,7 +462,7 @@ impl FsStore {
                 fs::create_dir_all(parent).map_err(|e| storage(&e, "create record dir"))?;
             }
             #[cfg(test)]
-            if self.fault.get() == Some(Fault::InterruptBeforePublish) {
+            if fault == Some(Fault::InterruptBeforePublish) {
                 return Err(WorkError::new(
                     Reason::StorageFailure,
                     "interrupted before publication",
@@ -448,7 +481,7 @@ impl FsStore {
                 })?;
             }
             #[cfg(test)]
-            if self.fault.get() == Some(Fault::InterruptAfterPublish) {
+            if fault == Some(Fault::InterruptAfterPublish) {
                 return Err(WorkError::new(
                     Reason::StorageFailure,
                     "interrupted after publication",
@@ -456,7 +489,7 @@ impl FsStore {
             }
             let stored = fs::read_to_string(target).map_err(|e| storage(&e, "read back"))?;
             #[cfg(test)]
-            let stored = if self.fault.get() == Some(Fault::CorruptReadback) {
+            let stored = if fault == Some(Fault::CorruptReadback) {
                 format!("{stored}!")
             } else {
                 stored
@@ -468,7 +501,7 @@ impl FsStore {
         })();
         #[cfg(test)]
         if matches!(
-            self.fault.get(),
+            fault,
             Some(Fault::InterruptBeforePublish | Fault::InterruptAfterPublish)
         ) {
             return result;
@@ -572,9 +605,10 @@ impl RecordStore for FsStore {
             &preview.reviewed_dependencies.records,
             &preview.reviewed_dependencies.collections,
         )?;
+        let generation = self.reserve_preview_generation()?;
         let envelope = TaskPreviewEnvelope {
             schema: TASK_PREVIEW_FILE_SCHEMA.to_owned(),
-            digest: approval_digest(preview)?,
+            digest: preview_generation_digest(preview, generation)?,
             preview: preview.clone(),
         };
         let target = self.preview_path(&preview.id)?;

@@ -105,7 +105,7 @@ class EntryTests(unittest.TestCase):
                     text = writer.read_text(encoding="utf-8")
                     self.assertIn(f"| Release Credentials | {expected} |", text)
                     for excluded in ("private-credentials-fixture", "Base Validation", "Release Publication",
-                                     "Test Statistics", "Runner Environment"):
+                                     "Test Statistics", "Runner Environment", "Lean Toolchain", "Lean Proofs and Integrity"):
                         self.assertNotIn(excluded, text)
                     writer.unlink()
 

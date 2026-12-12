@@ -47,6 +47,27 @@ jobs:
           python3 -B -m unittest discover -s .github/scripts/tests/ci -p 'test_*.py'
           python3 -B -m unittest discover -s .github/scripts/tests/release -p 'test_*.py'
           python3 -B -m unittest discover -s .github/scripts/tests/version-guard -p 'test_*.py'
+      - name: Set up pinned Lean toolchain
+        shell: bash
+        working-directory: formal-verification
+        env:
+          ELAN_HOME: ${{ runner.temp }}/validation-elan
+        run: |
+          install_dir="$(mktemp -d "$RUNNER_TEMP/elan-install.XXXXXX")"
+          trap 'rm -rf "$install_dir"' EXIT
+          curl --fail --location --silent --show-error https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz -o "$install_dir/elan.tar.gz"
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $install_dir/elan.tar.gz" | sha256sum --check
+          tar -xzf "$install_dir/elan.tar.gz" -C "$install_dir"
+          "$install_dir/elan-init" -y --no-modify-path --default-toolchain none
+          "$ELAN_HOME/bin/elan" toolchain install "$(cat lean-toolchain)"
+          "$ELAN_HOME/bin/elan" --version
+          echo "$ELAN_HOME/bin" >> "$GITHUB_PATH"
+      - name: Verify Lean proofs and integrity
+        shell: bash
+        working-directory: formal-verification
+        env:
+          ELAN_HOME: ${{ runner.temp }}/validation-elan
+        run: python3 -B scripts/ci.py
 
   cli-ci:
     name: cli validation
