@@ -86,7 +86,7 @@ def on_demand_loading(skill, skills_dir, scratch, evidence):
                                 selections=[{"skill": "work", "nodes": ["execute"]}]), encoding="utf-8")
     delta = skill.ok("switch", "--install", skills_dir, "--active", wanted, "--next", switched)
     execute_source = prefix + "execute/instructions.md"
-    check(set(delta["reused"]) == common and set(delta["added"]) == {execute_source}
+    check(delta["reset"] is False and set(delta["reused"]) == common and set(delta["added"]) == {execute_source}
           and set(delta["dropped"]) == expected_task, "Task to Execute switch")
     next_sources = skill.ok("resolve", "--install", skills_dir, "--request", switched)["sources"]
     check({item["source"] for item in next_sources} == common | {execute_source},

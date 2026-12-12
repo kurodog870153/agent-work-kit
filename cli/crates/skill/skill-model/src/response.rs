@@ -67,14 +67,20 @@ pub struct ResolveData {
     pub sources: Vec<SourceData>,
 }
 
-/// Source changes between two independently validated selection sets.
+/// Replacement of the active context by a completely validated next set.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SwitchData {
-    /// Sources present in both selections.
+    /// When true, discard the entire old context before loading `added` in order.
+    /// `reused` and `dropped` are empty because the old set could not be validated.
+    pub reset: bool,
+    /// Actual old-source failure for reporting its reason, source and affected scope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reset_reason: Option<ErrorData>,
+    /// Valid sources present in both selections; body freshness is checked by Host.
     pub reused: Vec<String>,
     /// Sources to load for the next selection.
     pub added: Vec<String>,
-    /// Sources present only in the active selection.
+    /// Sources to remove incrementally when `reset` is false.
     pub dropped: Vec<String>,
 }
 

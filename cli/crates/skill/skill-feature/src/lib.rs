@@ -13,7 +13,7 @@ pub use discover::{Child, Discovery, discover};
 pub use loader::Loaded;
 pub use port::{DirEntry, SourceContent, SourceStore};
 pub use resolve::{
-    Delta, ReferenceSelection, Request, Resolution, Selection, plan_switch, resolve,
+    Delta, ReferenceSelection, Request, Resolution, Selection, plan_switch, resolve, switch,
 };
 pub use validate::{Report, validate_all};
 

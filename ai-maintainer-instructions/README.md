@@ -9,6 +9,7 @@
 | [github/](github/) | GitHub Actions、Issue、需求討論及任務規劃；依 actions/、issues/ 子領域探索。 |
 | [release/](release/) | 版本管理、發布、打包及安裝器。 |
 | [cli/](cli/) | Rust Workspace 架構、crate 職責、公開契約、資料流及測試。 |
+| [formal-verification/](formal-verification/) | Lean 業務與指示協議規格、規則變更範例、證明完整性、工具鏈與 CI／交付邊界。 |
 | [skills/](skills/) | Skill 架構、共用文件契約、規範載入及 Work／Tooling 責任邊界。 |
 
 ## 2. 規範載入

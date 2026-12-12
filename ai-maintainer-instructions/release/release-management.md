@@ -52,3 +52,7 @@ metadata:
 2. PR／Commit 只作變更範圍及來源證據，不能提供 Title／Description fallback。初次版本占用與同 Run 合法 Re-run 分離；已發布、其他 Run、錯誤 Tag／Commit 或不明歷史皆拒絕。
 3. 完整候選驗收通過後才能建立 Tag；正式發布只使用同 Run 已驗證 Package／Checksum，不重新建置或封裝。保留內容、資產、Attestation、Tag／Commit、發布狀態及發布後完整性驗證，不因共用 Workflow 放寬安全要求。
 4. L01／L02／L03 的執行編排、權限、Artifact／Attempt 傳遞與 Strict Evidence Gate 依 [Actions 驗證規範](../github/actions/validation.md)。發布證據的 Summary 呈現依 [Summary 規範](../github/actions/summary.md)。版本與內容政策由本文件定義。
+
+## 7. 形式化規格邊界
+
+版本、候選、資產與發布契約變更依 [Lean 架構](../formal-verification/architecture.md) 核對外部模型。純摘要編輯不強制修改 Lean；證明不授權升版或發布，不取代 Metadata、實際資產、Checksum、Attestation 及發布後驗證。Lean 與維護資源不納入 Release ZIP。

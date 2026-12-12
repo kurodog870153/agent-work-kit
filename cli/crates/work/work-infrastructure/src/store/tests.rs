@@ -633,7 +633,7 @@ fn preview_cas_checks_id_content_and_cleanup_without_touching_other_plans() {
     let first = store.save_preview(&plan, None).unwrap();
     assert_eq!(
         first.digest,
-        "fdc45bb5e3b609e1e99299617e2d934e17e22588689580149d99784a30ad87cb"
+        "1:f3534dae5290335adc8272304bee456281a0296c2d4a4f6a5f0da263253e989c"
     );
     assert_eq!(store.read_preview(&plan.id).unwrap(), Some(first.clone()));
 
@@ -816,6 +816,60 @@ fn incompatible_old_discussion_is_rejected_without_rewriting_or_removing_it() {
     assert!(append(&store, discussion("legacy", 2), 1).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), old);
     assert!(!directory.join("v0002.json").exists());
+}
+
+#[test]
+fn preview_generations_are_single_use_across_resave_and_recreation() {
+    let dir = Dir::new("preview-generation");
+    let plan = preview("plan");
+    let store = FsStore::open(&dir.0);
+    let first = store.save_preview(&plan, None).unwrap();
+    let second = store.save_preview(&plan, Some(&first.digest)).unwrap();
+    assert_ne!(second.digest, first.digest);
+    assert_eq!(
+        store
+            .save_preview(&plan, Some(&first.digest))
+            .unwrap_err()
+            .reason,
+        Reason::VersionConflict
+    );
+    store.remove_preview(&plan.id, &second.digest).unwrap();
+    let reopened = FsStore::open(&dir.0);
+    let third = reopened.save_preview(&plan, None).unwrap();
+    assert_ne!(third.digest, first.digest);
+    assert_ne!(third.digest, second.digest);
+    assert_eq!(
+        reopened
+            .remove_preview(&plan.id, &second.digest)
+            .unwrap_err()
+            .reason,
+        Reason::VersionConflict
+    );
+}
+
+#[test]
+fn legacy_preview_can_be_read_and_replaced_once() {
+    let dir = Dir::new("legacy-preview");
+    let store = FsStore::open(&dir.0);
+    let plan = preview("plan");
+    let legacy = work_model::TaskPreviewEnvelope {
+        schema: work_model::TASK_PREVIEW_FILE_SCHEMA.to_owned(),
+        digest: work_operations::approval_digest(&plan).unwrap(),
+        preview: plan.clone(),
+    };
+    let path = store.preview_path(&plan.id).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, work_operations::encode(&legacy).unwrap()).unwrap();
+    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(legacy.clone()));
+    let fresh = store.save_preview(&plan, Some(&legacy.digest)).unwrap();
+    assert_ne!(fresh.digest, legacy.digest);
+    assert_eq!(
+        store
+            .save_preview(&plan, Some(&legacy.digest))
+            .unwrap_err()
+            .reason,
+        Reason::VersionConflict
+    );
 }
 
 #[test]

@@ -34,6 +34,126 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
     def setUp(self):
         self.context = read_context(WorkflowKind.PUBLISH, run_env(attempt=3))
 
+    def test_lean_steps_use_verified_job_snapshot_through_rendering(self):
+        """Mock only external API/Git I/O; retain collection and attempt resolution."""
+        context = replace(self.context, kind=WorkflowKind.BRANCH)
+        root = CI_SCRIPTS.parents[2]
+        timestamp = {"started_at": "2026-12-04T00:00:00Z", "completed_at": "2026-12-04T00:00:02Z"}
+        setup = "Set up pinned Lean toolchain"
+        proof = "Verify Lean proofs and integrity"
+        current = {
+            "id": 30, "name": "validate base / validate base preflight",
+            "run_id": context.run_id, "head_sha": context.commit, "run_attempt": 3,
+            "conclusion": "success", **timestamp,
+            "steps": [{"name": name, "conclusion": "success", **timestamp} for name in (
+                "Check workflow YAML syntax", "Check approved workflow actions",
+                "Test platform-independent scripts", setup, proof,
+            )],
+        }
+        previous = {**deepcopy(current), "id": 10, "run_attempt": 1}
+
+        def committed_text(context, path, *, baseline=False):
+            return Record(data=(root / path).read_text(encoding="utf-8")) if path.startswith(
+                ".github/workflows/") else Record(data="6.0.1")
+
+        def pipeline(snapshot, *, latest=None, attempt_records=None, terminal="failure"):
+            def response(records):
+                return subprocess.CompletedProcess([], 0, json.dumps([{"jobs": records}]).encode())
+
+            def api(command, **kwargs):
+                endpoint = command[-1]
+                if "filter=latest" in endpoint:
+                    records = [snapshot] if latest is None else latest
+                else:
+                    attempt = int(endpoint.split("/attempts/")[1].split("/")[0])
+                    records = (attempt_records or {}).get(attempt, [snapshot] if attempt == 3 else [previous])
+                if isinstance(records, Exception):
+                    raise records
+                return response(records)
+
+            needs = {"base-validation": {"result": terminal, "outputs": {}}}
+            with (patch("workflow_summary.sources.jobs.subprocess.run", side_effect=api) as calls,
+                  patch("workflow_summary.sources.summary.read_commit_text", side_effect=committed_text),
+                  patch("workflow_summary.sources.summary.run_attempt", return_value={
+                      "id": context.run_id, "run_attempt": 3, "run_started_at": timestamp["started_at"]})):
+                inputs, options = collect_summary(context, needs)
+            data = normalize_summary(context, datetime(2026, 12, 4, 0, 1, tzinfo=timezone.utc),
+                                     needs, *inputs, **options)
+            return data, render_summary(data), calls.call_args_list
+
+        for raw, expected in (
+            ("success", ValidationStatus.PASSED), ("failure", ValidationStatus.FAILED),
+            ("skipped", ValidationStatus.SKIPPED), ("cancelled", ValidationStatus.CANCELLED),
+            ("timed_out", ValidationStatus.TIMED_OUT), ("unknown", ValidationStatus.UNAVAILABLE),
+            (None, ValidationStatus.UNAVAILABLE),
+        ):
+            for name, index in ((setup, 3), (proof, 4)):
+                with self.subTest(step=name, result=raw):
+                    snapshot = deepcopy(current)
+                    snapshot["steps"][index]["conclusion"] = raw
+                    data, rendered, _ = pipeline(snapshot)
+                    row = data.base.preflight[index]
+                    self.assertIs(row.status, expected)
+                    self.assertEqual((row.source.run_id, row.source.commit, row.source.attempt, row.source.job_id),
+                                     (context.run_id, context.commit, 3, 30))
+                    self.assertIn(f"| {row.name} | {expected.value.replace('_', ' ').capitalize()} |", rendered)
+                    self.assertIs(data.outcome.value, ValidationStatus.FAILED)
+                    self.assertIn("**Validation Result: Failed**", rendered)
+                    self.assertIsNone(row.source.artifact)
+
+        for change, issue in (("missing", "Missing Step Record"), ("duplicate", "Duplicate Evidence")):
+            snapshot = deepcopy(current)
+            if change == "missing":
+                snapshot["steps"].pop()
+            else:
+                snapshot["steps"].append(deepcopy(snapshot["steps"][-1]))
+            data, rendered, _ = pipeline(snapshot, terminal="success")
+            self.assertIs(data.base.preflight[-1].status, ValidationStatus.UNAVAILABLE)
+            self.assertEqual(data.base.preflight[-1].issue, issue)
+            self.assertIn("**Validation Result: Passed**", rendered)
+            self.assertIn("**Summary Completeness: Incomplete**", rendered)
+
+        # A whole skipped job proves non-execution, but a successful job with
+        # no proof step cannot supply that step's result.
+        snapshot = {**current, "conclusion": "skipped", "steps": []}
+        data, _, _ = pipeline(snapshot)
+        self.assertTrue(all(row.status is ValidationStatus.SKIPPED for row in data.base.preflight))
+        self.assertTrue(all(row.duration.availability is Availability.NOT_EXECUTED for row in data.base.preflight))
+
+        # Partial reruns may reuse the same verified job ID from attempt 1.
+        data, _, _ = pipeline(previous, attempt_records={3: [], 2: [], 1: [previous]})
+        self.assertIs(data.base.preflight[-1].status, ValidationStatus.PASSED)
+        self.assertEqual(data.base.preflight[-1].source.attempt, 1)
+        snapshot = deepcopy(current)
+        snapshot["steps"][-1]["conclusion"] = "failure"
+        data, _, _ = pipeline(snapshot)
+        self.assertIs(data.base.preflight[-1].status, ValidationStatus.FAILED)
+        self.assertEqual(data.base.preflight[-1].source.attempt, 3)
+        data, _, _ = pipeline(current, attempt_records={3: OSError("synthetic unavailable")})
+        self.assertIs(data.base.preflight[-1].status, ValidationStatus.UNAVAILABLE)
+        self.assertEqual(data.base.preflight[-1].issue, "Unresolved Producer Attempt")
+
+        for field, values in (("head_sha", ("f" * 40, None)), ("run_id", (999, None)),
+                              ("run_attempt", (0, 4, "3"))):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    invalid = {**current, field: value}
+                    data, rendered, calls = pipeline(invalid)
+                    self.assertIs(data.base.preflight[-1].status, ValidationStatus.UNAVAILABLE)
+                    self.assertIn("**Validation Result: Failed**", rendered)
+                    self.assertEqual(len(calls), 1)
+        for field in ("head_sha", "run_id"):
+            invalid = deepcopy(current)
+            del invalid[field]
+            data, _, calls = pipeline(invalid)
+            self.assertIs(data.base.preflight[-1].status, ValidationStatus.UNAVAILABLE)
+            self.assertEqual(len(calls), 1)
+        data, _, _ = pipeline(current, latest=[current, deepcopy(current)])
+        self.assertIs(data.base.preflight[-1].status, ValidationStatus.UNAVAILABLE)
+        # Conflicting attempt lookups also must not resurrect an old success.
+        data, _, _ = pipeline(current, attempt_records={3: [{**current, "run_attempt": 1}]})
+        self.assertIs(data.base.preflight[-1].status, ValidationStatus.UNAVAILABLE)
+
     def test_workspace_versions_use_only_manifests_from_fixed_commits(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -509,7 +629,9 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
         jobs = {
             "validate base preflight": job(1, "failure", (
                 ("Check workflow YAML syntax", "success"), ("Check approved workflow actions", "failure"),
-                ("Test platform-independent scripts", "skipped"))),
+                ("Test platform-independent scripts", "skipped"),
+                ("Set up pinned Lean toolchain", "skipped"),
+                ("Verify Lean proofs and integrity", "skipped"))),
             "validate and build cli (macOS)": job(2, "skipped"),
             "validate and build cli (Windows)": job(3, "skipped"),
             "build macOS package": job(4, "skipped"),

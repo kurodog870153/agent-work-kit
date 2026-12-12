@@ -1,0 +1,95 @@
+---
+name: Lean 形式化驗證架構
+description: 維護 Lean 業務與指示協議規格、證明、工具鏈及依賴時適用；單純維護產品實作或執行既有產品測試時不適用。
+metadata:
+  tags:
+    - formal-verification
+    - lean
+---
+
+# Lean 形式化驗證架構
+
+## 1. 規格與信任邊界
+
+1. Lean 以抽象狀態、操作前後條件與不變量描述外部業務契約。依規則證明合法操作可達、非法操作被拒絕，以及合法歷程保留不變量。
+2. Lean Kernel 驗證模型內的證明。既有測試驗證實作與交付行為。模型須明列 Host 授權、Runner、API 及外部證據的信任假設。
+3. Lean 用於正式 CI 與可選的本機維護。產品、安裝器和 Release ZIP 不依賴 Lean，也不從 Lean 產生 Rust。
+
+## 2. 規則來源與模組
+
+1. 按 Work、Skill、Contract、Installer、CI、Release 組織模組。依實際共通語意重用模型，保留各領域的操作與失敗語意。
+2. 根據現行規範、外部行為及具名測試確認規則，在模型附近記錄來源及假設。先釐清規格衝突，再更新模型、證明與實作測試。
+3. 正式模組須直接或間接由 [AgentWorkKit 根模組](../../formal-verification/AgentWorkKit.lean) 匯入。
+
+### 2.1 指示協議的來源與責任
+
+1. 依 [Skill 架構](../skills/architecture.md)、[Shared Bootstrap](../../skills/shared/bootstrap.md)、各 Skill 入口、Root、適用 Node／Reference，以及啟用時的 [Global Instructions](../../instructions/global-instructions.md) 判斷義務。Global 可選；不同 Skill 獨立啟用，來源與強度不建立額外優先權。正式模型旁記錄實際來源及抽象假設，技術規範的具體正確性仍由目標專案審查與測試承接。
+2. [Skill.Obligations](../../formal-verification/AgentWorkKit/Skill/Obligations.lean) 的 `binding` 先判適用性：Required 不可自行豁免，Default 偏離須有依據、原因與影響，Recommended 不強制。`collect` 精確合併、去重來源義務；`compatible_iff_a_conforming_choice_exists` 從正向義務構造合法選擇，不預設所有規範相容。`valid_sources_do_not_prove_consistency` 明示來源驗證與語意相容不同；矛盾停止受影響操作並取得必要決策，不自行刪除義務。
+3. [Skill.Protocol](../../formal-verification/AgentWorkKit/Skill/Protocol.lean) 承接功能評估、同情境決策重用、來源載入偏序及重新驗證；缺少恢復證據不推定同意。原生 Discovery 的推薦分支有自身前置條件，不套用為使用者直接選取 Skill 的限制。功能選取、候選批准與操作授權獨立。切換重用 [Skill.Incremental](../../formal-verification/AgentWorkKit/Skill/Incremental.lean)：有效新集合可替換失效舊集合；reset 時 Host 丟棄整個舊上下文並完整載入新正文，新集合無效仍拒絕。相同來源身分不能證明正文未變或仍適用。
+4. [Skill.ToolPolicy](../../formal-verification/AgentWorkKit/Skill/ToolPolicy.lean) 分開組合 Capability、Interface 與 Family 政策；工具名稱不推出其他政策或授權。`admissible` 檢查實際目標／效果授權、來源綁定、適用性、完整性及不明效果後的觀察；未知效果不能視為唯讀。Workspace、Project、實際路徑、Revision、Session、Parser／Index 的抽象身分須由外部證據解釋，不要求產品新增全域版本或指紋。工具輸出不能改寫權限，完整回報欄位也不證明內容真實。
+5. [Work.Protocol](../../formal-verification/AgentWorkKit/Work/Protocol.lean) 描述適用目的所需的里程碑偏序，不要求所有工作走完整固定流程。合法初始狀態、任意合法歷程、拒絕與等待／恢復須一起核對；有限進展依賴有限且相依封閉的目的與可用外部 Gate。內部可找到下一步不代表外部授權必會取得、工具必會成功或 AI 必然終止。Global 啟用時的安全／變更義務與一般 Work 義務分開；實質變更撤除直接及間接受影響的當前證據，不刪歷史。
+6. [Work.ReviewProtocol](../../formal-verification/AgentWorkKit/Work/ReviewProtocol.lean) 將保存、審查、真正批准綁定同一實際候選與相依資料；每次 Save 有新的候選代次。`submit` 將該候選清單交給既有 Apply，`domainGate` 另檢查實際 Execution／Acceptance／完成條件，不以成功 flag 或泛型批准 token 代替。未知／部分結果先觀察，僅在原候選、批准、來源與授權仍有效時重試；不自動回滾已發布歷史。完整寫入後驗證失敗不自動還原；已知歸屬的部分寫入才依安全授權恢復。離線替換另須修復授權、原始備份、寫入隔離、語意、固定歷史與跨紀錄一致性驗證，Seal 不等於批准。
+7. 條款的自然語言解釋、適用性、使用者回覆歸屬、實際工具觀察與驗收判斷均為外部責任；Lean 不執行 AI、不證明 AI 理解或必然遵守。維護時須明示這些輸入，並核對現行 Runtime、CLI 與具名 Host Simulation。Host Simulation 是情境測試，不能宣稱真實 Host 語意已驗證，也不能取代原生實作／交付測試。
+
+## 3. 工具鏈與建置
+
+1. `lean-toolchain` 固定 Elan 使用的 Lean 與隨附 Lake，`lakefile.toml` 固定 Mathlib 與 CSLib 的直接依賴版本。目前 Lean 為 4.36.0，兩個直接依賴均為 v4.36.0；以已提交配置為版本權威。解析後的 `lake-manifest.json` 由 Git 忽略。升級時一併驗證工具鏈與依賴的相容性。
+2. 在 `formal-verification/` 從乾淨 checkout 執行 `lake update` 與 `lake build`。正式 CI 由共用 L01 Ubuntu Preflight 執行。使用可信的相容上游快取時，仍須乾淨建置專案本身。
+
+## 4. 定理重用與證明完整性
+
+1. 優先重用 Init、Std、Mathlib、CSLib 及既有遞移依賴中語意相符的定義、定理與工具。確認型別、前提及結論，採用最小必要匯入。搜尋與分析工具只輔助開發，正式建置不得依賴線上搜尋。
+2. 以 `#print axioms` 或等效方式核對遞移公理依賴。允許 `propext`、`Classical.choice`、`Quot.sound`。禁止未完成證明、未批准的公理，以及以原生求值或 `unsafe` 繞過 Kernel 證明檢查。
+
+## 5. 完整性檢查與變更審查
+
+1. 依固定配置完成 `lake update` 後，在儲存庫根目錄執行 `python3 -B formal-verification/scripts/check.py`（Python 3.11 以上）。檢查器從現行來源發現模組，清除本專案產物後建置預設根入口，再依 Lean 環境的宣告所屬模組核對匯入完整性；業務來源須明列具名定理，不能只靠編譯器產生的等式滿足此條件。不使用歷史定理數或人工證明清單作 Gate。
+2. `scripts/audit.lean` 對本專案宣告檢查遞移公理，並在僅含上游模組的新環境以 Lean `Kernel.Environment.replay` 重查安全宣告（含私有輔助、產生的定理及 inductive constructor／recursor 一致性）。編譯器產生的 unsafe／partial 執行輔助不參與重播；原始碼不得自行宣告 unsafe／partial，安全證明不得依賴它們。Lean／Elan、編譯器、檢查器、固定上游來源與相容快取仍是信任邊界，不宣稱重建全部上游或獨立驗證 Kernel 本身。
+3. 原始碼檢查拒絕未完成證明、額外 axiom、原生求值繞過、設定覆寫及自訂 elaborator／macro／初始化機制；新增這類機制或調整 Lake 選項前須重新審查完整性設計，不能直接略過檢查。檢查工具置於 `scripts/`，不屬業務規格，也不能作為正式模型的依賴。
+4. 維護檢查機制後執行 `python3 -B formal-verification/scripts/test_integrity.py`。負向案例在暫存副本修改來源，使用獨立本專案產物及既有上游套件快取；檢查錯誤證明、公理、漏匯入及可機械辨識的必要性質缺失確實失敗。完成後重新執行正常完整性檢查，不在工作區留下故障來源。
+5. 審查定義、Statement、前提或信任假設的差異時，重新讀取附近的實際規範／函式／具名測試；確認成功、拒絕、失敗、合法初始狀態及跨步不變量仍被承接。檢查結論是否被直接放進前提、是否縮小狀態／Host／平台／序列範圍，並用完整非空合法案例排除空泛安全性。跨域重用須確認身分、版本與操作語意相同；外部讀取、授權及實體 bytes 不可由成功 flag 自證。
+6. 刪除模組／必要定理、弱化 Statement 或變更假設須在變更說明列出實際來源、受影響契約、替代證明或排除理由；涉及需求衝突或授權範圍改變時取得使用者確認。未被其他宣告引用的定理連同來源一起刪除、將結論改成較弱命題，以及自然語言需求忠實性不能由動態 discovery 自動判定，必須經來源及差異審查。不得以固定數量 Gate 或永久平行 Requirement Registry 代替語意審查。
+
+## 6. 業務規則變更流程
+
+1. 新增或修改規則前，讀取所屬領域維護規範、Runtime 規範、實作及具名測試，確認現行前置、成功、拒絕、失敗、歷史與外部假設；規格衝突先釐清。純 Rust／腳本重構若不改外部契約與模型語意，只核對來源定位及原測試，不強制修改 Lean。
+2. 在 `AgentWorkKit/{Work,Skill,Contract,Installer,CI,Release}/` 選擇責任相符的模組。新增模組須由根模組匯入；共用性質沿實際依賴重用。正式來源註解記錄現行規範、實作路徑或具名函式／測試及抽象假設，不依賴暫時任務文件、其規則編號或模型產生歷程。
+3. 先搜尋既有定義與上游定理，再建立必要模型與證明。至少檢查合法非空案例、拒絕案例、失敗後狀態及適用的跨步不變量；集合、版本、Host、歷史或任意序列的必要量化不可改成單一成功範例。新增規則須補齊必要性質；修改規則須重核所有受影響依賴。
+4. 移除規則前確認權威來源已變更、替代性質與所有引用；同步處理根匯入、依賴與測試。仍有效的必要性質不可為通過建置而刪除、弱化、增加結論型前提或使用未完成證明。審查依第 5 節進行，不建立永久規則清冊。
+5. 在 `formal-verification/` 先以 `lake build AgentWorkKit.Contract.Fields` 這類具名目標檢查受影響模組，再執行第 5 節完整性檢查及受影響實作測試。維護完整性機制時另跑反向案例。最後由正式 Branch／PR 驗證受驗 SHA；本機證明成功不取代雙平台實作及交付驗證。
+
+### 6.1 實際範例：根欄位投影
+
+1. [Contract.Fields](../../formal-verification/AgentWorkKit/Contract/Fields.lean) 的 `select` 僅接受已宣告的 requested 與 fixed 根欄位；`project` 重用 [Work.Query](../../formal-verification/AgentWorkKit/Work/Query.lean) 的 `projectRoot`，把巢狀值視為不透明值。實作對照 [FieldProjection::parse_root 與序列化](../../cli/crates/common/contract-core/src/projection.rs)，來源規範見 [CLI 架構](../cli/architecture.md) §4。
+2. 正向性質 `projection_preserves_exact_value` 保留原值；`projection_creates_no_unknown_field` 限制輸出來源；`unknown_requested_or_fixed_rejects_entire_projection` 拒絕未知欄位；`legal_and_illegal_projection_are_reachable` 提供非空合法與非法路徑。`projection_is_idempotent` 覆蓋重複投影。它們不證明 Serde 或 JSON Parser 正確。
+3. 在隔離副本演練保留語意的修改時，以 `selected_nested_value_is_unchanged` 為例，保留原 Statement，將原有 `simp` 證明改用以下證明，檢查完整值而非只檢查長度。
+
+   ```lean
+   simp only [project, Work.Query.projectRoot, List.filter_cons, List.filter_nil]
+   rfl
+   ```
+
+   新增相關性質亦放在此正式模組，沿根模組的 `public import AgentWorkKit.Contract.Fields` 進入完整性檢查。
+4. Review 同時核對 [projection tests](../../cli/crates/common/contract-core/src/projection/tests.rs) 的 `projects_flattened_identity_nested_arrays_and_optional_objects`、`all_excludes_derived_but_explicit_selection_keeps_whole_value` 及 `rejects_the_entire_projection_before_serializing_unknown_paths`；在儲存庫根目錄執行 `cargo test --manifest-path cli/Cargo.toml -p contract-core`。這些實測保留精確 JSON、型別、Parser 與拒絕診斷責任。隔離副本不可共用可寫的本專案編譯輸出；可重用固定上游套件，演練後不將範例或故障來源放入正式模組。
+
+### 6.2 實際範例：不明發布結果與條件式進展
+
+1. 讀取 [Task 規範](../../skills/work/instructions/task/instructions.md) 的候選保存／審查／批准與部分 Apply 規則、Shared 的 CLI contracts，以及 [Execute 規範](../../skills/work/instructions/execute/instructions.md) 的重驗與完成責任。對照 Work.Protocol 的 `retryAllowed` 與 Work.ReviewProtocol 的 `maySubmit`、`submit`；候選一致不能代替真正使用者批准或 Host 授權。
+2. 在隔離副本保留 `unknown_or_conflicting_effects_cannot_be_retried` 的完整 Statement，把原證明改成以下等價形式；不得只測單一 Bool 值或把「已可重試」放進前提。正式根模組已匯入這兩個 Work 模組；新增模組才補根匯入。
+
+   ```lean
+   rcases uncertain with rfl | rfl <;> simp [retryAllowed]
+   ```
+
+3. 在該副本執行 `lake build AgentWorkKit.Work.Protocol AgentWorkKit.Work.ReviewProtocol`，再執行 `python3 -B scripts/check.py`。依 §6.1 隔離本專案產物，保持工具鏈與依賴固定；只修改證明的演練不改正式來源。若實際規則變更，同步核對所有受影響成功／拒絕／跨步性質、原實作測試及必要反向案例。
+4. Review `inspected_partial_publication_can_resume_the_same_approved_candidate` 的實際兩筆候選、中斷後已發布／未發布狀態及恢復結果；核對 [Host planning scenarios](../../.github/scripts/release/host_simulation/scenarios/planning.py) 的 `verify_interrupted_apply`，以及 [Host capability scenarios](../../.github/scripts/release/host_simulation/scenarios/capability.py) 的 `review_exact_task_candidate`、`reassess_material_changes`。這些情境不證明使用者回覆或實體 IO 真實性；CLI 的既有交易、Digest、鎖與 Parser 測試仍須保留。
+5. `complete_domain_gated_task_history_is_reachable` 從空排程構造完整有序合法路徑，逐一證明同一 `exampleBoundary` 的實際 domain Gate，而非直接假設全部 Gate 成立。此例的 `True` 外部輸入是合成的真正決策／觀察假設；一般化進展定理仍有明示外部可用條件。不得用此 witness 宣稱真實批准、執行、驗收或任意 AI 皆可完成。
+6. Red／Green 為 Execute 建議方法；採用時須真正到達目標行為，編譯／環境錯誤不是 Red，未到達行為的 exit 0 不是 Green。協議範例與模型驗證不改變 CI／Evidence 的既有責任，也不新增永久條款清冊或計數 Gate。
+
+## 7. CI、證據與交付
+
+1. [L01 Workflow](../../.github/workflows/validation.yml) 的 Ubuntu Preflight 在既有 Python suites 後執行 `Set up pinned Lean toolchain` 及 `Verify Lean proofs and integrity`；工具鏈設定使用固定 Elan archive 及 SHA256、Runner 暫存 `ELAN_HOME`、不修改使用者 PATH 設定。版本及摘要權威在 Workflow 與 `lean-toolchain`，升級須同步核對。
+2. 在儲存庫根目錄執行 `python3 -B formal-verification/scripts/ci.py` 可重現依賴準備與正式 Proof 檢查：先禁止 update 隱式取快取，以 `lake update` 解析固定直接依賴並輸出工具鏈及 Mathlib／CSLib revision，再從官方 Mathlib cache 取得實際直接匯入模組需要的上游產物。CSLib 與未快取依賴從來源建置；最後呼叫 `check.py` 清理本專案並建置、審計。需要可用網路及固定工具鏈；本機可選安裝，產品使用者不需安裝。
+3. Lean Step 失敗使 Preflight 失敗，既有相鄰相依阻止 CLI／Package，Confirm 拒絕必要失敗或 Skip；不新增 Job、Artifact 或平行 Gate。依 [Actions 驗證規範](../github/actions/validation.md) 以實際 Run／Attempt／SHA、Step outcome 及 Job Log 驗收，保留原有雙平台 Rust Identity／Digest／Doc 與 Binary→ZIP→Installed 證據。
+4. [Summary](../github/actions/summary.md) 分別呈現 Lean Toolchain、Lean Proofs and Integrity 的實際 Step 結果。Lean 模組／定理數與公理審計輸出留在正式 Log，不混入 Rust 測試統計，也不用歷史數量 Gate；Summary 維持唯讀且非 Gate，缺失、取消與失敗不得以舊成功補足。
+5. Cargo、Runtime Skill／Shared、Source／Package／Downloader Installer 及 Release ZIP 不依賴或包含 `formal-verification/`、`.lake/`、Lean 工具鏈與本維護規範。封裝僅取既有正式資源集合，保留 Manifest、SHA256、Binary 身分與原生安裝測試。模型不產生 Rust，也不取代 IO、Lock、Process、傳輸、安全邊界及 Installed 驗證；交付責任依 [Installer 架構](../release/installer-architecture.md) 及 [Release 規範](../release/release-management.md)。

@@ -2,7 +2,7 @@
 
 use skill_feature::{
     Loaded, ReferenceSelection, Request, Resolution, Selection, SourceStore,
-    discover as discover_children, plan_switch, resolve as resolve_set, validate_all,
+    discover as discover_children, resolve as resolve_set, switch as switch_set, validate_all,
 };
 use skill_model::{
     ChildData, DiscoverData, DocumentKind, ErrorData, RESOLVE_REQUEST, Reason, RequestDto,
@@ -107,21 +107,23 @@ pub fn resolve(store: &impl SourceStore, dto: RequestDto) -> Result<ResolveData,
     })
 }
 
-/// Validate both candidates fully, then plan the incremental replacement.
+/// Validate the next candidate, then plan an incremental replacement or reset.
 ///
-/// Either candidate being invalid rejects the switch; the active set is never
-/// kept as a fallback for an invalid or unknown required source.
+/// Invalid old sources require a full reload; invalid next sources reject the
+/// switch. The Host still checks applicability, body freshness and authority.
 pub fn switch(
     store: &impl SourceStore,
     active: RequestDto,
     next: RequestDto,
 ) -> Result<SwitchData, SkillError> {
-    let active = resolve_dto(store, active)?;
-    let next = resolve_dto(store, next)?;
-    let delta = plan_switch(&active, &next);
+    let active = into_request(active)?;
+    let next = into_request(next)?;
+    let delta = switch_set(store, &active, &next)?;
     let text =
         |sources: Vec<skill_model::SourceRef>| sources.iter().map(ToString::to_string).collect();
     Ok(SwitchData {
+        reset: delta.reset,
+        reset_reason: delta.reset_reason.as_ref().map(source_error),
         reused: text(delta.reused),
         added: text(delta.added),
         dropped: text(delta.dropped),

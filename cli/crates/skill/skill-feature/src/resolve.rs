@@ -217,6 +217,10 @@ fn resolve_selection(
 /// Incremental difference between the active set and a validated next set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delta {
+    /// Discard the entire old context before loading `added`; no body is reused.
+    pub reset: bool,
+    /// Actual old-set validation failure requiring the reset, if any.
+    pub reset_reason: Option<SkillError>,
     /// Still valid and applicable: bodies stay in context.
     pub reused: Vec<SourceRef>,
     /// New bodies to bring into context.
@@ -225,8 +229,8 @@ pub struct Delta {
     pub dropped: Vec<SourceRef>,
 }
 
-/// Plan the switch from `active` to `next`. Both sets are already validated as
-/// whole candidates, so the active set is replaced atomically.
+/// Plan the incremental switch between two validated candidates. The Host
+/// checks body freshness and replaces its context according to this plan.
 pub fn plan_switch(active: &Resolution, next: &Resolution) -> Delta {
     let active_ids = active.ids();
     let next_ids = next.ids();
@@ -238,10 +242,36 @@ pub fn plan_switch(active: &Resolution, next: &Resolution) -> Delta {
             .collect()
     };
     Delta {
+        reset: false,
+        reset_reason: None,
         reused: pick(next, &|id| active_ids.contains(id)),
         added: pick(next, &|id| !active_ids.contains(id)),
         dropped: pick(active, &|id| !next_ids.contains(id)),
     }
+}
+
+/// Validate the complete next set. An invalid old set requires a full context
+/// reset, not rejection of an otherwise valid replacement or guessed removals.
+pub fn switch(
+    store: &impl SourceStore,
+    active: &Request,
+    next: &Request,
+) -> Result<Delta, SkillError> {
+    let next = resolve(store, next)?;
+    Ok(match resolve(store, active) {
+        Ok(active) => plan_switch(&active, &next),
+        Err(error) => Delta {
+            reset: true,
+            reset_reason: Some(error),
+            reused: Vec::new(),
+            added: next
+                .sources
+                .into_iter()
+                .map(|source| source.source)
+                .collect(),
+            dropped: Vec::new(),
+        },
+    })
 }
 
 #[cfg(test)]

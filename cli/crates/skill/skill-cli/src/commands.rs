@@ -89,7 +89,7 @@ fn commands(links: &mut Vec<ContractLink>) -> CommandNode {
     resolve.preconditions.push("Use the complete selected candidate from the same legitimate installation; the request is JSON.".to_owned());
     let mut switch = command(
         "switch",
-        "Validate both candidates and plan the incremental replacement.",
+        "Validate the next candidate; plan an incremental replacement or a full context reset when old sources are invalid.",
         vec![
             install(),
             argument(
@@ -107,6 +107,7 @@ fn commands(links: &mut Vec<ContractLink>) -> CommandNode {
     switch.request_contract = Some(bind(ContractLink::of::<skill_model::RequestDto>()));
     switch.response_contract = Some(bind(ContractLink::of::<skill_model::SwitchData>()));
     switch.preconditions.push("Supply two request files of the skill-resolve-request contract: actual active and complete next selections.".to_owned());
+    switch.preconditions.push("If reset is true, discard the entire old context and load added in order; never reuse old bodies. The Host must check applicability, semantic compatibility and operation authorization.".to_owned());
     let mut validate = command(
         "validate",
         "Validate every source of an installation.",

@@ -1,6 +1,7 @@
 """Regression checks for manual validation and nested GitHub instructions."""
 import json
 import hashlib
+import importlib.util
 import os
 import re
 from pathlib import Path
@@ -9,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -129,9 +131,12 @@ class BranchValidationTests(unittest.TestCase):
             env = {**os.environ, **dict.fromkeys(step["env"], "success")}
             self.assertEqual(subprocess.run([BASH, "-c", step["run"]], env=env, capture_output=True).returncode, 0)
             for key in step["env"]:
-                for status in ("failure", "skipped", "cancelled", "timed_out", ""):
+                for status in ("failure", "skipped", "cancelled", "timed_out", "", None):
                     with self.subTest(key=key, status=status):
-                        self.assertNotEqual(subprocess.run([BASH, "-c", step["run"]], env={**env, key: status}, capture_output=True).returncode, 0)
+                        failed_env = {**env, key: status}
+                        if status is None:
+                            failed_env.pop(key)
+                        self.assertNotEqual(subprocess.run([BASH, "-c", step["run"]], env=failed_env, capture_output=True).returncode, 0)
 
     def test_preflight_checks_are_visible_as_workflow_steps(self):
         steps = self.base["jobs"]["preflight"]["steps"]
@@ -142,8 +147,10 @@ class BranchValidationTests(unittest.TestCase):
             "Check approved workflow actions",
             "Set up validation Python dependencies",
             "Test platform-independent scripts",
+            "Set up pinned Lean toolchain",
+            "Verify Lean proofs and integrity",
         ])
-        for step in (steps[2], steps[3], steps[5]):
+        for step in (steps[2], steps[3], steps[5], steps[6], steps[7]):
             self.assertEqual(step["shell"], "bash")
             self.assertNotIn("if", step)
             self.assertNotIn("continue-on-error", step)
@@ -151,6 +158,90 @@ class BranchValidationTests(unittest.TestCase):
             f"python3 -B -m unittest discover -s .github/scripts/tests/{suite} -p 'test_*.py'"
             for suite in ("ci", "release", "version-guard")
         ])
+
+    def test_lean_has_one_required_preflight_path(self):
+        job = self.base["jobs"]["preflight"]
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        self.assertNotIn("if", job)
+        self.assertNotIn("continue-on-error", job)
+        self.assertNotIn("ELAN_HOME", job.get("env", {}))
+        setup, verify = job["steps"][-2:]
+        for step in (setup, verify):
+            self.assertEqual(step["env"]["ELAN_HOME"], "${{ runner.temp }}/validation-elan")
+            self.assertEqual(step["working-directory"], "formal-verification")
+            self.assertNotIn("if", step)
+            self.assertNotIn("continue-on-error", step)
+            self.assertEqual(subprocess.run([BASH, "-n"], input=step["run"],
+                                           text=True, capture_output=True).returncode, 0)
+        self.assertIn("/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz", setup["run"])
+        self.assertIn("797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4", setup["run"])
+        self.assertIn("sha256sum --check", setup["run"])
+        self.assertIn('--no-modify-path --default-toolchain none', setup["run"])
+        self.assertIn('toolchain install "$(cat lean-toolchain)"', setup["run"])
+        self.assertEqual(verify["run"], "python3 -B scripts/ci.py")
+        calls = [(path.name, name) for path in WORKFLOWS.glob("*.yml")
+                 for name, data in workflow(path.name)["jobs"].items()
+                 for step in data.get("steps", [])
+                 if "scripts/ci.py" in step.get("run", "")]
+        self.assertEqual(calls, [("validation.yml", "preflight")])
+        for source, names in (
+            (self.base, ("cli-ci", "package-ci", "strict-validation-evidence")),
+            (self.candidate, ("base-validation", "validate-candidate")),
+            (workflow("publish-release.yml"), ("candidate-validation", "prepare-release-content",
+                                              "create-release-tag", "validate-release-publication",
+                                              "verify-and-attest-release-assets", "prepare-and-publish-release")),
+        ):
+            for name in names:
+                stage = source["jobs"][name]
+                self.assertNotIn("if", stage, name)
+                self.assertNotIn("continue-on-error", stage, name)
+
+    def test_lean_ci_command_stops_on_every_required_failure(self):
+        # Exercise the real orchestration; external Lake/Git commands are mocked.
+        def load(name):
+            spec = importlib.util.spec_from_file_location(
+                name, ROOT / "formal-verification/scripts" / f"{name}.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+
+        checker = load("check")
+        with patch.dict("sys.modules", {"check": checker}):
+            entry = load("ci")
+        calls = []
+
+        def execute(args, **kwargs):
+            self.assertEqual(kwargs["cwd"], ROOT / "formal-verification")
+            self.assertTrue(kwargs["check"])
+            calls.append(tuple(args))
+            if args == ["lake", "update"]:
+                self.assertEqual(kwargs["env"]["MATHLIB_NO_CACHE_ON_UPDATE"], "1")
+
+        with patch.object(checker.subprocess, "run", side_effect=execute):
+            entry.main()
+        expected = list(calls)
+        self.assertEqual(expected[0], ("lake", "update"))
+        cache = next(command for command in expected if command[:3] == ("lake", "exe", "cache"))
+        self.assertEqual(cache[3:6], ("get", "--repo=leanprover-community/mathlib4", "--cache-from=master"))
+        self.assertTrue(all(name.startswith("Mathlib.") for name in cache[6:]))
+        self.assertGreater(len(cache[6:]), 0)
+        self.assertEqual(expected[-3:-1], [("lake", "clean", "agent-work-kit"), ("lake", "build")])
+        self.assertEqual(expected[-1][:5], ("lake", "env", "lean", "--run", "scripts/audit.lean"))
+        self.assertIn("AgentWorkKit", expected[-1][5:])
+        for index, command in enumerate(expected):
+            with self.subTest(command=command):
+                calls.clear()
+
+                def fail(args, **kwargs):
+                    execute(args, **kwargs)
+                    if len(calls) == index + 1:
+                        raise subprocess.CalledProcessError(17, args)
+
+                with patch.object(checker.subprocess, "run", side_effect=fail):
+                    with self.assertRaises(subprocess.CalledProcessError) as caught:
+                        entry.main()
+                self.assertEqual(caught.exception.returncode, 17)
+                self.assertEqual(calls, expected[:index + 1])
 
     def test_adjacent_outputs_never_read_transitive_needs(self):
         for path in WORKFLOWS.glob("*.yml"):

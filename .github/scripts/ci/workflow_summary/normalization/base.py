@@ -18,6 +18,8 @@ PREFLIGHT = (
     ("Workflow Syntax", "Check workflow YAML syntax"),
     ("Approved Actions", "Check approved workflow actions"),
     ("Platform-independent Tests", "Test platform-independent scripts"),
+    ("Lean Toolchain", "Set up pinned Lean toolchain"),
+    ("Lean Proofs and Integrity", "Verify Lean proofs and integrity"),
 )
 CLI_STEPS = (
     ("Checkout Integrity", "Verify checkout preserves repository line endings", None),

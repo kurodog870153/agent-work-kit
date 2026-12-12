@@ -19,6 +19,7 @@ use crate::*;
 pub(crate) struct MemoryStore {
     records: RefCell<BTreeMap<(RecordKind, RecordId), Vec<StoredRecord>>>,
     previews: RefCell<BTreeMap<RecordId, TaskPreviewEnvelope>>,
+    preview_generation: std::cell::Cell<u64>,
     pub(crate) fail_commit: RefCell<bool>,
     pub(crate) fail_after_commit: RefCell<bool>,
     pub(crate) fail_read: RefCell<bool>,
@@ -87,7 +88,7 @@ impl RecordStore for MemoryStore {
         if let Some(value) = &envelope
             && (value.schema != TASK_PREVIEW_FILE_SCHEMA
                 || &value.preview.id != id
-                || work_operations::approval_digest(&value.preview)? != value.digest)
+                || !work_operations::preview_digest_matches(&value.preview, &value.digest)?)
         {
             return Err(WorkError::new(
                 Reason::InvalidRecord,
@@ -110,11 +111,19 @@ impl RecordStore for MemoryStore {
             &preview.reviewed_dependencies.records,
             &preview.reviewed_dependencies.collections,
         )?;
+        let generation = self
+            .preview_generation
+            .get()
+            .checked_add(1)
+            .ok_or_else(|| {
+                WorkError::new(Reason::StorageFailure, "Preview generation exhausted")
+            })?;
         let envelope = TaskPreviewEnvelope {
             schema: TASK_PREVIEW_FILE_SCHEMA.to_owned(),
-            digest: work_operations::approval_digest(preview)?,
+            digest: work_operations::preview_generation_digest(preview, generation)?,
             preview: preview.clone(),
         };
+        self.preview_generation.set(generation);
         previews.insert(preview.id.clone(), envelope.clone());
         Ok(envelope)
     }
@@ -535,7 +544,7 @@ fn preview_update_and_cleanup_preserve_cas() {
     let original = store.save_preview(&plan, None).unwrap();
     assert_eq!(
         original.digest,
-        work_operations::approval_digest(&plan).unwrap()
+        work_operations::preview_generation_digest(&plan, 1).unwrap()
     );
     assert_eq!(
         store.read_preview(&plan.id).unwrap(),

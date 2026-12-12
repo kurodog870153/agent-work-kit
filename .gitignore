@@ -35,6 +35,10 @@ $RECYCLE.BIN/
 /cli/target/
 /cli/.ci-results/
 
+### Lean
+/formal-verification/.lake/
+/formal-verification/lake-manifest.json
+
 # Transport only; runtime and formal evidence remain visible.
 /outputs/work/transactions/
 # Local Work data

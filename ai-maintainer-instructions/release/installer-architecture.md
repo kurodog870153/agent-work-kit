@@ -117,3 +117,7 @@ Global Instructions 未啟用時，不參與其目標檢查或安裝交易；啟
 4. Source Installer 的原生 Build 與正式 CI 封裝輸入必須隔離；Source／Package 每個 Root 的完整 Skill Validate 一次，各 Skill 仍各自 Discover／Resolve。不用 Mock 取代原生 Lock、Process Tree／Job Object、Console、Firewall／Sandbox 或實際 ZIP 交付。
 5. 更新失敗及中斷復原可沿用符合案例前置條件的已驗證安裝。空白首次安裝、未知內容及需要不同設定的案例保留獨立環境。依 HostLayout 建立 Snapshot，核對復原及共存操作是否保留各自的 State、受管理資源、實體探索入口及 Global Instructions。
 6. Host 模擬依實際 State 的基底與 Host 核對探索目錄身分及實體目錄安全，並驗證指向另一安裝的實體入口遭拒。Package Runner 的產物準備與重用見 [GitHub Actions 驗證規範](../github/actions/validation.md)。
+
+## 7. 形式化規格與封裝隔離
+
+安裝身分、所有權、交易及復原契約變更依 [Lean 架構](../formal-verification/architecture.md) 核對模型與證明，原生 IO、Lock、實際 Bytes、安全邊界及跨磁碟驗證仍依第 6 節保留。Source／Package／Downloader 不依賴 Lean；正式封裝資源集合排除 Proof、`.lake/`、工具鏈及維護規範，不得因 Repository checkout 而整樹納入。

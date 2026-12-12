@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use contract_core::clap_tree;
 use contract_core::model::ContractValue;
@@ -15,14 +16,16 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(label: &str) -> Self {
+        static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
-            "skill-cli-{label}-{}-{}",
+            "skill-cli-{label}-{}-{}-{}",
             std::process::id(),
+            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_nanos())
         ));
-        fs::create_dir_all(&path).expect("temp dir");
+        fs::create_dir(&path).expect("unique temp dir");
         Self(path)
     }
 
@@ -75,6 +78,75 @@ fn install() -> Dir {
 
 fn install_arg(dir: &Dir) -> String {
     dir.path("install")
+}
+
+#[test]
+fn switch_replaces_an_invalid_old_tree_with_a_valid_independent_skill() {
+    let dir = install();
+    dir.put(
+        "install/tooling/instructions/instructions.md",
+        &node("工具"),
+    );
+    let active = dir.path("active.json");
+    let next = dir.path("next.json");
+    fs::write(&active, REQUEST).unwrap();
+    fs::write(
+        &next,
+        r#"{"schema":"skill-resolve-request","selections":[{"skill":"tooling"}]}"#,
+    )
+    .unwrap();
+    let install = install_arg(&dir);
+    let args = [
+        "switch",
+        "--install",
+        &install,
+        "--active",
+        &active,
+        "--next",
+        &next,
+    ];
+    #[derive(serde::Deserialize)]
+    struct Replacement {
+        reset: bool,
+        reset_reason: skill_model::ErrorData,
+        reused: Vec<String>,
+        added: Vec<String>,
+        dropped: Vec<String>,
+    }
+    // Real old files can become unreadable or invalid after successful loading.
+    for missing in [false, true] {
+        let old = dir.path("install/work/instructions/task/instructions.md");
+        if missing {
+            fs::remove_file(&old).unwrap();
+        } else {
+            fs::write(&old, "broken").unwrap();
+        }
+        let output = run(&args);
+        assert_eq!(output.code, 0, "{}", output.stdout);
+        let typed: contract_core::schema::TypedEnvelope<Replacement, skill_model::ErrorData> =
+            serde_json::from_str(&output.stdout).unwrap_or_else(|_| panic!("{}", output.stdout));
+        let contract_core::schema::TypedEnvelope::Ok { data } = typed else {
+            panic!("expected replacement")
+        };
+        assert_eq!(data.schema, "skill-switch-response");
+        assert_eq!(
+            data.value.reset_reason.common.reason,
+            if missing {
+                "ancestor_missing"
+            } else {
+                "missing_frontmatter"
+            }
+        );
+        assert_eq!(data.value.reset_reason.selection.as_deref(), Some("work"));
+        assert!(data.value.reset && data.value.reused.is_empty() && data.value.dropped.is_empty());
+        assert_eq!(
+            data.value.added,
+            [
+                "shared:bootstrap.md",
+                "skill(tooling):instructions/instructions.md"
+            ]
+        );
+    }
 }
 
 const REQUEST: &str =
@@ -284,7 +356,9 @@ fn runtime_failures_report_reason_scope_and_source() {
     assert!(
         resolved
             .stdout
-            .contains("\"reason\": \"missing_frontmatter\"")
+            .contains("\"reason\": \"missing_frontmatter\""),
+        "{}",
+        resolved.stdout
     );
     assert!(resolved.stdout.contains("\"scope\": \"branch\""));
     assert!(
