@@ -62,6 +62,13 @@ class ReleaseIntegrityTests(unittest.TestCase):
                 archive.writestr("data", "duplicate")
             with self.assertRaises(ValueError):
                 integrity.verify_zip(archive_path)
+            # A legal member list and CRC cannot substitute for the manifest hash.
+            (root / "data").write_bytes(b"changed")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.write(root / "data", "data")
+                archive.write(root / "SHA256SUMS", "SHA256SUMS")
+            with self.assertRaisesRegex(ValueError, r"^ZIP SHA-256 mismatch: data$"):
+                integrity.verify_zip(archive_path)
 
 
 

@@ -17,6 +17,17 @@ from release_verification_report import build_report, main, required_checks, wor
 from release_post_publish_checks import main as post_publish_main, verify
 
 
+def _asset_directories(root, version):
+    expected = root / "expected"
+    actual = root / "actual"
+    expected.mkdir()
+    actual.mkdir()
+    for name in expected_assets(version):
+        (expected / name).write_bytes(name.encode())
+        (actual / name).write_bytes(name.encode())
+    return expected, actual
+
+
 class ReleaseVerificationReportTests(unittest.TestCase):
     def test_stage_statuses_read_only_current_run_jobs(self):
         lines = (
@@ -66,13 +77,7 @@ class ReleaseVerificationReportTests(unittest.TestCase):
     def test_published_checks_cover_all_assets_and_missing_file(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            expected = root / "expected"
-            actual = root / "actual"
-            expected.mkdir()
-            actual.mkdir()
-            for name in expected_assets("1.2.3"):
-                (expected / name).write_bytes(name.encode())
-                (actual / name).write_bytes(name.encode())
+            expected, actual = _asset_directories(root, "1.2.3")
 
             commands = []
 
@@ -104,13 +109,7 @@ class ReleaseVerificationReportTests(unittest.TestCase):
     def test_attestation_failure_records_asset_and_error(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            expected = root / "expected"
-            actual = root / "actual"
-            expected.mkdir()
-            actual.mkdir()
-            for name in expected_assets("1.2.3"):
-                (expected / name).write_bytes(name.encode())
-                (actual / name).write_bytes(name.encode())
+            expected, actual = _asset_directories(root, "1.2.3")
 
             def runner(command, **_kwargs):
                 failed = command[:3] == ["gh", "attestation", "verify"]
@@ -140,13 +139,7 @@ class ReleaseVerificationReportTests(unittest.TestCase):
     def test_downloader_urls_record_fixed_and_latest_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            expected = root / "expected"
-            actual = root / "actual"
-            expected.mkdir()
-            actual.mkdir()
-            for name in expected_assets("1.2.3"):
-                (expected / name).write_bytes(name.encode())
-                (actual / name).write_bytes(name.encode())
+            expected, actual = _asset_directories(root, "1.2.3")
 
             def runner(command, **_kwargs):
                 return type("Result", (), {"returncode": 0, "stderr": "", "stdout": ""})()
@@ -201,13 +194,7 @@ class ReleaseVerificationReportTests(unittest.TestCase):
     def test_records_matching_assets_and_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            expected = root / "expected"
-            actual = root / "actual"
-            expected.mkdir()
-            actual.mkdir()
-            for name in expected_assets("1.2.3"):
-                (expected / name).write_bytes(name.encode())
-                (actual / name).write_bytes(name.encode())
+            expected, actual = _asset_directories(root, "1.2.3")
             stages = {name: "success" for name in (
                 "validate", "macos_e2e", "windows_e2e", "attest", "publish", "post_publish_verify"
             )}

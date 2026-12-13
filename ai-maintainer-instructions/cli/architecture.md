@@ -269,6 +269,7 @@ flowchart LR
 2. Windows／macOS 的共通 Link 測試使用同名 Identity 與等效的檔案／目錄拒絕斷言；Windows Junction／File Symbolic Link 與 macOS file／directory symlink 必須真實建立。能力或權限不足須明確失敗並保留診斷，不以 return／ignore／Silent Skip 通過。
 3. 持續清理沒有現行價值的歷史名稱黑名單、重複 Setup、Helper、參數及斷言；無完整承接證據者保留。不得為減量門檻、固定測試數量或形式覆蓋比例改變有效驗證，不建立永久測試 Registry。
 4. Workspace 的完整編譯、Discovery、Execution、Doc 及跨平台 Evidence 契約由 [Actions 驗證規範](../github/actions/validation.md) 定義；本節只定義測試責任，不重複 CI 編排。
+5. 測試承接遵循 [驗證責任與測試承接](../formal-verification/architecture.md#8-驗證責任與測試承接)；本節 Owner 邊界、公開 Parser／Serde／Schema、資料歷史及原生 IO 各有獨立保護責任。
 
 ## 7. 形式化規格維護
 

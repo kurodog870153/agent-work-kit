@@ -55,4 +55,6 @@ metadata:
 
 ## 7. 形式化規格邊界
 
-版本、候選、資產與發布契約變更依 [Lean 架構](../formal-verification/architecture.md) 核對外部模型。純摘要編輯不強制修改 Lean；證明不授權升版或發布，不取代 Metadata、實際資產、Checksum、Attestation 及發布後驗證。Lean 與維護資源不納入 Release ZIP。
+1. 版本、候選、資產與發布契約變更依 [Lean 架構](../formal-verification/architecture.md) 核對外部模型。純摘要編輯不強制修改 Lean；證明不授權升版或發布，不取代 Metadata、實際資產、Checksum、Attestation 及發布後驗證。Lean 與維護資源不納入 Release ZIP。
+
+2. 發布驗證的承接關係遵循 [驗證責任與測試承接](../formal-verification/architecture.md#8-驗證責任與測試承接)。版本／Metadata 權威、API／命令互動、實際資產位元組及真實發布分別具有獨立保護責任。

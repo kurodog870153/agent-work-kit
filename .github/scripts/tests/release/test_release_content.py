@@ -123,18 +123,6 @@ class ReleaseContentTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "requires both Title and Description"):
                         resolve(root, "v1.2.3")
 
-    def test_pr_cannot_replace_missing_metadata(self):
-        body = "## Release Title\n\nv1.2.3 — Multi-host packaging\n\n## Release Description\n\nUnified packaging."
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            pull = dict(self.pull(body=body), base={"ref": "main"})
-            with patch("release_publication_checks.api", return_value=[[]]), \
-                 patch("release_publication_checks.checked_git", return_value="a" * 40), \
-                 patch("release_publication_checks.published_baseline", return_value=(None, "initial", "revision")), \
-                 patch("release_publication_checks.related_pulls", return_value=[]), \
-                 self.assertRaisesRegex(ValueError, "committed metadata"):
-                preflight_sources(root, "owner/repo", "v1.2.3", pull, "base")
-
     def test_checked_in_metadata_matches_current_release(self):
         root = Path(__file__).resolve().parents[4]
         tag = "v" + (root / "VERSION").read_text(encoding="ascii").strip()
@@ -156,12 +144,19 @@ class ReleaseContentTests(unittest.TestCase):
             declarations("## Release Title\n\nv1.2.4 — Multi-host packaging", "v1.2.3")
 
     def test_explicit_pr_declarations_and_conflicts(self):
+        plain_body = "## Release Title\n\nv1.2.3 — Multi-host packaging\n\n## Release Description\n\nUnified packaging."
         body = "## Release Title\n\nv1.2.3 — Multi-host packaging\n\n## Release Description\n\n## Overview\n\nUnified packaging."
-        for pulls in ([self.pull(body=body)], [self.pull(body=body), self.pull(4, body=body)],
-                      [self.pull(body=body), self.pull(4, body=body.replace("Multi-host", "Other"))]):
-            with self.subTest(pulls=len(pulls)), tempfile.TemporaryDirectory() as directory:
+        cases = (
+            ("current-pr-only", self.pull(body=plain_body), []),
+            ("single-related-pr", self.pull(5, body=body), [self.pull(body=body)]),
+            ("matching-related-prs", self.pull(5, body=body), [self.pull(body=body), self.pull(4, body=body)]),
+            ("conflicting-related-prs", self.pull(5, body=body),
+             [self.pull(body=body), self.pull(4, body=body.replace("Multi-host", "Other"))]),
+        )
+        for case, pull, pulls in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                current = dict(self.pull(5, body=body), base={"ref": "main"})
+                current = dict(pull, base={"ref": "main"})
                 with patch("release_publication_checks.api", return_value=[[]]), \
                      patch("release_publication_checks.checked_git", return_value="a" * 40), \
                      patch("release_publication_checks.published_baseline", return_value=(None, "initial", "revision")), \

@@ -283,6 +283,17 @@ run --instructions-dir "$globaldir" || fail 'restore old crash baseline'
 assert_snapshot 'Old crash baseline' "$crash_before"
 cp -- "$scratch/crash-global.new" "$root/instructions/global-instructions.md"
 status=0
+INSTALLER_TEST_CRASH=verify run --instructions-dir "$globaldir" || status=$?
+[[ "$status" == 97 ]] || fail "changed-source pre-verify interruption: expected 97, actual $status"
+[[ ! -e "$install/.agent-work-kit-txn/committed" ]] || fail 'changed-source pre-verify interruption was already committed'
+cmp -s "$globaldir/AGENTS.md" "$scratch/crash-global.new" || fail 'changed-source pre-verify interruption did not apply new bytes'
+# Stop the next installation before Prepare writes anything, so a fresh
+# installation cannot conceal whether recovery restored the old or new bytes.
+INSTALLER_TEST_FAILURE=prepare reject_install 'Changed-source pre-verify recovery' 'injected failure at prepare' --instructions-dir "$globaldir"
+assert_snapshot 'Changed-source pre-verify recovery' "$crash_before"
+[[ ! -e "$install/.agent-work-kit-txn" ]] || fail 'changed-source pre-verify recovery left transaction resources'
+pass 'Changed-source pre-verify crash recovery'
+status=0
 INSTALLER_TEST_CRASH=after-commit run --instructions-dir "$globaldir" || status=$?
 [[ "$status" == 97 ]] || fail 'changed-source commit interruption was not injected'
 run --instructions-dir "$globaldir" || fail 'recover changed committed state'

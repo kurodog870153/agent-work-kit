@@ -144,6 +144,70 @@ fn references_load_only_when_declared_on_a_selected_node() {
 }
 
 #[test]
+fn existing_undeclared_references_are_rejected_without_reading_their_body() {
+    let mut store = installed();
+    let path = "instructions/task/references/other.md";
+    store.put("work", path, &instruction("未宣告補充", ""));
+    let request = Request {
+        selections: vec![Selection {
+            references: vec![ReferenceSelection {
+                node: "task".to_owned(),
+                name: "other.md".to_owned(),
+            }],
+            ..select("work", &["task"])
+        }],
+        modules: Vec::new(),
+    };
+    let error = resolve(&store, &request).unwrap_err();
+    assert_eq!(error.reason, Reason::UndeclaredSource);
+    assert_eq!(error.scope, Some(FailureScope::Branch));
+    assert_eq!(store.reads(path), 0);
+}
+
+#[test]
+fn removing_a_reference_declaration_resets_an_existing_active_source() {
+    let mut store = installed();
+    let path = "instructions/task/references/planning.md";
+    let active = Request {
+        selections: vec![Selection {
+            references: vec![ReferenceSelection {
+                node: "task".to_owned(),
+                name: "planning.md".to_owned(),
+            }],
+            ..select("work", &["task"])
+        }],
+        modules: Vec::new(),
+    };
+    resolve(&store, &active).unwrap();
+    assert_eq!(store.reads(path), 1);
+    store.put(
+        "work",
+        "instructions/task/instructions.md",
+        &instruction("任務", ""),
+    );
+    let next = Request {
+        selections: vec![select("tooling", &[""])],
+        modules: Vec::new(),
+    };
+    let delta = super::switch(&store, &active, &next).unwrap();
+    assert!(delta.reset);
+    assert_eq!(delta.reset_reason.unwrap().reason, Reason::UndeclaredSource);
+    assert!(delta.reused.is_empty() && delta.dropped.is_empty());
+    assert_eq!(
+        delta
+            .added
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            "shared:bootstrap.md",
+            "skill(tooling):instructions/instructions.md"
+        ]
+    );
+    assert_eq!(store.reads(path), 1);
+}
+
+#[test]
 fn invalid_requests_and_unknown_roots_are_rejected() {
     let store = installed();
     let reason = |request: Request| resolve(&store, &request).unwrap_err().reason;
