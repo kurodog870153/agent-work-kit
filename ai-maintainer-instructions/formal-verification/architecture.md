@@ -1,6 +1,6 @@
 ---
 name: Lean 形式化驗證架構
-description: 維護 Lean 業務與指示協議規格、證明、工具鏈及依賴時適用；單純維護產品實作或執行既有產品測試時不適用。
+description: 維護 Lean 業務與指示協議規格、證明、工具鏈及依賴，或形式化與實作驗證的責任邊界及測試承接契約時適用；不涉及這些責任的一般產品實作或既有測試執行不適用。
 metadata:
   tags:
     - formal-verification
@@ -93,3 +93,22 @@ metadata:
 3. Lean Step 失敗使 Preflight 失敗，既有相鄰相依阻止 CLI／Package，Confirm 拒絕必要失敗或 Skip；不新增 Job、Artifact 或平行 Gate。依 [Actions 驗證規範](../github/actions/validation.md) 以實際 Run／Attempt／SHA、Step outcome 及 Job Log 驗收，保留原有雙平台 Rust Identity／Digest／Doc 與 Binary→ZIP→Installed 證據。
 4. [Summary](../github/actions/summary.md) 分別呈現 Lean Toolchain、Lean Proofs and Integrity 的實際 Step 結果。Lean 模組／定理數與公理審計輸出留在正式 Log，不混入 Rust 測試統計，也不用歷史數量 Gate；Summary 維持唯讀且非 Gate，缺失、取消與失敗不得以舊成功補足。
 5. Cargo、Runtime Skill／Shared、Source／Package／Downloader Installer 及 Release ZIP 不依賴或包含 `formal-verification/`、`.lake/`、Lean 工具鏈與本維護規範。封裝僅取既有正式資源集合，保留 Manifest、SHA256、Binary 身分與原生安裝測試。模型不產生 Rust，也不取代 IO、Lock、Process、傳輸、安全邊界及 Installed 驗證；交付責任依 [Installer 架構](../release/installer-architecture.md) 及 [Release 規範](../release/release-management.md)。
+
+## 8. 驗證責任與測試承接
+
+各驗證層具有獨立的保護責任；具體測試歸屬及正式執行入口由各領域架構定義。
+
+| 驗證層 | 保護責任 |
+| --- | --- |
+| Formal Verification | 模型內、明確假設下的規格性質；Proof Integrity 另保護檢查器的信任邊界。 |
+| Unit | 實際實作分支、輸入組合、邊界及正反規則。 |
+| Integration | 元件互動、錯誤傳遞、正式資料、歷史、順序與副作用。 |
+| Native | 真實平台的檔案系統、程序、鎖、安裝交易及復原。 |
+| E2E／Host Simulation | 公開操作、封裝、傳輸、部署、具名情境及實際受測 Binary 身分；真實 AI 的語意判斷仍屬外部責任。 |
+
+1. 形式化證明的有效範圍由模型、Statement 與明列假設界定。純規格推演可由有效 Proof 承接；實際實作、歷史 Regression、原生環境及交付責任仍由相應實作驗證保護。
+2. 測試的保護單位是 Assertion 及其獨立情境，涵蓋 SubTest、參數、Helper 隱含檢查、錯誤診斷、狀態／歷史、順序及副作用。相同規則、名稱、層級、數量或總分不構成錯誤偵測等價；每項獨有責任均須保留或具備等效承接，證據不足者維持原保護。
+3. 承接關係連結現行規格、實作、具名測試及其語意；Lean 來源註解、Runtime／Maintainer 文件、discovery 與正式情境／證據引用均指向實際有效來源。此關係不另形成永久人工清冊或平行 Registry。
+4. Fixture／Helper 為所屬測試的局部資源；重用保留每個案例的資料獨立性、隔離、可讀性及失敗定位。維護收益以有效責任及複雜度衡量，沒有固定的測試數、行數、耗時或分數減量目標。
+5. Mutation 是暫時的實作錯誤偵測證據，其結論限於指定故障、正常來源、工具／平台及實際到達的斷言。原始與承接測試的可比性依賴相同故障與正常實作條件；編譯、環境或無關失敗不具目標業務偵測意義。存活及未決結果代表仍需解釋的證據邊界，不能支持取消必要保護。
+6. 暫時驗證工具及故障來源與正式模型、Runtime、發布資源及常態 CI 分離。Mutation 不構成新的永久驗證層、框架、Job、Gate 或 Artifact；正式驗收證據及其保存契約仍由既有 CI／交付架構管理。

@@ -282,6 +282,19 @@ try {
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail 'restore old crash baseline' }
     [IO.File]::WriteAllBytes($globalSource, $crashNewSource)
+    $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = 'verify' }
+    if ($result.Code -ne 97) { Fail "changed-source pre-verify interruption: expected 97, actual $($result.Code): $($result.Output)" }
+    if (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn/committed')) { Fail 'changed-source pre-verify interruption was already committed' }
+    if ((Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md')) -cne
+        (Get-TestFileSha256 $globalSource)) { Fail 'changed-source pre-verify interruption did not apply new bytes' }
+    # Stop the next installation before Prepare writes anything, so a fresh
+    # installation cannot conceal whether recovery restored the old or new bytes.
+    $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_FAILURE = 'prepare' }
+    Assert-Rejected $result 'Changed-source pre-verify recovery' 'injected failure at prepare'
+    if ((Get-Snapshot) -cne $crashBefore -or (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn'))) {
+        Fail 'changed-source pre-verify recovery did not restore the exact old state'
+    }
+    Pass 'Changed-source pre-verify crash recovery'
     $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = 'after-commit' }
     if ($result.Code -ne 97) { Fail 'changed-source commit interruption was not injected' }
     $result = Run ($codex + @('--instructions-dir', $globalDir))

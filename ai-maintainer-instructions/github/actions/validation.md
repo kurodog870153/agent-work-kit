@@ -60,6 +60,7 @@ metadata:
 3. 執行程式、函式、CLI、目錄、Workflow／Job／Step、Artifact 與資料檔依實際功能命名。Python 檔案／函式採 snake_case，Workflow 檔名、Job ID、Artifact 採 kebab-case；避免無明確責任的命名與過時 perf／performance 名稱。平台 Artifact 識別統一 macos-arm64、windows-x64-msvc；Rust Target 可另存於證據。
 4. Artifact 名稱描述功能或資料用途，依必要性加入平台與 attempt-N 等區分；同步生產端、消費端、資料契約、測試、設定及現行規範，不保留無必要舊名稱、相容空殼或無使用者的資源。移除前檢查有效依賴，保留必要安全檢查、正式 Gate、測試及歷史紀錄。
 5. 新增或遷移有效測試須由正常驗證入口執行；驗收涵蓋適用資訊、六種狀態、部分證據缺失、重跑、圖表、唯一 writer 與安全邊界。以語意和可追溯實際證據驗收；模擬與真實發布分開記錄，不為驗收擅自觸發正式發布。
+6. 執行身分／統計的一致性與測試保護責任的等價性為不同驗證維度；後者遵循 [驗證責任與測試承接](../../formal-verification/architecture.md#8-驗證責任與測試承接)。具名情境的執行定義、Producer／Consumer 與 Summary 共享同一現行證據契約。
 
 ## 5. Producer 與 Consumer 身分
 
