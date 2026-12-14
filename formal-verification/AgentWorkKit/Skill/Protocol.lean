@@ -11,7 +11,7 @@ namespace AgentWorkKit.Skill.Protocol
 -- skills/tooling/SKILL.md, skills/tooling/instructions/instructions.md;
 -- .github/scripts/release/host_simulation/scenarios/capability.py:
 -- recommend_before_write, retain_declined_capability, resume_formal_decisions,
--- activate_skills_independently and select_tooling_policies.
+-- mixed_capability_reply, activate_skills_independently and select_tooling_policies.
 -- Applicability, material value, context identity and the truth of user
 -- decisions remain reviewed external facts, not keyword classification.
 inductive Decision where
@@ -107,6 +107,46 @@ def choose {Work Authority : Type} (work : Work) (authority : Authority)
 theorem choosing_capabilities_preserves_records_and_authority {W A : Type}
     (w : W) (a : A) (c : Capability) :
     (choose w a c).1 = w ∧ (choose w a c).2.1 = a := ⟨rfl, rfl⟩
+
+-- One reply can provide separate decisions for any number of capabilities.
+-- An omitted answer leaves that capability's current evidence untouched.
+def applyReply (c : Capability) (reply : Option Decision) : Capability :=
+  match reply with
+  | none => c
+  | some decision =>
+    { c with decision := some ⟨c.context, decision⟩, sameContextEvidence := true }
+
+theorem reply_for_one_capability_is_independent {Id : Type}
+    (capabilities otherCapabilities : Id → Capability) (reply otherReply : Id → Option Decision)
+    (id : Id) (sameCapability : capabilities id = otherCapabilities id)
+    (sameReply : reply id = otherReply id) :
+    assess (applyReply (capabilities id) (reply id)) =
+      assess (applyReply (otherCapabilities id) (otherReply id)) := by
+  rw [sameCapability, sameReply]
+
+theorem omitted_reply_preserves_assessment (c : Capability) :
+    assess (applyReply c none) = assess c := rfl
+
+theorem mixed_reply_can_select_decline_and_leave_pending (c : Capability)
+    (pending : currentDecision c = none) (applicable : c.applicable = true)
+    (valuable : c.valuable = true) :
+    assess (applyReply c (some .use)) = .selected ∧
+    assess (applyReply c (some .decline)) = .declined ∧
+    assess (applyReply c none) = .recommendAndWait := by
+  refine ⟨?_, ?_, (recommendation_has_exact_conditions c).2 ⟨pending, applicable, valuable⟩⟩
+  · apply selected_capability_is_not_reconfirmed
+    simp [applyReply, currentDecision]
+  · apply declined_capability_is_not_recommended_again
+    simp [applyReply, currentDecision]
+
+theorem mixed_reply_is_reachable :
+    let first : Capability := ⟨1, true, true, none, false⟩
+    let second : Capability := ⟨2, true, true, none, false⟩
+    let third : Capability := ⟨3, true, true, none, false⟩
+    assess (applyReply first (some .use)) = .selected ∧
+    assess (applyReply second (some .decline)) = .declined ∧
+    assess (applyReply third none) = .recommendAndWait := by
+  decide
 
 -- Instruction loading is a partial order, not a fixed sequence of queries.
 -- Entry validation precedes trusting Shared; Shared precedes own Root; Root

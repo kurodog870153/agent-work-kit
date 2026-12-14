@@ -4,6 +4,7 @@ import json
 import shutil
 
 from ..cli import check, request
+from ..evidence import scenario_evidence
 from ..records import data_root, get_record, list_ids
 
 
@@ -16,7 +17,12 @@ def task_and_acceptance(work, root, evidence):
         "discussion_refs": [{"id": "disc-1", "version": 3, "requirements": [], "constraints": [], "decisions": ["dec1"]}],
         "criteria": [{"id": "c1", "text": "PDF opens", "deliverable_ids": ["dl1"]},
                      {"id": "c2", "text": "Docs updated", "deliverable_ids": []}]})
-    def reviewed_task(draft):
+
+    def store_bytes():
+        return {path.relative_to(data_root(root)): path.read_bytes()
+                for path in data_root(root).rglob("*") if path.is_file()}
+
+    def reviewed_task(draft, *, prior_publication_grant, reply_grants_publication):
         fields = dict(schema="work-task-preview-save-request", id="plan-1", drafts=[json.loads(draft)])
         formal_before = work.ok("task", "get", "--project-root", root, "--ids", "all", "--fields", "all")
         first = send("task-preview", "save", body=request(**fields))["envelope"]
@@ -34,23 +40,56 @@ def task_and_acceptance(work, root, evidence):
         check(list_ids(work, root, "task-preview") == ["plan-1"], "Preview list missing saved candidate")
         check(get_record(work, root, "task-preview", "plan-1", "derived")["derived"]["conflict"] is None,
               "saved Preview conflicts before approval")
+
+        def publish(approved_digest, publication_granted):
+            if approved_digest == reviewed["digest"] and publication_granted:
+                send("task-preview", "apply", body=request(
+                    schema="work-task-preview-apply-request", id=reviewed["preview"]["id"],
+                    approved_digest=approved_digest))
+
+        before = len(work.calls)
+        unchanged = store_bytes()
+        for digest, grant in ((None, False), (None, True), (reviewed["digest"], False),
+                              (first["digest"], True)):
+            publish(digest, grant)
+            check(not work.calls[before:] and store_bytes() == unchanged,
+                  "missing, out-of-scope or stale approval facts changed the store")
         apply = dict(schema="work-task-preview-apply-request", id=reviewed["preview"]["id"],
                      approved_digest=reviewed["digest"])
         work.reject("approval_mismatch", "task-preview", "apply", "--project-root", root, "--request", "-",
                     stdin=request(**{**apply, "approved_digest": "not approved"}))
-        check(path.exists(), "failed Apply lost Preview")
-        send("task-preview", "apply", body=request(**apply))
+        check(store_bytes() == unchanged, "wrong-digest Apply changed the store")
+        # Script one explicit reply after review. For a revision, retain the
+        # effective publication grant and acquire only the new Digest approval.
+        publication_granted = prior_publication_grant or reply_grants_publication
+        publish(reviewed["digest"], publication_granted)
         check(not path.exists(), "successful Apply retained Preview")
+        return publication_granted
 
-    reviewed_task(task)
+    review_start = len(work.calls)
+    # This reply also grants the version-1 execution, to be used after publication.
+    execution_granted = True
+    publication_granted = reviewed_task(task, prior_publication_grant=False, reply_grants_publication=True)
     log = data_root(root) / "log" / "task-1"
-    log.mkdir(parents=True)
-    (log / "build.log").write_text("initial build failed", encoding="utf-8")
+
+    def record_first_attempt(execution_granted):
+        if execution_granted:
+            log.mkdir(parents=True)
+            (log / "build.log").write_text("initial build failed", encoding="utf-8")
+            send("execution", "record", body=request(
+                schema="work-execution-record-request", id="exec-1", task_id="task-1", task_version=1,
+                attempt={"id": "at-1", "result": "failed", "changes": ["added button"], "anomalies": ["timeout"]}))
+
+    check(get_record(work, root, "task", "task-1", "status")["version"] == 1,
+          "authorized publication did not produce version 1")
+    before = len(work.calls)
+    published = store_bytes()
+    record_first_attempt(False)
+    check(not work.calls[before:] and store_bytes() == published and not log.exists(),
+          "publication-scoped grant allowed execution")
+    record_first_attempt(execution_granted)
     (log / "retry").mkdir()
     (log / "retry" / "test.log").write_text("export test passed", encoding="utf-8")
-    send("execution", "record", body=request(
-        schema="work-execution-record-request", id="exec-1", task_id="task-1", task_version=1,
-        attempt={"id": "at-1", "result": "failed", "changes": ["added button"], "anomalies": ["timeout"]}))
     send("execution", "record", body=request(
         schema="work-execution-record-request", id="exec-1", task_id="task-1", task_version=1, expected_version=1,
         attempt={"id": "at-2", "result": "succeeded", "changes": ["fixed timeout"], "verification": ["export test"]}))
@@ -87,7 +126,8 @@ def task_and_acceptance(work, root, evidence):
         schema="work-task-revise-request", id="task-1", expected_version=2, reason="also CSV",
         changes={"deliverables": {"update": [{"id": "dl1", "text": "Export as PDF and CSV"}]},
                  "criteria": {"update": [{"id": "c1", "text": "PDF and CSV open", "deliverable_ids": ["dl1"]}]}},
-        reconfirm_requirements=[{"discussion_id": "disc-1", "scope": {"kind": "discussion"}}]))
+        reconfirm_requirements=[{"discussion_id": "disc-1", "scope": {"kind": "discussion"}}]),
+        prior_publication_grant=publication_granted, reply_grants_publication=False)
     work.reject("rule_violation", "task", "complete", "--project-root", root, "--request", "-", stdin=complete(3))
     check(get_record(work, root, "discussion", "disc-1", "derived")["derived"]["overall"] == "needs_reconfirm",
           "Requirement Acceptance was not reopened")
@@ -141,3 +181,12 @@ def task_and_acceptance(work, root, evidence):
     evidence["record_query_anchors"] = len(anchors)
     evidence["host_task_preview_and_log"] = True
     evidence["actual_success_and_error_wire_contracts_checked"] = True
+    scenario_evidence(evidence, "independent_candidate_and_operation_authority", [
+        "After Save/Review, exercise both decisions missing, approval only, grant only, and stale approval.",
+        "One reply approves the exact digest and explicitly grants publication and execution of TASK version 1.",
+        "Observe the published TASK. Exercise publication-only permission, then use the explicit execution grant.",
+        "Review the revision and approve its new digest; reuse the effective publication grant.",
+    ], work.calls[review_start:], ["Rejected branches preserve CLI call count and store bytes",
+                                   "CLI rejected the wrong digest without mutation",
+                                   "Exact approval supports publication; execution needs its own grant",
+                                   "Revision preserves history and requires fresh approval"])

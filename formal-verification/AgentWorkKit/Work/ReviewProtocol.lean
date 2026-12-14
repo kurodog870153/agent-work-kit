@@ -11,6 +11,8 @@ namespace AgentWorkKit.Work.ReviewProtocol
 -- skills/shared/bootstrap.md, CLI contracts;
 -- .github/scripts/release/host_simulation/scenarios/{capability,planning,task}.py
 -- review_exact_task_candidate, verify_interrupted_apply, reassess_material_changes.
+-- The task scenario exercises distinct approval, publication and execution
+-- decisions in independent_candidate_and_operation_authority.
 -- Snapshot identity represents the exact canonical candidate AND reviewed
 -- dependencies plus a fresh Save generation. Actual digest computation, user
 -- attribution, lock/IO and semantic review remain external responsibilities.
@@ -90,6 +92,19 @@ theorem changed_reviewed_dependencies_require_reapproval (s : Session) (snapshot
     (authorized sources : Prop) (changed : snapshot.content.dependencies ≠ dependencies) :
     ¬ maySubmit s dependencies user authorized sources := by
   simp [maySubmit, saved, changed]
+
+-- An explicit reply can supply these two facts after review. An effective
+-- authorization can also already exist when the exact candidate is approved.
+theorem reviewed_candidate_uses_independent_reply_facts (s : Session)
+    (content : Planning.Review (List (Apply.Candidate Nat)) Nat)
+    (approved authorized : Prop) :
+    let candidate := review (save s content)
+    let decision := fun snapshot : Snapshot =>
+      snapshot = ⟨s.generation + 1, content⟩ ∧ approved
+    maySubmit (approve candidate decision) content.dependencies decision authorized True ↔
+      approved ∧ authorized := by
+  classical
+  by_cases h : approved <;> simp [approve, review, save, maySubmit, h]
 
 theorem rejected_submission_preserves_store_and_preview (s : Session) (dependencies : Nat)
     (user : Snapshot → Prop) (authorized sources : Prop) (preflight : Bool)

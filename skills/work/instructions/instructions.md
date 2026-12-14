@@ -10,14 +10,15 @@ metadata:
 
 ## Capabilities
 
-Apply Shared capability-awareness rules to the following independent purposes. Ordinary work without material formal-record value does not require Work records.
+1. [Required] Apply Shared capability-awareness rules to each independent purpose below. Assess the need for durable decisions, traceable requirements, formal deliverables, resumable work or evidence, not task size, file or line count, or a fixed risk classification. For example, a one-file change to a consequential business rule may need formal decisions and acceptance, while a clear cosmetic change across several files may not. These are contextual examples, not automatic classifications or a required sequence.
+2. [Required] Ordinary work without material formal-record value does not require Work records. Answer ordinary questions or carry out clear requests within existing authorization without unnecessary recommendations, formal writes or planning and approval steps. Follow applicable project and Host rules, clarify only unresolved material decisions or conflicts, and perform necessary verification and report actual outcomes and limitations. If the purpose, scope or evidence changes materially, reevaluate the affected capabilities under Shared; ordinary work does not waive existing formal-record obligations or necessary prerequisites. Declining a capability does not waive the execution, acceptance or completion conditions of an existing formal TASK.
 
 | Capability | Recommend when |
 | --- | --- |
-| Discussion | Requirements, questions, answers or material decisions need durable discussion history. |
-| TASK | Confirmed work needs formal deliverables, criteria, planning or specification revision. Preview and review are subordinate planning operations, not separate capability choices. |
-| Execution | An approved formal TASK needs authorized implementation and execution evidence. |
-| Acceptance | A TASK or requirement needs a formal, evidence-based acceptance conclusion, including direct requirement acceptance. |
+| Discussion | Requirements, unresolved questions or material decisions need durable, traceable discussion history or resumption. |
+| TASK | Confirmed work needs a formal deliverable specification, necessary Criteria, prerequisite results, resumable planning or specification revision. Preview and review are subordinate planning operations, not separate capability choices. |
+| Execution | An approved formal TASK needs authorized implementation and durable execution or Attempt evidence. |
+| Acceptance | A TASK or requirement needs a formal, traceable, evidence-based acceptance conclusion, including direct requirement acceptance. Ordinary verification alone does not require a formal Acceptance record. |
 | Correction | Erroneous published evidence or conclusions need a formal correction without rewriting history. |
 | Record repair | Incompatible or damaged stored record data needs explicitly authorized offline repair using current contracts. |
 
