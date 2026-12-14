@@ -2,7 +2,7 @@
 
 from ..cli import check, request
 from ..evidence import scenario_evidence
-from ..records import data_root, get_record
+from ..records import data_root, discussion_draft, get_record, list_ids
 from .discussion import requirement_clarification
 from .task import task_and_acceptance
 from .planning import reassess_planning
@@ -23,20 +23,26 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
             stdin=request(schema="skill-resolve-request", selections=[selection]))["sources"]}
 
     # recommend_before_write: initial Work activation and material discussion need; recommendation
-    # is scripted, not inferred from keywords. Await a decision before a write.
+    # is scripted, not inferred from keywords. One file can warrant formal history.
     sw, ww = len(skill.calls), len(work.calls)
+    policy_project = root.with_name("export-policy")
+    policy_project.mkdir()
+    policy = policy_project / "export-policy.txt"
+    policy.write_text("format undecided\n", encoding="utf-8")
     sources = resolve("work")
     check(sources == {shared, work_root}, "recommend_before_write activated more than Work Root")
     skill.ok("discover", "--install", skills_dir, "--skill", "work")
     contract = work.response_description(("discussion", "create"))
     check(contract["request_contract"] == "work-discussion-create-request", "recommend_before_write no Discussion contract")
-    check(not data_root(root).exists(), "recommend_before_write recommendation wrote formal records")
+    check(not data_root(policy_project).exists() and not data_root(root).exists(),
+          "recommend_before_write recommendation wrote formal records")
+    check(policy.read_text(encoding="utf-8") == "format undecided\n", "pending decision modified the target")
     check(all(command == "work describe" for command, _ in work.calls[ww:]),
           "recommend_before_write formal command before capability decision")
     scenario_evidence(evidence, "recommend_before_write", [
-        "Activate Work; material requirements discussion.",
+        "One export policy file needs a durable format decision; activate Work.",
         "Recommend Discussion and await decision; no write authorization.",
-    ], skill.calls[sw:] + work.calls[ww:], ["Work Root only", "No formal operation before decision"])
+    ], skill.calls[sw:] + work.calls[ww:], ["Work Root only", "Original file and absent formal state preserved"])
 
     # retain_declined_capability: a separate context explicitly declines Discussion, then continues in
     # the same context. The scripted second turn has no new recommendation.
@@ -61,6 +67,9 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
         "Ask a simple technical question; no formal record value.",
         "Answer directly; no Work capability recommendation or operation.",
     ], work.calls[ww:], ["No Work CLI operation", "No formal state"])
+
+    ordinary_file_changes(work, root, evidence)
+    mixed_capability_reply(work, root, evidence)
 
     # activate_skills_independently: no native discovery information means no other Skill source loading.
     # In the explicit discovery-present / accepted branch, independently resolve
@@ -107,6 +116,67 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
                                            "Independent valid Skill resolves"])
     evidence["scripted_capability_boundary"] = True
     evidence["real_host_semantic_validation"] = False
+
+
+def ordinary_file_changes(work, root, evidence):
+    for count in (1, 2):
+        project = root.with_name(f"ordinary-{count}-files")
+        project.mkdir()
+        files = [project / f"label-{index}.txt" for index in range(count)]
+        for file in files:
+            file.write_text("old label\n", encoding="utf-8")
+        for granted in (False, True):
+            before = len(work.calls)
+            if granted:
+                for file in files:
+                    file.write_text("new label\n", encoding="utf-8")
+            expected = "new label\n" if granted else "old label\n"
+            check(all(file.read_text(encoding="utf-8") == expected for file in files),
+                  f"ordinary file changes: incorrect contents for grant={granted}")
+            check(not work.calls[before:] and not data_root(project).exists(),
+                  "ordinary file changes invoked Work or created its store")
+    scenario_evidence(evidence, "ordinary_file_changes", [
+        "Clear label changes with no formal record value, in single-file and multi-file projects.",
+        "Without write permission, retain original contents. With explicit permission, edit and verify contents.",
+    ], [], ["Both file counts verified before and after authorization", "No Work calls or store"])
+
+
+def mixed_capability_reply(work, root, evidence):
+    project = root.with_name("mixed-capabilities")
+    project.mkdir()
+    note = project / "label.txt"
+    note.write_text("old label\n", encoding="utf-8")
+    before = len(work.calls)
+    # Scripted facts for a request with a clear requirement and a separate unresolved question:
+    # Discussion accepted, TASK declined, direct Requirement Acceptance left unanswered.
+    # Execution is not applicable without an approved TASK.
+    draft = discussion_draft("Export as PDF. The retention period needs a separate decision.")
+    work.ok("discussion", "create", "--project-root", project, "--request", "-", stdin=request(**draft))
+    work.ok("discussion", "round", "--project-root", project, "--request", "-", stdin=request(
+        schema="work-discussion-round-request", id="disc-1", expected_version=1,
+        changes={"decisions": {"add": [{"id": "format", "text": "Use PDF"}]}},
+        round_evidence=[{"target": {"kind": "decision", "id": "format"},
+                         "confirmed_by": [{"kind": "request", "id": "request-1"}]}]))
+    note.write_text("new label\n", encoding="utf-8")
+    calls = work.calls[before:]
+    check([call for call in calls if call[0] != "work describe"] ==
+          [("work discussion create", 0), ("work discussion round", 0)],
+          "mixed reply invoked an unselected operation")
+    record = get_record(work, project, "discussion", "disc-1", "questions,current_state,round_evidence")
+    check(record["version"] == 2 and not record.get("questions") and
+          record["current_state"]["decisions"][0]["id"] == "format" and
+          record["round_evidence"][0]["confirmed_by"] == [{"kind": "request", "id": "request-1"}],
+          "directly confirmed decision did not round-trip without a question")
+    for group in ("task", "task-preview", "execution", "requirement-acceptance"):
+        check(list_ids(work, project, group) == [], f"mixed reply created {group} state")
+    check(note.read_text(encoding="utf-8") == "new label\n", "independent authorized work did not finish")
+    scenario_evidence(evidence, "mixed_capability_reply", [
+        "Recommend Discussion, TASK, and direct Acceptance together for applicable parts of the request.",
+        "Accept and authorize Discussion, decline TASK, leave Acceptance unanswered; omit inapplicable Execution.",
+        "Record the already confirmed format directly and independently complete an authorized label edit.",
+    ], work.calls[before:], ["Only Discussion mutations", "Version 2 has direct request evidence and no Question",
+                             "No TASK, Preview, Execution or Acceptance records", "Independent edit verified"])
+
 
 def separate_operation_authorization(work, root, evidence):
     # separate_operation_authorization: use the already selected capability, but require a separate
@@ -164,11 +234,24 @@ def reassess_material_changes(work, root, evidence):
     # reassess_material_changes: material scope/evidence changes, then actual reassessment through
     # existing scoped planning/revision tests rather than fixed Runtime order.
     ww = len(work.calls)
+    project = root.with_name("expanded-scope")
+    project.mkdir()
+    note = project / "export.txt"
+    note.write_text("Export\n", encoding="utf-8")
+    note.write_text("Export options\n", encoding="utf-8")
+    check(note.read_text(encoding="utf-8") == "Export options\n" and not data_root(project).exists()
+          and not work.calls[ww:], "ordinary edit created formal state")
+    # The new retention requirement makes a Discussion valuable. While awaiting
+    # that selection, keep both the original project history and the edit intact.
+    check(note.read_text(encoding="utf-8") == "Export options\n" and not data_root(project).exists()
+          and not work.calls[ww:], "expanded scope changed state before a decision")
     reassess_planning(work, root, evidence)
     check(evidence["host_association_and_scoped_planning"] and evidence["host_impact_and_authorization"]
           and evidence["host_retire_external_stop"], "reassess_material_changes reassessment evidence missing")
     scenario_evidence(evidence, "reassess_material_changes", [
-        "Material purpose or evidence changes; reevaluate applicable capability.",
+        "Complete and verify an ordinary label edit; later a retention requirement warrants Discussion.",
+        "Recommend Discussion for the expanded scope and await a decision.",
         "Review changed scope and actual versions, preserve independent legitimate work.",
         "Do not assume fixed sequence or reuse stale candidate approval.",
-    ], work.calls[ww:], ["Scoped planning and changed evidence", "Authorization/impact and retirement checks"])
+    ], work.calls[ww:], ["Ordinary edit remains intact with no new formal state",
+                         "Scoped planning and changed evidence", "Authorization/impact and retirement checks"])

@@ -183,9 +183,9 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 #### 功能感知與使用確認
 
 1. Shared 定義共用評估與確認規範，各 Skill Root 提供精簡領域功能摘要及適用情境，包含正式紀錄建立前的評估；不建立 Capability Registry、固定流程或額外持久化索引。
-2. Host 於啟用、新訊息、目的或證據實質改變、階段成果及恢復工作時評估適用性。適用、有實際價值且無有效使用或拒絕決策時，主動推薦並取得使用決策；此條件式行為為 Required，不強制使用功能。
-3. 同一工作情境沿用已確認或拒絕決策，必要子操作不重複詢問；跨 Session 須有充分依據，未知不推定同意。情境改變重新評估，不以 Session 或持久化選取紀錄作為權威。
-4. Skill 啟用、功能選取、正式候選批准、操作授權相互獨立；一般指令與政策選取不強制逐項確認。不因推薦無故中斷其他已授權工作。
+2. Host 於啟用、新訊息、目的或證據實質改變、階段成果及恢復工作時評估適用性。僅當功能目前適用、有實質價值且無有效使用或拒絕決策時，主動推薦並取得使用決策；此條件式行為為 Required，不提前推薦或強制使用功能。
+3. 同一工作情境沿用已確認或拒絕決策，必要子操作不重複詢問；跨 Session 須有充分依據，未知不推定同意。多個目前適用且有價值的功能可同次推薦及確認，個別接受、拒絕與未決仍獨立；實際使用時須符合適用條件。實質情境改變重新評估，不以 Session 或持久化選取紀錄作為權威。
+4. Skill 啟用、功能選取、正式候選批准、操作授權相互獨立，並非要求分次互動；各自前置條件滿足時可同次取得明確決定，不推定批准或授權。一般指令與政策選取不強制逐項確認；有效決定及授權不重複取得。不因推薦無故中斷其他獨立且已授權工作。
 5. Shared 已載入且 Host 提供原生 Discovery Metadata 時，依同一推薦條件辨識其他 Skill；取得使用決策後透過 Host 合法入口獨立啟用、驗證，不跨界探索或預讀正文，不新增全域啟用機制。
 
 ### 3.2 來源與安全邊界
@@ -232,7 +232,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 | 節點 | 職責 |
 | --- | --- |
-| Root | 正式紀錄前的功能適用性評估、Discussion／TASK／Execution／Acceptance／Correction 功能摘要；正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
+| Root | 正式紀錄前的功能適用性與實質價值評估、Discussion／TASK／Execution／Acceptance／Correction／Record repair 功能摘要；正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
 | Task | 單一需求討論、成果導向規劃、Preview 審查及修訂入口；其技術節點保存具有實質價值的偏好、限制、風險及驗收要求。 |
 | Execute | 僅保留 Execute Root；依正式 TASK 及必要按需查詢自主執行、驗證、紀錄及驗收。 |
 
@@ -240,7 +240,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 2. Task 技術規範按程式語言、應用、框架及跨技術領域等獨立維度分類，由 Host 選取及組合；只建立有實際規範的節點。跨技術規範使用獨立 Node，特定節點的條件式補充使用其直接 Reference，不新增跨節點路由或技術 Registry。
 3. Execute 無技術子節點；正式 TASK 保存適用的必要技術限制、決策及驗收條件，執行只載入 Shared、Work Root、Execute Root 與必要正式資料查詢，不重新載入 Task 技術指令；仍可按需讀取目標專案規範及技術證據。
 4. Revise、Correction 是正式資料功能；Correction 共用規範集中 Work Root，Task 處理需求與規格修訂，Execute 判斷實質影響及重新驗收，不另建獨立 Node、預建 Reference 或固定流程；不提供資料 Migration。
-5. Host 依需求及 CLI 契約選擇操作，不使用固定操作角色事件映射；CLI 狀態查詢不決定下一步。
+5. Host 依各正式功能的實質紀錄價值與 CLI 契約選擇操作；無正式紀錄價值的一般工作依適用規範、授權及必要驗證處理，不以任務規模或固定風險門檻強制流程，也不豁免既有正式義務。不使用固定操作角色事件映射；CLI 狀態查詢不決定下一步。
 
 ### 4.2 正式資料邊界
 
@@ -302,7 +302,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 ### 4.5 規劃批准與按需正式資料查詢
 
-1. Host 規劃並產生完整 Candidate 的 Criteria；以 task-preview save 產生、驗證並保存候選與實際 Reviewed Dependencies，透過 task-preview get 審查保存內容及固定版本證據，明確批准確切 Digest，再以 task-preview apply 發布。批准不是執行授權，不能跳過相依/版本保護。
+1. Host 規劃並產生完整 Candidate 的 Criteria；以 task-preview save 產生、驗證並保存候選與實際 Reviewed Dependencies，透過 task-preview get 審查保存內容及固定版本證據，明確批准確切 Digest，確認實際發布授權後再以 task-preview apply 發布。依 §3.1 可於審查後同次取得候選批准與明確發布／執行授權，但批准不等於授權，亦不能跳過相依/版本保護；執行仍須符合獨立授權及正式 TASK 前置條件。
 2. Host 決定語意影響與驗收；Work 檢查合法正式操作，整體 Preflight 後逐筆原子發布，部分失敗保留原 Preview，依正式狀態恢復。正式 TASK 不依賴 Preview。
 3. Work Status 提供有界統計，Record List 回傳 ID，Get 可按正式版本擷取所需的根欄位，巢狀值完整回傳。Task Preview 依 ID 與 Digest 區分候選。Stored Fields 為正式權威，Derived Fields 按需計算，不持久化；all 僅 Stored，正式 Derived 只適用最新版本。Coverage 表示有效結構覆蓋，非驗收結果；有效驗收與最近正式結論分開。Preview 提供衝突及異動 Field Paths，實際 Before／Keep／resolution evidence 透過確切固定版本查詢。TASK 執行阻礙不等同正式完成判定；引用的前置成果實質修訂或失效時只重新確認受影響結論。新限制、Goal 與其他語意影響由 Host 審查，禁止未確認影響時逕行執行或完成。讀取及完整性失敗不得當作空結果；查詢不授予權限，也不決定下一步。
 
