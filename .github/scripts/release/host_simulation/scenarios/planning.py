@@ -3,10 +3,9 @@
 import json
 import subprocess
 import sys
-from pathlib import Path
 
 from ..cli import TIMEOUT, check, request
-from ..records import get_record, list_ids
+from ..records import data_root, get_record, list_ids
 
 
 class PlanningPreview:
@@ -17,10 +16,10 @@ class PlanningPreview:
         self.root = root
 
     def send(self, *command, fields):
-        return self.work.ok(*command, "--root", self.root, "--request", "-", stdin=request(**fields))
+        return self.work.ok(*command, "--project-root", self.root, "--request", "-", stdin=request(**fields))
 
     def reject(self, reason, *command, fields):
-        self.work.reject(reason, *command, "--root", self.root, "--request", "-", stdin=request(**fields))
+        self.work.reject(reason, *command, "--project-root", self.root, "--request", "-", stdin=request(**fields))
 
     def save(self, plan, previous=None):
         return self.send("task-preview", "save", fields={**plan, "expected_digest": previous})["envelope"]
@@ -140,7 +139,7 @@ def verify_scoped_planning(preview, work, root):
     check(conflict == {"reason": "version_conflict", "records": [{"kind": "task", "id": "combined-task"}]},
           "Preview review did not expose the same structured stale candidate conflict")
     preview.reject("version_conflict", "task-preview", "apply", fields=preview.apply_fields(other))
-    check((Path(root) / "preview" / "task" / "alternative-plan.json").exists(), "stale preview lost")
+    check((data_root(root) / "preview" / "task" / "alternative-plan.json").exists(), "stale preview lost")
     kept = {**other_plan, "discussion_refs": [preview.scope("scope-a", 2, ["R01"])],
             "drafts": [dict(schema="work-task-keep-request", id="combined-task", expected_version=1)],
             "requirement_resolutions": []}
@@ -274,7 +273,7 @@ def verify_revision_and_retirement(preview, work, root, combined, canonical, ite
             still_open = get_record(work, root, "task", "combined-task", "status")
             check(still_open["status"] == "open" and still_open["version"] == 2,
                   "blocked retirement changed formal TASK")
-            check((Path(root) / "preview" / "task" / "retire-plan.json").exists(), "retire preview lost")
+            check((data_root(root) / "preview" / "task" / "retire-plan.json").exists(), "retire preview lost")
             external.stdin.close()
             external.wait(timeout=TIMEOUT)
             check(host_retire(external), "retirement did not proceed after actual external stop")

@@ -112,6 +112,7 @@ Work CLI 與 Skill CLI 作為共用 Runtime 資源安裝，與 Work、Tooling Ma
 5. Record Envelope 的純封裝及 Digest 核對由 Operations 共用；Infrastructure 負責正式檔案的完整性驗證、身分與版本、檔案鎖及原子發布。
 6. Record Validate／Seal 不依賴 Store，不提供正式資料寫入或 Approval Digest。
 7. Infrastructure 內部技術操作不強制抽象化。
+8. 使用 Work Store 的公開命令必須接收 `--project-root`。CLI 集中驗證已存在且可使用的專案目錄，解析實體 Project Root，並以其直接子目錄 `.work` 組裝 FsStore。CLI 接受以呼叫端 CWD 解析的合法相對路徑，直接傳入 `.work` 或其等價路徑等無效目錄輸入回傳 `invalid_request`。不得提供舊旗標別名、環境變數、CWD 預設值或自動搜尋祖先／Git Root。FsStore 接收解析後的 Data Root。
 
 ```mermaid
 flowchart LR
@@ -189,11 +190,12 @@ flowchart LR
 ### 5.2 原子發布
 
 1. 每次只原子發布一個新版本。
-2. Work Root 的 lock 與單一 write.tmp 由 Infrastructure 管理；暫存與正式目標須位於相同檔案系統。
+2. Infrastructure 在同一 Project Root 的 `.work` 內管理 `records/<kind>/<id>/vNNNN.json`、`lock`、`preview/task/<preview-id>.json`、`preview-generation` 與單一 `write.tmp`。暫存與正式目標須位於相同檔案系統，正常清理保留 lock。Host 管理的路徑見 [Skill 架構 §4.2](../skills/architecture.md#42-正式資料邊界)。
 3. 保留版本、相依完整性與 Digest 驗證，禁止覆寫既有版本。
 4. 發布前失敗不得產生正式版本；遺留暫存檔在後續寫入時於鎖內清理。
 5. 發布後失敗不得刪除已發布版本，也不得回報未確認的成功。
 6. Windows／macOS 維持一致的原子不覆寫語意。
+7. `.work` 尚未存在時，查詢不建立目錄。有效寫入按需建立資料路徑。Infrastructure 以原生實體檢查確認使用中的受管理路徑型態，遇到 symlink、Windows junction／reparse point 或錯型路徑時回傳 `invalid_record` 並指出該路徑。此邊界依賴外部程序維持路徑結構且不引入外部硬連結。Store 只使用 `.work`，不探測或處理專案外層舊資料。
 
 ### 5.3 Preview 批准
 

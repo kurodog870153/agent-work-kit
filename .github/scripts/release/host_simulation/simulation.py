@@ -7,6 +7,7 @@ from pathlib import Path
 from .cli import Cli, check, request
 from .evidence import scenario_names
 from .installed_entry import read_installed_entry
+from .records import data_root
 from .scenarios.capability import (
     capability_boundary_scenarios, reassess_material_changes, resume_formal_decisions,
     review_exact_task_candidate, separate_operation_authorization,
@@ -43,7 +44,8 @@ def binary_simulation(work_binary=None, skill_binary=None, skills_dir=None, host
         skill.ok("validate", "--install", skills_dir)
         on_demand_loading(skill, skills_dir, scratch, evidence)
         record_repair_scenario(work, scratch, evidence)
-        root = str(scratch / ".work")
+        root = scratch / "project"
+        root.mkdir()
         capability_boundary_scenarios(work, skill, skills_dir, root, evidence)
         separate_operation_authorization(work, root, evidence)
         resume_formal_decisions(work, root, evidence)
@@ -52,6 +54,10 @@ def binary_simulation(work_binary=None, skill_binary=None, skills_dir=None, host
         reassess_material_changes(work, root, evidence)
         check(set(evidence["host_capability_scenarios"]) == scenario_names(binary_simulation),
               "incomplete Host capability scenarios")
+        store = data_root(root)
+        check((store / "lock").is_file() and set(root.iterdir()) == {store}
+              and not data_root(scratch).exists(),
+              "Work data did not stay under the selected project")
     return evidence
 
 

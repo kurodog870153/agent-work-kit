@@ -1,6 +1,12 @@
 """Formal Work record queries and input shared by Host scenarios."""
 
+from pathlib import Path
+
 from .cli import check
+
+
+def data_root(project_root):
+    return Path(project_root) / ".work"
 
 
 def discussion_draft(text):
@@ -9,7 +15,7 @@ def discussion_draft(text):
 
 
 def get_record(work, root, group, id, fields="all", version=None):
-    args = ["--root", root, "--ids", id, "--fields", fields]
+    args = ["--project-root", root, "--ids", id, "--fields", fields]
     if version is not None:
         args += ["--version", str(version)]
     records = work.ok(group, "get", *args)
@@ -19,7 +25,7 @@ def get_record(work, root, group, id, fields="all", version=None):
 
 
 def list_ids(work, root, group, *filters):
-    data = work.ok(group, "list", "--root", root, *filters)
+    data = work.ok(group, "list", "--project-root", root, *filters)
     check(data["ids"] == sorted(set(data["ids"])), f"{group}: unstable record IDs")
     check(set(data) == {"ids"}, f"{group}: list returned fields beyond IDs")
     return data["ids"]

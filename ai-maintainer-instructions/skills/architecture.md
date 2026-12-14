@@ -247,7 +247,9 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 1. **資料權威**
    1. 正式保存的 Discussion、TASK、Execution、Attempt、Acceptance、Correction 等紀錄是唯一狀態及歷史權威。
    2. 保存原始需求證據、已確認決策、任務關聯、狀態、執行及驗收結果。
-   3. 正式紀錄由 Work CLI 管理；Host 管理非正式 Preview 與執行 Log 生命週期；TASK Preview 由 Work CLI 以獨立 ID 安全保存、CAS 替換與清理於 `.work/preview/task/{preview-id}.json`，Correction 保留獨立候選契約，Log 位於 `.work/log/{task-id}/`，皆非正式歷史。Infrastructure 內部暫存與鎖由 Work CLI 獨立管理。`.work/` 整體屬本機工作資料，不納入 Git 版本控制。
+   3. Host 選定實際存在的 Project Root，對使用 Store 的 Work 命令以 `--project-root` 傳入該目錄的絕對路徑。不得傳 `.work` 本身或依賴 CLI 從目前目錄、祖先或 Git Root 選擇專案。
+   4. 所有 Work 資料路徑均位於同一 Project Root 的 `.work/`。Work CLI 管理正式紀錄、內部鎖、暫存檔、Preview 世代及 `preview/task/{preview-id}.json` 的保存、CAS 替換與清理。Host 管理 `preview/correction/{record-id}.json` 及 `log/{task-id}/`，按需建立並先確認實體路徑仍在專案的 `.work` 內。Preview 與 Log 屬非正式資料。`.work/` 整體屬本機工作資料，不納入 Git 版本控制。
+   5. 查詢不存在的 `.work` 不初始化 Store，CLI 按有效寫入需求建立。發生非法路徑或讀取錯誤時，停止受影響的操作並回報實際診斷。Work 不探測專案外層舊資料。若需取用舊歷史，由使用者確認來源位置，搬移須另行授權，並離線隔離寫入、備份、驗證副本一致性後才可替換。
 2. **完整性與歷史**
    1. Work 驗證資料格式、關聯、版本、完整性、合法狀態轉換及保存規則，不判斷外部回報真實性、工具授權或語意驗收。
    2. 正常業務的已發布歷史與原始證據不可覆寫；錯誤以合法修訂或新增修正紀錄處理。授權離線修復僅適用下一項限定的獨立情境，原始備份、語意及證據必須保留。

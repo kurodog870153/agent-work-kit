@@ -234,8 +234,8 @@ theorem changed_reviewed_collection_rejects {Key Scope Member : Type}
   fun matched => changed (matched.2 entry included)
 
 -- work-infrastructure/store.rs (save_preview, reserve_preview_generation).
--- The counter is durable and root-wide. Cleanup discards the current Preview
--- but leaves the last allocated generation unchanged.
+-- The counter is durable within the selected project's .work store.
+-- Cleanup discards the current Preview but leaves the last allocation unchanged.
 structure PreviewSlot where
   allocated : Nat
   current : Option Nat

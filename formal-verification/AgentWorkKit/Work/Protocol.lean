@@ -21,6 +21,9 @@ namespace AgentWorkKit.Work.Protocol
 -- or an operation log. A caller selects a dependency-closed purpose; unrelated
 -- operations have no imposed order. Existing valid evidence can supply initial
 -- certificates. Historical records are handled separately by Records / Apply.
+-- The Work Root's Project Root Runtime section governs the actual directory
+-- supplied by the Host. Directory resolution and physical storage are checked
+-- by the CLI and Host Simulation outside the milestone model.
 inductive Milestone where
   | facts | requirements | discussion | specification | saved | reviewed | approved
   | published | authorized | executed | verified | taskAccepted | completed

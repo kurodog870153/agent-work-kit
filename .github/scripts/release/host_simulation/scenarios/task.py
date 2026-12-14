@@ -2,15 +2,14 @@
 
 import json
 import shutil
-from pathlib import Path
 
 from ..cli import check, request
-from ..records import get_record, list_ids
+from ..records import data_root, get_record, list_ids
 
 
 def task_and_acceptance(work, root, evidence):
     """TASK, Execution/Attempt, two-level Acceptance, Revise and trace."""
-    send = lambda *command, body: work.ok(*command, "--root", root, "--request", "-", stdin=body)  # noqa: E731
+    send = lambda *command, body: work.ok(*command, "--project-root", root, "--request", "-", stdin=body)  # noqa: E731
     task = request(schema="work-task-create-request", id="task-1", specification={
         "title": "Export", "goal": "Users can export",
         "deliverables": [{"id": "dl1", "text": "Export as PDF"}],
@@ -19,15 +18,15 @@ def task_and_acceptance(work, root, evidence):
                      {"id": "c2", "text": "Docs updated", "deliverable_ids": []}]})
     def reviewed_task(draft):
         fields = dict(schema="work-task-preview-save-request", id="plan-1", drafts=[json.loads(draft)])
-        formal_before = work.ok("task", "get", "--root", root, "--ids", "all", "--fields", "all")
+        formal_before = work.ok("task", "get", "--project-root", root, "--ids", "all", "--fields", "all")
         first = send("task-preview", "save", body=request(**fields))["envelope"]
-        path = Path(root) / "preview" / "task" / "plan-1.json"
+        path = data_root(root) / "preview" / "task" / "plan-1.json"
         check(path.exists(), "Preview not stored")
         second = send("task-preview", "save", body=request(**{**fields, "expected_digest": first["digest"]}))["envelope"]
         reviewed = json.loads(path.read_text(encoding="utf-8"))
         check(reviewed == second, "stored Preview differs from returned envelope")
         check(list(path.parent.iterdir()) == [path], "duplicate Preview file")
-        check(work.ok("task", "get", "--root", root, "--ids", "all", "--fields", "all") == formal_before,
+        check(work.ok("task", "get", "--project-root", root, "--ids", "all", "--fields", "all") == formal_before,
               "Save or replacement published a formal TASK before approval")
         query = get_record(work, root, "task-preview", "plan-1")
         check({key: query[key] for key in ("schema", "digest", "preview")} == reviewed, "CLI review differs from saved Preview")
@@ -37,14 +36,14 @@ def task_and_acceptance(work, root, evidence):
               "saved Preview conflicts before approval")
         apply = dict(schema="work-task-preview-apply-request", id=reviewed["preview"]["id"],
                      approved_digest=reviewed["digest"])
-        work.reject("approval_mismatch", "task-preview", "apply", "--root", root, "--request", "-",
+        work.reject("approval_mismatch", "task-preview", "apply", "--project-root", root, "--request", "-",
                     stdin=request(**{**apply, "approved_digest": "not approved"}))
         check(path.exists(), "failed Apply lost Preview")
         send("task-preview", "apply", body=request(**apply))
         check(not path.exists(), "successful Apply retained Preview")
 
     reviewed_task(task)
-    log = Path(root) / "log" / "task-1"
+    log = data_root(root) / "log" / "task-1"
     log.mkdir(parents=True)
     (log / "build.log").write_text("initial build failed", encoding="utf-8")
     (log / "retry").mkdir()
@@ -69,14 +68,14 @@ def task_and_acceptance(work, root, evidence):
         return request(**fields)
 
     # Execution never completes anything; required Acceptance gates completion.
-    work.reject("rule_violation", "task", "complete", "--root", root, "--request", "-", stdin=complete(1))
+    work.reject("rule_violation", "task", "complete", "--project-root", root, "--request", "-", stdin=complete(1))
     send("task-acceptance", "record", body=accept(1, None, "failed"))
-    work.reject("rule_violation", "task", "complete", "--root", root, "--request", "-", stdin=complete(1))
+    work.reject("rule_violation", "task", "complete", "--project-root", root, "--request", "-", stdin=complete(1))
     send("task-acceptance", "record", body=accept(1, 1, "passed"))
     send("task", "complete", body=complete(1))
 
     # Requirement Acceptance is a separate record that completion did not create.
-    work.reject("not_found", "requirement-acceptance", "get", "--root", root, "--ids", "req-1", "--fields", "all")
+    work.reject("not_found", "requirement-acceptance", "get", "--project-root", root, "--ids", "req-1", "--fields", "all")
     requirement = lambda expected, version: request(  # noqa: E731
         **{"schema": "work-requirement-acceptance-record-request", "id": "req-1", "discussion_id": "disc-1", "discussion_version": 3, "scope": {"kind": "discussion"},
            **({"expected_version": expected} if expected else {}), "verdict": "passed", "evidence": "user confirmed",
@@ -89,7 +88,7 @@ def task_and_acceptance(work, root, evidence):
         changes={"deliverables": {"update": [{"id": "dl1", "text": "Export as PDF and CSV"}]},
                  "criteria": {"update": [{"id": "c1", "text": "PDF and CSV open", "deliverable_ids": ["dl1"]}]}},
         reconfirm_requirements=[{"discussion_id": "disc-1", "scope": {"kind": "discussion"}}]))
-    work.reject("rule_violation", "task", "complete", "--root", root, "--request", "-", stdin=complete(3))
+    work.reject("rule_violation", "task", "complete", "--project-root", root, "--request", "-", stdin=complete(3))
     check(get_record(work, root, "discussion", "disc-1", "derived")["derived"]["overall"] == "needs_reconfirm",
           "Requirement Acceptance was not reopened")
     check(get_record(work, root, "task", "task-1", "status", version=2)["status"] == "completed",
@@ -120,7 +119,7 @@ def task_and_acceptance(work, root, evidence):
         latest_attempt = get_record(work, root, "execution", "exec-1", "attempts")["attempts"]
         check([item["id"] for item in latest_attempt] == ["at-1", "at-2"] and latest_attempt[-1]["result"] == "succeeded",
               "latest Attempt missing from anchor")
-    status = work.ok("status", "--root", root)
+    status = work.ok("status", "--project-root", root)
     check(all(status[kind.replace("-", "_")]["exists"] and status[kind.replace("-", "_")]["total"] == 1
               for kind, _ in anchors), status)
     check(status["execution"]["counts"] ==
@@ -129,9 +128,9 @@ def task_and_acceptance(work, root, evidence):
     check(status["task"]["counts"] ==
           [{"status": name, "count": count} for name, count in (("open", 0), ("completed", 1), ("retired", 0))],
           status)
-    check(not (Path(root) / "txn").exists(), "unexpected transaction directory")
-    check(not (Path(root) / "write.tmp").exists(), "temporary file survived a successful write")
-    check("build.log" not in json.dumps(work.ok("status", "--root", root)), "Log leaked into formal status")
+    check(not (data_root(root) / "txn").exists(), "unexpected transaction directory")
+    check(not (data_root(root) / "write.tmp").exists(), "temporary file survived a successful write")
+    check("build.log" not in json.dumps(work.ok("status", "--project-root", root)), "Log leaked into formal status")
     shutil.rmtree(log)
     check("export test" in json.dumps(get_record(work, root, "execution", "exec-1", "attempts")),
           "formal verification depended on disposable Log")

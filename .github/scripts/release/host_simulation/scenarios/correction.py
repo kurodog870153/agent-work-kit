@@ -1,19 +1,18 @@
 """Preview a correction against formal state."""
 
 import json
-from pathlib import Path
 
 from ..cli import check, request
-from ..records import get_record, list_ids
+from ..records import data_root, get_record, list_ids
 
 
 def correction_preview(work, root, evidence):
     def send(*command, body):
-        return work.ok(*command, "--root", root, "--request", "-", stdin=body)
+        return work.ok(*command, "--project-root", root, "--request", "-", stdin=body)
     draft = dict(schema="work-correction-draft-request", id="cor-1",
                  target={"kind": "discussion", "id": "disc-1", "version": 1},
                  statement="first candidate", reason="typo", origin={"source": "user"})
-    path = Path(root) / "preview" / "correction" / "cor-1.json"
+    path = data_root(root) / "preview" / "correction" / "cor-1.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     first = send("correction", "preview", body=request(**draft))
     path.write_text(request(**first), encoding="utf-8")
@@ -26,7 +25,7 @@ def correction_preview(work, root, evidence):
     apply = dict(schema="work-correction-apply-request", draft=draft,
                  approved_candidate=reviewed["candidate"],
                  reviewed_target_version=reviewed["reviewed_target_version"])
-    work.reject("approval_mismatch", "correction", "apply", "--root", root, "--request", "-",
+    work.reject("approval_mismatch", "correction", "apply", "--project-root", root, "--request", "-",
                 stdin=request(**{**apply, "approved_candidate": first["candidate"]}))
     check(path.exists(), "failed Correction Apply lost Preview")
     send("correction", "apply", body=request(**apply))

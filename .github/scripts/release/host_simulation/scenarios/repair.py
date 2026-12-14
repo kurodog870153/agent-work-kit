@@ -5,22 +5,23 @@ import json
 import sys
 
 from ..cli import check, request
-from ..records import discussion_draft, get_record
+from ..records import data_root, discussion_draft, get_record
 
 
 def record_repair_scenario(work, scratch, evidence):
     """Reject incompatible data, repair a copy, and read back only a Host-published envelope."""
     start = len(work.calls)
     source = scratch / "repair-source"
+    source.mkdir()
     draft = discussion_draft("Preserve this request")
-    work.ok("discussion", "create", "--root", source, "--request", "-", stdin=request(**draft))
-    original = json.loads((source / "records/discussion/disc-1/v0001.json").read_text(encoding="utf-8"))
+    work.ok("discussion", "create", "--project-root", source, "--request", "-", stdin=request(**draft))
+    original = json.loads((data_root(source) / "records/discussion/disc-1/v0001.json").read_text(encoding="utf-8"))
     original["digest"] = "0" * 64
     original["record"]["source_ids"] = ["obsolete"]
     path = scratch / "repair-input.json"
     path.write_text(request(**original), encoding="utf-8")
     before = path.read_bytes()
-    formal_root = scratch / ".work"
+    formal_root = data_root(scratch)
     check(not formal_root.exists(), "repair scenario must begin without a formal store")
     invalid = work.ok("record", "validate", "--request", path)
     check(not invalid["valid"] and invalid["digest_status"] == "not_checked",
@@ -45,7 +46,7 @@ def record_repair_scenario(work, scratch, evidence):
 
     # The test Host explicitly writes a separate, isolated copy, not the tool.
     repaired_root = scratch / "repaired-copy"
-    target = repaired_root / "records" / "discussion" / current["record"]["id"] / "v0001.json"
+    target = data_root(repaired_root) / "records" / "discussion" / current["record"]["id"] / "v0001.json"
     target.parent.mkdir(parents=True)
     target.write_text(json.dumps(envelope, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     saved = target.read_bytes()
