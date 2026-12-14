@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::io::Read;
+use std::path::Path;
 
 use clap::ArgMatches;
 use contract_core::clap_tree;
@@ -412,7 +413,33 @@ fn run_record_command(
 }
 
 fn store(matches: &ArgMatches) -> Result<FsStore, WorkError> {
-    Ok(FsStore::open(required(matches, "root")?))
+    let supplied = Path::new(required(matches, "project-root")?);
+    let invalid_root = |detail: &str| {
+        WorkError::new(
+            Reason::InvalidRequest,
+            format!("--project-root {}: {detail}", supplied.display()),
+        )
+    };
+    if supplied.as_os_str().is_empty() {
+        return Err(invalid_root("an existing project directory is required"));
+    }
+    let project_root = supplied
+        .canonicalize()
+        .map_err(|error| invalid_root(&error.to_string()))?;
+    const DATA_DIRECTORY: &str = ".work";
+    for path in [supplied, &project_root] {
+        if path.file_name().is_some_and(|name| {
+            if cfg!(windows) {
+                name.eq_ignore_ascii_case(DATA_DIRECTORY)
+            } else {
+                name == DATA_DIRECTORY
+            }
+        }) {
+            return Err(invalid_root("specify the project directory, not .work"));
+        }
+    }
+    fs::read_dir(&project_root).map_err(|error| invalid_root(&error.to_string()))?;
+    Ok(FsStore::open(project_root.join(DATA_DIRECTORY)))
 }
 
 /// Read all of standard input; used only when a request path is `-`.

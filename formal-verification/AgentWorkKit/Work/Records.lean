@@ -10,6 +10,10 @@ namespace AgentWorkKit.Work.Records
 -- (versions_of, read_unlocked, write_unlocked, publish).
 -- Payloads are opaque. Filesystem locking, integrity verification and cleanup
 -- are outside this model. Each step observes the store under the write lock.
+-- The state covers one selected Project Root's store. work-cli/src/lib.rs
+-- resolves the root and selects its .work directory. The CLI test
+-- project_root_binary_resolves_relative_paths_and_isolates_storage_and_locks
+-- checks physical paths and store isolation.
 inductive Kind where
   | discussion | correction | task | execution | taskAcceptance | requirementAcceptance
   deriving DecidableEq

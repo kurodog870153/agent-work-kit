@@ -43,8 +43,12 @@ fn command(name: &str, help: &str, arguments: Vec<CommandArgument>) -> CommandNo
     }
 }
 
-fn root_argument() -> CommandArgument {
-    argument("root", true, "Work data root directory.")
+fn project_root_argument() -> CommandArgument {
+    argument(
+        "project-root",
+        true,
+        "Existing project directory. Work data lives in its .work subdirectory.",
+    )
 }
 
 fn request_argument() -> CommandArgument {
@@ -111,7 +115,7 @@ fn leaf(
             "Publish Requirement Acceptance conclusion.",
         ),
         _ => (
-            "Use the actual Work data root and existing IDs or versions where required.",
+            "Use the existing project directory and existing IDs or versions where required.",
             "Read only; no formal record write.",
         ),
     };
@@ -179,7 +183,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                 leaf(
                     "create",
                     "Open a Discussion from the original request.",
-                    vec![root_argument(), request_argument()],
+                    vec![project_root_argument(), request_argument()],
                     Some(bind(
                         ContractLink::of::<work_model::DiscussionCreateRequest>(),
                     )),
@@ -188,7 +192,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                 leaf(
                     "round",
                     "Record one round as a new Discussion version.",
-                    vec![root_argument(), request_argument()],
+                    vec![project_root_argument(), request_argument()],
                     Some(bind(
                         ContractLink::of::<work_model::DiscussionRoundRequest>(),
                     )),
@@ -203,7 +207,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                 leaf(
                     "preview",
                     "Build the candidate to review; writes nothing.",
-                    vec![root_argument(), request_argument()],
+                    vec![project_root_argument(), request_argument()],
                     Some(bind(
                         ContractLink::of::<work_model::CorrectionDraftRequest>(),
                     )),
@@ -212,7 +216,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                 leaf(
                     "apply",
                     "Save a Correction bound to the reviewed candidate.",
-                    vec![root_argument(), request_argument()],
+                    vec![project_root_argument(), request_argument()],
                     Some(bind(
                         ContractLink::of::<work_model::CorrectionApplyRequest>(),
                     )),
@@ -226,7 +230,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
             vec![leaf(
                 "complete",
                 "Complete a TASK once every required criterion has a passing conclusion.",
-                vec![root_argument(), request_argument()],
+                vec![project_root_argument(), request_argument()],
                 Some(bind(ContractLink::of::<work_model::TaskCompleteRequest>())),
                 bind(ContractLink::of::<work_model::WriteData>()),
             )],
@@ -238,7 +242,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                 leaf(
                     "list",
                     "List working Preview IDs.",
-                    vec![root_argument()],
+                    vec![project_root_argument()],
                     None,
                     work_model::RECORD_LIST_RESPONSE,
                 ),
@@ -246,7 +250,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                     "get",
                     "Read selected Preview fields; all means stored fields only.",
                     vec![
-                        root_argument(),
+                        project_root_argument(),
                         argument("ids", true, "Comma-separated Preview IDs, or all alone."),
                         argument(
                             "fields",
@@ -260,7 +264,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                 leaf(
                     "save",
                     "Generate, validate and atomically save candidates from Drafts; no formal TASK write.",
-                    vec![root_argument(), request_argument()],
+                    vec![project_root_argument(), request_argument()],
                     Some(bind(
                         ContractLink::of::<work_model::TaskPreviewSaveRequest>(),
                     )),
@@ -269,7 +273,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                 leaf(
                     "apply",
                     "Publish the independently approved exact Preview; retain it on incomplete publication.",
-                    vec![root_argument(), request_argument()],
+                    vec![project_root_argument(), request_argument()],
                     Some(bind(
                         ContractLink::of::<work_model::TaskPreviewApplyRequest>(),
                     )),
@@ -283,7 +287,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
             vec![leaf(
                 "record",
                 "Create an Execution or add an attempt to it.",
-                vec![root_argument(), request_argument()],
+                vec![project_root_argument(), request_argument()],
                 Some(bind(
                     ContractLink::of::<work_model::ExecutionRecordRequest>(),
                 )),
@@ -293,7 +297,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
         leaf(
             "status",
             "Summarize the latest records with bounded counts, including zero statuses.",
-            vec![root_argument()],
+            vec![project_root_argument()],
             None,
             bind(ContractLink::of::<work_model::StatusData>()),
         ),
@@ -351,7 +355,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
             vec![leaf(
                 "record",
                 "Record a formal acceptance conclusion.",
-                vec![root_argument(), request_argument()],
+                vec![project_root_argument(), request_argument()],
                 Some(request),
                 bind(ContractLink::of::<work_model::WriteData>()),
             )],
@@ -373,7 +377,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
             .iter_mut()
             .find(|node| node.name == name)
             .expect("formal group");
-        let mut list_args = vec![root_argument()];
+        let mut list_args = vec![project_root_argument()];
         if name == "correction" {
             let mut target_kind = argument(
                 "target-kind",
@@ -480,7 +484,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
             "get",
             "Read requested fields from explicit records and versions.",
             vec![
-                root_argument(),
+                project_root_argument(),
                 argument("ids", true, "Comma-separated record IDs, or all alone."),
                 argument(
                     "fields",

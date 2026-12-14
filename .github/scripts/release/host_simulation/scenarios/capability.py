@@ -1,10 +1,8 @@
 """Capability selection and authorization against the public CLI."""
 
-from pathlib import Path
-
 from ..cli import check, request
 from ..evidence import scenario_evidence
-from ..records import get_record
+from ..records import data_root, get_record
 from .discussion import requirement_clarification
 from .task import task_and_acceptance
 from .planning import reassess_planning
@@ -32,7 +30,7 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
     skill.ok("discover", "--install", skills_dir, "--skill", "work")
     contract = work.response_description(("discussion", "create"))
     check(contract["request_contract"] == "work-discussion-create-request", "recommend_before_write no Discussion contract")
-    check(not Path(root).exists(), "recommend_before_write recommendation wrote formal records")
+    check(not data_root(root).exists(), "recommend_before_write recommendation wrote formal records")
     check(all(command == "work describe" for command, _ in work.calls[ww:]),
           "recommend_before_write formal command before capability decision")
     scenario_evidence(evidence, "recommend_before_write", [
@@ -43,9 +41,10 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
     # retain_declined_capability: a separate context explicitly declines Discussion, then continues in
     # the same context. The scripted second turn has no new recommendation.
     ww = len(work.calls)
-    declined = Path(root).with_name("declined-work")
+    declined = root.with_name("declined-work")
+    declined.mkdir()
     work.response_description(("discussion", "create"))
-    check(not declined.exists() and not Path(root).exists(), "retain_declined_capability rejected capability wrote records")
+    check(not data_root(declined).exists() and not data_root(root).exists(), "retain_declined_capability rejected capability wrote records")
     check(all(command == "work describe" for command, _ in work.calls[ww:]),
           "retain_declined_capability formal operation despite rejection")
     scenario_evidence(evidence, "retain_declined_capability", [
@@ -55,8 +54,9 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
 
     # answer_without_formal_records: ordinary technical question with no formal-record value.
     ww = len(work.calls)
-    simple = Path(root).with_name("simple-work")
-    check(not simple.exists() and not work.calls[ww:], "answer_without_formal_records simple question created Work operation")
+    simple = root.with_name("simple-work")
+    simple.mkdir()
+    check(not data_root(simple).exists() and not work.calls[ww:], "answer_without_formal_records simple question created Work operation")
     scenario_evidence(evidence, "answer_without_formal_records", [
         "Ask a simple technical question; no formal record value.",
         "Answer directly; no Work capability recommendation or operation.",
@@ -85,7 +85,7 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
                      "skill(tooling):instructions/capabilities/instructions.md",
                      "skill(tooling):instructions/interfaces/instructions.md"},
           "select_tooling_policies loaded unrelated policy sources")
-    check(not work.calls[ww:] and not Path(root).exists(), "select_tooling_policies policy selection changed Work state")
+    check(not work.calls[ww:] and not data_root(root).exists(), "select_tooling_policies policy selection changed Work state")
     scenario_evidence(evidence, "select_tooling_policies", [
         "Tooling already accepted for a concrete operation.",
         "Select applicable Capability and Interface policies without per-node confirmation.",
@@ -98,7 +98,7 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
     skill.reject("undeclared_source", "resolve", "--install", skills_dir, "--request", "-",
                  stdin=request(schema="skill-resolve-request", selections=[
                      {"skill": "work", "references": [{"node": "", "name": "missing.md"}]}]))
-    check(not work.calls[ww:] and not Path(root).exists(), "isolate_invalid_sources failed source caused formal write")
+    check(not work.calls[ww:] and not data_root(root).exists(), "isolate_invalid_sources failed source caused formal write")
     check(resolve("tooling") == {shared, tooling_root}, "isolate_invalid_sources independent valid work was blocked")
     scenario_evidence(evidence, "isolate_invalid_sources", [
         "Required Work Reference is unavailable; dependent operation must stop.",
@@ -112,7 +112,7 @@ def separate_operation_authorization(work, root, evidence):
     # separate_operation_authorization: use the already selected capability, but require a separate
     # scripted authorization before invoking the existing real write flow.
     ww = len(work.calls)
-    check(not Path(root).exists(), "separate_operation_authorization selected capability wrote before authorization")
+    check(not data_root(root).exists(), "separate_operation_authorization selected capability wrote before authorization")
     requirement_clarification(work, root, evidence)
     check(evidence["discussion_versions"] == 3, "separate_operation_authorization Discussion flow incomplete")
     check(("work discussion create", 0) in work.calls[ww:], "separate_operation_authorization no authorized create")
@@ -133,8 +133,9 @@ def resume_formal_decisions(work, root, evidence):
     check(before == after and before["version"] == 3, "resume_formal_decisions recovered a different Discussion")
     check(not any(command == "work describe" for command, _ in work.calls[again:]),
           "resume_formal_decisions repeated a valid Describe")
-    no_evidence = Path(root).with_name("unknown-context")
-    check(not no_evidence.exists(), "resume_formal_decisions missing-evidence context unexpectedly exists")
+    no_evidence = root.with_name("unknown-context")
+    no_evidence.mkdir()
+    check(not data_root(no_evidence).exists(), "resume_formal_decisions missing-evidence context unexpectedly exists")
     scenario_evidence(evidence, "resume_formal_decisions", [
         "Resume same work with formal Discussion and recorded decision; reuse decision.",
         "Separate context without decision evidence: ask before choosing; do not assume consent.",

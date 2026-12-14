@@ -625,6 +625,93 @@ fn preview_enumeration_rejects_file_and_directory_symlinks() {
 }
 
 #[test]
+fn managed_storage_rejects_wrong_types_and_directory_links() {
+    assert_unsafe_entries_are_rejected(None);
+    assert_unsafe_entries_are_rejected(Some(true));
+}
+
+#[test]
+fn managed_storage_rejects_file_symlinks() {
+    assert_unsafe_entries_are_rejected(Some(false));
+}
+
+// None checks wrong physical types. Some selects directory or file links.
+fn assert_unsafe_entries_are_rejected(link_directory: Option<bool>) {
+    let dir = Dir::new("managed-entry-types");
+    let outside = dir.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let sentinel = outside.join("sentinel");
+    fs::write(&sentinel, b"untouched").unwrap();
+
+    for (index, (relative, directory)) in [
+        ("", true),
+        ("records", true),
+        ("records/discussion", true),
+        ("records/discussion/a", true),
+        ("records/discussion/a/v0001.json", false),
+        ("lock", false),
+        ("preview", true),
+        ("preview/task", true),
+        ("preview/task/a.json", false),
+        ("preview-generation", false),
+        ("write.tmp", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if link_directory.is_some_and(|link_directory| link_directory != directory) {
+            continue;
+        }
+        let linked = link_directory.is_some();
+        let root = dir.0.join(format!("data-{index}-{linked}"));
+        let path = if relative.is_empty() {
+            root.clone()
+        } else {
+            root.join(relative)
+        };
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        match (linked, directory) {
+            (true, true) => link_dir(&outside, &path),
+            (true, false) => link_file(&sentinel, &path),
+            (false, true) => fs::write(&path, b"wrong type").unwrap(),
+            (false, false) => fs::create_dir(&path).unwrap(),
+        }
+        let store = FsStore::open(&root);
+        let (read, write) = if relative.starts_with("preview") {
+            (
+                store.preview_ids().map(|_| ()),
+                store.save_preview(&preview("a"), None).map(|_| ()),
+            )
+        } else {
+            (
+                store
+                    .latest_version(RecordKind::Discussion, &id("a"))
+                    .map(|_| ()),
+                create(&store, discussion("a", 1)),
+            )
+        };
+        for result in [read, write] {
+            assert_eq!(
+                result.unwrap_err().reason,
+                Reason::InvalidRecord,
+                "{path:?}"
+            );
+        }
+        assert!(fs::symlink_metadata(&path).is_ok());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"untouched");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+        if linked && directory {
+            #[cfg(unix)]
+            fs::remove_file(&path).unwrap();
+            #[cfg(windows)]
+            fs::remove_dir(&path).unwrap();
+        } else if linked {
+            fs::remove_file(&path).unwrap();
+        }
+    }
+}
+
+#[test]
 fn preview_cas_checks_id_content_and_cleanup_without_touching_other_plans() {
     let dir = Dir::new("preview-cas");
     let store = FsStore::open(&dir.0);

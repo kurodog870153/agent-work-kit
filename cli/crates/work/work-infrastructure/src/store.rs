@@ -52,13 +52,13 @@ fn storage(error: &std::io::Error, context: &str) -> WorkError {
     WorkError::new(Reason::StorageFailure, format!("{context}: {error}"))
 }
 
-// Never follow an existing alias or accept the wrong entry type inside the
-// managed preview path. A missing entry is allowed before creation.
-fn physical_entry(path: &Path, directory: bool) -> Result<(), WorkError> {
+// Check each managed component before using it. The store lock coordinates
+// Work processes. External tools must leave managed paths in place during use.
+fn physical_entry(path: &Path, directory: bool) -> Result<bool, WorkError> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(storage(&error, "inspect preview path")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(storage(&error, &format!("inspect {}", path.display()))),
     };
     #[cfg(windows)]
     let reparse = {
@@ -77,10 +77,10 @@ fn physical_entry(path: &Path, directory: bool) -> Result<(), WorkError> {
     {
         return Err(WorkError::new(
             Reason::InvalidRecord,
-            format!("unsafe preview path: {}", path.display()),
+            format!("unsafe Work storage path: {}", path.display()),
         ));
     }
-    Ok(())
+    Ok(true)
 }
 
 fn version_name(version: u32) -> String {
@@ -102,21 +102,39 @@ impl FsStore {
         }
     }
 
-    fn records_dir(&self, kind: RecordKind, id: &RecordId) -> PathBuf {
-        self.root.join(RECORDS).join(kind.code()).join(id.as_str())
+    fn record_kind_dir(&self, kind: RecordKind) -> Result<PathBuf, WorkError> {
+        let records = self.root.join(RECORDS);
+        physical_entry(&records, true)?;
+        let directory = records.join(kind.code());
+        physical_entry(&directory, true)?;
+        Ok(directory)
+    }
+
+    fn records_dir(&self, kind: RecordKind, id: &RecordId) -> Result<PathBuf, WorkError> {
+        let directory = self.record_kind_dir(kind)?.join(id.as_str());
+        physical_entry(&directory, true)?;
+        Ok(directory)
     }
 
     fn lock(&self, exclusive: bool) -> Result<Option<File>, WorkError> {
-        if exclusive {
+        if !physical_entry(&self.root, true)? {
+            if !exclusive {
+                return Ok(None);
+            }
             fs::create_dir_all(&self.root).map_err(|e| storage(&e, "create root"))?;
-        } else if !self.root.is_dir() {
-            return Ok(None);
+            physical_entry(&self.root, true)?;
         }
+        physical_entry(&self.root.join(RECORDS), true)?;
+        physical_entry(&self.root.join(PREVIEW), true)?;
+        physical_entry(&self.root.join(PREVIEW_GENERATION), false)?;
+        physical_entry(&self.root.join(WRITE_TMP), false)?;
+        let path = self.root.join(LOCK_FILE);
+        physical_entry(&path, false)?;
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.root.join(LOCK_FILE))
+            .open(path)
             .map_err(|e| storage(&e, "open lock"))?;
         for attempt in 0..self.lock_attempts {
             let outcome = if exclusive {
@@ -141,7 +159,7 @@ impl FsStore {
     }
 
     fn versions_of(&self, kind: RecordKind, id: &RecordId) -> Result<Vec<u32>, WorkError> {
-        let directory = self.records_dir(kind, id);
+        let directory = self.records_dir(kind, id)?;
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -150,6 +168,7 @@ impl FsStore {
         let mut versions = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|e| storage(&e, "list versions"))?;
+            physical_entry(&entry.path(), false)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             versions.push(parse_version(&name).ok_or_else(|| {
                 WorkError::new(
@@ -182,7 +201,8 @@ impl FsStore {
         id: &RecordId,
         version: u32,
     ) -> Result<StoredRecord, WorkError> {
-        let path = self.records_dir(kind, id).join(version_name(version));
+        let path = self.records_dir(kind, id)?.join(version_name(version));
+        physical_entry(&path, false)?;
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -225,7 +245,7 @@ impl FsStore {
     }
 
     fn ids_unlocked(&self, kind: RecordKind) -> Result<Vec<RecordId>, WorkError> {
-        let entries = match fs::read_dir(self.root.join(RECORDS).join(kind.code())) {
+        let entries = match fs::read_dir(self.record_kind_dir(kind)?) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(storage(&error, "list records")),
@@ -377,9 +397,9 @@ impl FsStore {
             .copied()
             .unwrap_or(0);
         let target = self
-            .records_dir(record.kind(), record.id())
+            .records_dir(record.kind(), record.id())?
             .join(version_name(record.version()));
-        if latest.checked_add(1) != Some(record.version()) || target.exists() {
+        if latest.checked_add(1) != Some(record.version()) || physical_entry(&target, false)? {
             return Err(WorkError::new(
                 Reason::AlreadyExists,
                 format!("published history is immutable: {}", target.display()),
@@ -398,7 +418,11 @@ impl FsStore {
     }
 
     fn clear_temporary(&self) -> Result<(), WorkError> {
-        match fs::remove_file(self.root.join(WRITE_TMP)) {
+        let path = self.root.join(WRITE_TMP);
+        if !physical_entry(&path, false)? {
+            return Ok(());
+        }
+        match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(storage(&error, "remove temporary write")),
