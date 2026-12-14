@@ -48,12 +48,13 @@ def installed_smoke(host_skills_dir):
         store = data_root(root)
         check((store / "records" / "discussion" / draft["id"] / "v0001.json").is_file()
               and (store / "lock").is_file()
+              and {entry.name for entry in store.iterdir()} == {"records", "lock"}
               and set(root.iterdir()) == {store}
-              and not data_root(scratch).exists(), "installed Work data did not stay under the selected project")
+              and set(scratch.iterdir()) == {root}, "installed Work data did not stay under the selected project")
         scenario_evidence(evidence, "installed_runtime", [
             "Read physical Host entries and same-install Shared/Root/CLI paths.",
             "Independently resolve each Skill; execute representative formal write/read from another CWD.",
         ], skill.calls + work.calls, ["Producer hashes match installed bytes", "Physical entries and same root",
                                      "Independent Work/Tooling", "Original request round trip",
-                                     "Record and lock under project/.work; CWD has no store"])
+                                     "Record and lock under project/.work; no temporary request or CWD store"])
     return evidence

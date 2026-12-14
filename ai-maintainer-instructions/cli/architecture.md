@@ -144,6 +144,7 @@ flowchart LR
 1. 公開 JSON 於入口解析為明確 Rust Model 型別；各層傳遞型別化請求及結果，於公開邊界轉換輸出。
 2. Rust Workspace 所有 Crate（含 Infrastructure、contract-core、建置與測試程式）均禁止使用 `serde_json::Value`，不提供例外。
 3. 通用 JSON 處理也須使用明確型別，不得以其他無明確資料契約的動態型別規避。
+4. Work CLI 以 `--request` 接受檔案路徑。傳入 `-` 時，從 stdin 讀到 EOF。命令以相同方式解析和驗證兩種來源的 Request。Host 的傳輸選擇見 [Skill 架構 §3.5](../skills/architecture.md#35-cli-契約)。
 
 ### 4.3 識別與一致性
 
@@ -190,7 +191,9 @@ flowchart LR
 ### 5.2 原子發布
 
 1. 每次只原子發布一個新版本。
-2. Infrastructure 在同一 Project Root 的 `.work` 內管理 `records/<kind>/<id>/vNNNN.json`、`lock`、`preview/task/<preview-id>.json`、`preview-generation` 與單一 `write.tmp`。暫存與正式目標須位於相同檔案系統，正常清理保留 lock。Host 管理的路徑見 [Skill 架構 §4.2](../skills/architecture.md#42-正式資料邊界)。
+2. Store 在 Project Root 的 `.work/` 管理正式紀錄、TASK Preview、`preview-generation`、`lock` 和 `write.tmp`。原子發布要求 `write.tmp` 與發布目標位於同一檔案系統。正常清理保留 `lock`。
+
+   Host 負責建立、驗證及清理 `.work/tmp/`。完整路徑與管理責任見 [Skill 架構 §4.2](../skills/architecture.md#42-正式資料邊界)。
 3. 保留版本、相依完整性與 Digest 驗證，禁止覆寫既有版本。
 4. 發布前失敗不得產生正式版本；遺留暫存檔在後續寫入時於鎖內清理。
 5. 發布後失敗不得刪除已發布版本，也不得回報未確認的成功。

@@ -54,7 +54,7 @@ Rust 職責及依賴遵循 [CLI 架構](../cli/architecture.md)。
    1. 驗證入口已提供的 Runtime 資源與 CLI。
    2. 按需探索、載入及重用指令。
    3. 功能感知、適用性評估、推薦與確認。
-   4. 查詢 CLI Help 與 Contract。
+   4. 查詢 CLI Help 與 Contract，並定義適用的 Work JSON Request 傳輸規則。
    5. 處理必要來源失敗。
 2. 共用規範集中於 Shared，不另建 Bootstrap 模板、各 Skill 的獨立 Bootstrap 或 Shared 的 `SKILL.md`。
 
@@ -224,6 +224,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 2. CLI 是可執行契約的權威。Host 依需要探索命令名稱、指定命令及其引用的 Contract／Object，使用實際回傳的識別。Host 自主重用仍有效的資訊、按實際變更刷新受影響資料並遵守正式前置條件。Shared Bootstrap 定義探索、結果不明及 Diagnostic 的共用處理規則，不另設固定查詢順序或通用恢復機制。
 3. Generated Request 必須由正式產生流程取得。TASK 候選依 §4.5 保存與審查，仍須取得實際 Digest 的獨立批准及必要操作授權。離線 Repair 遵循 §4.2 的授權、原始備份及隔離驗證原則，使用現行 Artifact 契約。
 4. README 保留使用者目標、安裝與自然語言 Skill 啟用範例。Rust 架構說明契約實作與資料保護。命令、參數與資料形狀以 CLI 契約為準，Runtime 文件保存操作語意與授權規範。
+5. Work 的 JSON Request 預設走 stdin。若 Host 無法可靠地使用 stdin，可按 Default 例外規則改用檔案。兩種方式都必須保留完整內容並遵守同一組操作前置條件。規則見 [Shared Bootstrap §4](../../skills/shared/bootstrap.md#4-cli-contracts)。
 
 
 ## 4. Work Skill
@@ -248,7 +249,18 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
    1. 正式保存的 Discussion、TASK、Execution、Attempt、Acceptance、Correction 等紀錄是唯一狀態及歷史權威。
    2. 保存原始需求證據、已確認決策、任務關聯、狀態、執行及驗收結果。
    3. Host 選定實際存在的 Project Root，對使用 Store 的 Work 命令以 `--project-root` 傳入該目錄的絕對路徑。不得傳 `.work` 本身或依賴 CLI 從目前目錄、祖先或 Git Root 選擇專案。
-   4. 所有 Work 資料路徑均位於同一 Project Root 的 `.work/`。Work CLI 管理正式紀錄、內部鎖、暫存檔、Preview 世代及 `preview/task/{preview-id}.json` 的保存、CAS 替換與清理。Host 管理 `preview/correction/{record-id}.json` 及 `log/{task-id}/`，按需建立並先確認實體路徑仍在專案的 `.work` 內。Preview 與 Log 屬非正式資料。`.work/` 整體屬本機工作資料，不納入 Git 版本控制。
+   4. 下列路徑皆相對於同一 Project Root。`.work/` 由 Git 忽略，只有正式紀錄具狀態與歷史權威。
+
+      | 路徑 | 管理者 | 用途 |
+      | --- | --- | --- |
+      | `.work/records/` | Work CLI | 正式紀錄與歷史 |
+      | `.work/preview/task/` | Work CLI | 保存、CAS 替換與清理 TASK 候選 |
+      | `.work/lock`、`.work/preview-generation`、`.work/write.tmp` | Work CLI | 內部鎖、Preview 世代與原子寫入 |
+      | `.work/preview/correction/`、`.work/log/` | Host | 修正候選與執行 Log，按需建立並確認在實體 `.work/` 內 |
+      | `.work/tmp/` | Host | 按需建立獨立暫存目錄，依實際結果清理或保留自身資料 |
+
+      Host 暫存的實體檢查、歸屬與生命週期見 [Work Root](../../skills/work/instructions/instructions.md#project-root)。
+
    5. 查詢不存在的 `.work` 不初始化 Store，CLI 按有效寫入需求建立。發生非法路徑或讀取錯誤時，停止受影響的操作並回報實際診斷。Work 不探測專案外層舊資料。若需取用舊歷史，由使用者確認來源位置，搬移須另行授權，並離線隔離寫入、備份、驗證副本一致性後才可替換。
 2. **完整性與歷史**
    1. Work 驗證資料格式、關聯、版本、完整性、合法狀態轉換及保存規則，不判斷外部回報真實性、工具授權或語意驗收。
@@ -355,7 +367,7 @@ Tooling 為獨立 Runtime Skill，可單獨啟用，不另設 Tooling Rust 領�
 
 ### 7.1 Host 模擬的分層
 
-1. Binary Host Simulation 驗證真 subprocess 啟動、代表性公開契約／Wire、按需載入、獨立 Skill、來源隔離、授權／批准、Discussion 恢復、Task／Execution／Acceptance 及必要離線 Repair 協作。完整純業務／Schema 矩陣由 Rust 適當 Owner 承接，不在 Host 重跑。
+1. Binary Host Simulation 使用真實 CLI 程序驗證公開契約、按需載入、Skill 與來源隔離、授權與批准，以及正式 Work 操作。暫存情境涵蓋 stdin 與檔案傳輸、實體路徑、目錄隔離，以及資料清理與保留。完整業務規則與 Schema 的測試由 Rust 各層承接。
 2. Installed Host Smoke 驗證各實體 Host 的 SKILL.md、同組 Shared／Root／CLI／State 路徑、非安裝 CWD、獨立 Work／Tooling Discovery／Resolve 及代表性正式讀寫。只有 Actions 規範的 Producer／ZIP／Installed Binary 身分鏈成立，才可用 Smoke 取代完整 Installed Simulation；身分未成立不得精簡。
 3. 具名情境必須在實際執行處定義前置、模擬輸入與決策、實際 CLI、Assertion 及結果。必要情境取自受驗版本的現行執行定義，不固定歷史案例編號／數量、不讓 Evidence 自述清單自證。沒有 CLI 的禁止操作情境須實際斷言無操作／無寫入。
 4. 腳本的固定決策僅為可重現模擬，不是真實 AI 語意判斷；不因此新增 Runtime 語意引擎、Workflow、Registry 或持久化選取權威。CI 執行次數、Artifact 及 Gate 由 Actions 規範定義。

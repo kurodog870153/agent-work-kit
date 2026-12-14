@@ -16,6 +16,7 @@ from .scenarios.correction import correction_preview
 from .scenarios.discovery import cli_contract_smoke, on_demand_loading
 from .scenarios.installed import installed_smoke
 from .scenarios.repair import record_repair_scenario
+from .scenarios.temporary_storage import exercise_transport, reject_unsafe_paths
 
 
 def binary_simulation(work_binary=None, skill_binary=None, skills_dir=None, host_skills_dir=None):
@@ -44,6 +45,8 @@ def binary_simulation(work_binary=None, skill_binary=None, skills_dir=None, host
         skill.ok("validate", "--install", skills_dir)
         on_demand_loading(skill, skills_dir, scratch, evidence)
         record_repair_scenario(work, scratch, evidence)
+        exercise_transport(work, scratch, evidence)
+        reject_unsafe_paths(work, scratch, evidence)
         root = scratch / "project"
         root.mkdir()
         capability_boundary_scenarios(work, skill, skills_dir, root, evidence)
