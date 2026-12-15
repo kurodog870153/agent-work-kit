@@ -251,7 +251,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
                     "Read selected Preview fields; all means stored fields only.",
                     vec![
                         project_root_argument(),
-                        argument("ids", true, "Comma-separated Preview IDs, or all alone."),
+                        argument("ids", true, "Comma-separated exact Preview IDs."),
                         argument(
                             "fields",
                             true,
@@ -485,7 +485,7 @@ fn commands(links: &mut Vec<ContractLink>) -> ContractResult<CommandNode> {
             "Read requested fields from explicit records and versions.",
             vec![
                 project_root_argument(),
-                argument("ids", true, "Comma-separated record IDs, or all alone."),
+                argument("ids", true, "Comma-separated exact record IDs."),
                 argument(
                     "fields",
                     true,

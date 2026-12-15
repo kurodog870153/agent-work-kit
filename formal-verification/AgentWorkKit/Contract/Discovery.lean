@@ -14,7 +14,8 @@ structure Command where
   links : List String
   argumentNames : List String
   flags : List String
-  valueFlagsPresent : Bool
+  -- True when every declared argument has at least one flag, for every action.
+  argumentFlagsPresent : Bool
   groups : List (List String)
   nameValid : Bool
   deriving DecidableEq
@@ -26,7 +27,7 @@ structure Surface where
 
 def commandValid (ids : List String) (c : Command) : Prop :=
   c.nameValid = true ∧ c.argumentNames.Nodup ∧ c.flags.Nodup ∧
-  c.valueFlagsPresent = true ∧
+  c.argumentFlagsPresent = true ∧
   (∀ group ∈ c.groups, 2 ≤ group.length ∧ ∀ member ∈ group, member ∈ c.argumentNames) ∧
   ∀ id ∈ c.links, id ∈ ids
 
@@ -77,13 +78,18 @@ theorem bad_argument_or_group_rejects (s : Surface) (c : Command)
     (hc : c ∈ s.commands) (bad : ¬ commandValid s.contracts c) : build s = none :=
   invalid_surface_rejected s (fun v => bad (v.2.2.2 c hc))
 
+theorem missing_argument_flag_rejects (s : Surface) (c : Command)
+    (hc : c ∈ s.commands) (missing : c.argumentFlagsPresent = false) : build s = none := by
+  apply bad_argument_or_group_rejects s c hc
+  simp [commandValid, missing]
+
 theorem unknown_or_parent_command_rejected (s : Surface) (path : String)
     (missing : ∀ c ∈ leaves s, c.path ≠ path) : describe s path = none := by
   simp only [describe, List.find?_eq_none]
   intro c hc
   simpa using missing c hc
 
-def exampleLeaf : Command := ⟨"demo read", [], ["request"], [], [], true, [], true⟩
+def exampleLeaf : Command := ⟨"demo read", [], ["request"], ["request"], ["--request"], true, [], true⟩
 def exampleParent : Command := ⟨"demo", ["demo read"], [], [], [], true, [], true⟩
 def exampleSurface : Surface := ⟨[exampleParent, exampleLeaf], ["request"]⟩
 

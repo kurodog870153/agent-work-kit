@@ -88,6 +88,13 @@ def on_demand_loading(skill, skills_dir, scratch, evidence):
     execute_source = prefix + "execute/instructions.md"
     check(delta["reset"] is False and set(delta["reused"]) == common and set(delta["added"]) == {execute_source}
           and set(delta["dropped"]) == expected_task, "Task to Execute switch")
+    for active, next_input, stdin in (
+        ("-", switched, wanted.read_text(encoding="utf-8")),
+        (wanted, "-", switched.read_text(encoding="utf-8")),
+    ):
+        check(skill.ok("switch", "--install", skills_dir, "--active", active, "--next", next_input,
+                       stdin=stdin) == delta, "Skill Switch transport changed the delta")
+    skill.reject("invalid_request", "switch", "--install", skills_dir, "--active", "-", "--next", "-")
     next_sources = skill.ok("resolve", "--install", skills_dir, "--request", switched)["sources"]
     check({item["source"] for item in next_sources} == common | {execute_source},
           "Execute loads no Task sources")

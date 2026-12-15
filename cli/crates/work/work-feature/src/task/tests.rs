@@ -358,6 +358,72 @@ fn tasks_link_existing_records_and_one_discussion_serves_many_tasks() {
 }
 
 #[test]
+fn reachable_task_cycles_reject_current_execution_completion_and_derived() {
+    for (last_dependencies, cyclic_id) in [(&["root"][..], "root"), (&["a"][..], "a")] {
+        let store = fixture_store();
+        for (name, dependencies) in [
+            ("root", &["a"][..]),
+            ("a", &["b"][..]),
+            ("b", last_dependencies),
+        ] {
+            let mut request = task(name, &[]);
+            request.specification.dependencies = dependencies.iter().map(|name| id(name)).collect();
+            let record = work_operations::new_task(request).unwrap();
+            store
+                .write(&work_model::StoredRecord::Task(record), &[])
+                .unwrap();
+        }
+        record_task_acceptance(
+            &store,
+            judge(
+                "root-acceptance",
+                "root",
+                1,
+                None,
+                &[("c1", Verdict::Passed), ("c2", Verdict::Passed)],
+            ),
+        )
+        .unwrap();
+        let check = |error: work_model::WorkError| {
+            assert_eq!(error.reason, Reason::InvalidRecord);
+            assert_eq!(error.records[0].id, id(cyclic_id));
+        };
+        check(record_execution(&store, attempt("e1", "root", None, "first")).unwrap_err());
+        check(complete_task(&store, complete("root", 1)).unwrap_err());
+        let request =
+            RecordGetRequest::parse(RecordKind::Task, "root", "latest", "derived").unwrap();
+        check(get_records(&store, &request).unwrap_err());
+        assert_eq!(
+            store.latest_version(RecordKind::Task, &id("root")).unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            store
+                .latest_version(RecordKind::Execution, &id("e1"))
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn dependency_histories_accept_a_diamond_with_a_shared_prerequisite() {
+    let store = fixture_store();
+    for (name, dependencies) in [
+        ("bottom", &[][..]),
+        ("left", &["bottom"][..]),
+        ("right", &["bottom"][..]),
+        ("root", &["left", "right"][..]),
+    ] {
+        let mut request = task(name, &[]);
+        request.specification.dependencies = dependencies.iter().map(|name| id(name)).collect();
+        create_task(&store, request).unwrap();
+    }
+    let request = RecordGetRequest::parse(RecordKind::Task, "root", "latest", "derived").unwrap();
+    assert_eq!(get_records(&store, &request).unwrap().len(), 1);
+}
+
+#[test]
 fn a_task_completes_only_after_all_criteria_pass() {
     let store = fixture_store();
     create_task(&store, task("t1", &[])).unwrap();

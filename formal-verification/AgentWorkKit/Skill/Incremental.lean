@@ -13,6 +13,8 @@ open Hierarchy Resolution
 -- context reset with no old body reuse, not rejection of a valid replacement.
 -- Body reuse is conditional on Host applicability/freshness. SourceId is a
 -- real path, not a content hash; these proofs do not claim unchanged text.
+-- Transport is checked before these decoded Requests enter Flow; the switch
+-- CLI tests cover one stdin input at most and rejection before reading.
 structure Delta where
   reused : List Source
   added : List Source

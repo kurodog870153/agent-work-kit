@@ -85,10 +85,16 @@ fn failure(value: ErrorData) -> Output {
 }
 
 fn work_failure(error: &WorkError) -> Output {
+    use std::fmt::Write;
+
+    let mut message = error.message.clone();
+    for record in &error.records {
+        let _ = write!(message, " [{} {}]", record.kind.code(), record.id.as_str());
+    }
     failure(ErrorData {
         common: contract_core::schema::ErrorFields {
             reason: error.reason.code().to_owned(),
-            message: error.message.clone(),
+            message,
         },
         diagnostic: error.diagnostic.clone(),
     })
@@ -125,30 +131,34 @@ fn required<'a>(matches: &'a ArgMatches, name: &str) -> Result<&'a str, WorkErro
         .ok_or_else(|| WorkError::new(Reason::InvalidRequest, format!("--{name} is required")))
 }
 
-fn request_text(path: &str, stdin: &mut dyn FnMut() -> String) -> Result<String, WorkError> {
-    let body = if path == "-" {
-        stdin()
+fn request_text(
+    path: &str,
+    stdin: &mut dyn FnMut() -> std::io::Result<String>,
+) -> Result<String, WorkError> {
+    let (source, body) = if path == "-" {
+        ("standard input", stdin())
     } else {
-        fs::read_to_string(path).map_err(|error| {
-            WorkError::new(
-                Reason::InvalidRequest,
-                format!("Cannot read request file: {:?}", error.kind()),
-            )
-            .with_diagnostic(contract_core::error::Diagnostic::request(
-                "--request".to_owned(),
-                "Readable JSON request file, or - for standard input.",
-            ))
-        })?
+        ("file", fs::read_to_string(path))
     };
+    let body = body.map_err(|error| {
+        WorkError::new(
+            Reason::InvalidRequest,
+            format!("Cannot read request {source}: {:?}", error.kind()),
+        )
+        .with_diagnostic(contract_core::error::Diagnostic::request(
+            "--request".to_owned(),
+            "Readable JSON request file, or - for standard input.",
+        ))
+    })?;
     Ok(body)
 }
 
 fn read_request<T: DeserializeOwned>(
     path: &str,
-    stdin: &mut dyn FnMut() -> String,
+    stdin: &mut dyn FnMut() -> std::io::Result<String>,
 ) -> Result<T, WorkError> {
     let body = request_text(path, stdin)?;
-    serde_json::from_str(&body).map_err(|error| {
+    contract_core::serde_object::from_str(&body).map_err(|error| {
         use serde_json::error::Category;
         let location = format!("JSON line {}, column {}", error.line(), error.column());
         let mut message = match error.classify() {
@@ -180,7 +190,7 @@ fn read_request<T: DeserializeOwned>(
 }
 
 /// Run the CLI with explicit arguments (first element is the program name).
-pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
+pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> std::io::Result<String>) -> Output {
     let registry = match registry() {
         Ok(registry) => registry,
         Err(error) => return contract_failure(&error),
@@ -248,7 +258,7 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
 fn run_record_command(
     name: &str,
     sub: &ArgMatches,
-    stdin: &mut dyn FnMut() -> String,
+    stdin: &mut dyn FnMut() -> std::io::Result<String>,
 ) -> Result<Output, WorkError> {
     match name {
         "record" => {
@@ -443,10 +453,10 @@ fn store(matches: &ArgMatches) -> Result<FsStore, WorkError> {
 }
 
 /// Read all of standard input; used only when a request path is `-`.
-pub fn read_stdin() -> String {
+pub fn read_stdin() -> std::io::Result<String> {
     let mut body = String::new();
-    let _ = std::io::stdin().read_to_string(&mut body);
-    body
+    std::io::stdin().read_to_string(&mut body)?;
+    Ok(body)
 }
 
 #[cfg(test)]

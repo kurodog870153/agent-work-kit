@@ -15,13 +15,9 @@ pub fn task_preview_get(
     store: &impl RecordStore,
     request: TaskPreviewGetRequest,
 ) -> Result<TaskPreviewGetData, WorkError> {
-    let ids = match request.ids {
-        QueryIds::All => store.preview_ids()?,
-        QueryIds::Selected(ids) => ids,
-    };
     let mut records = Vec::new();
-    for id in ids {
-        let envelope = plan::task_preview_show(store, &id)?;
+    for id in request.ids.as_slice() {
+        let envelope = plan::task_preview_show(store, id)?;
         let derived = if request.projection.includes("derived") {
             let conflict = match plan::preflight(store, &envelope) {
                 Ok(_) => None,
@@ -49,7 +45,7 @@ pub fn task_preview_get(
             None
         };
         records.push(TaskPreviewQueryRecord {
-            id,
+            id: id.clone(),
             envelope,
             derived,
         });

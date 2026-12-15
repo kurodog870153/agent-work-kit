@@ -237,13 +237,15 @@ pub struct ConclusionInput {
     pub verdict: Verdict,
     /// Use actual evidence; never invent a passing result.
     pub evidence: String,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::list")]
     /// Published corrections considered in this conclusion.
     pub correction_refs: Vec<RecordRef>,
     /// Exact prerequisite results this individual conclusion relies on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     pub dependency_refs: Vec<RecordRef>,
 }
 
@@ -481,7 +483,7 @@ macro_rules! task_drafts {
                 use contract_core::model::PublicContract;
                 match schema {
                     $(
-                        <$request>::ID => serde_json::from_str::<$request>(raw)
+                        <$request>::ID => crate::serde_object::from_str::<$request>(raw)
                             .map(<$stored>::from)
                             .map(Self::$variant)
                             .map_err(E::custom),
@@ -565,6 +567,7 @@ pub struct ExecutionRecordRequest {
     #[serde(default)]
     /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: Option<u32>,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub attempt: AttemptInput,
 }
 
@@ -585,6 +588,7 @@ pub struct TaskAcceptanceRecordRequest {
     #[serde(default)]
     /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: Option<u32>,
+    #[serde(deserialize_with = "crate::serde_object::list")]
     /// Distinct conclusions for the task's existing criteria.
     pub conclusions: Vec<ConclusionInput>,
 }
@@ -603,6 +607,7 @@ pub struct RequirementAcceptanceRecordRequest {
     #[schemars(range(min = 1))]
     /// Exact reviewed Discussion version.
     pub discussion_version: u32,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     /// Exact scope within the referenced Discussion.
     pub scope: RequirementScope,
     #[serde(default)]
@@ -612,12 +617,13 @@ pub struct RequirementAcceptanceRecordRequest {
     pub verdict: Verdict,
     /// Use actual evidence; never invent a passing result.
     pub evidence: String,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::list")]
     /// Exact task versions relied on as evidence.
     pub task_refs: Vec<RecordRef>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::list")]
     /// Published corrections considered in the conclusion.
     pub correction_refs: Vec<RecordRef>,
 }

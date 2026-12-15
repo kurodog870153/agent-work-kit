@@ -28,6 +28,7 @@ pub trait SourceStore {
     /// Read and validate one source.
     fn read(&self, source: &SourceRef) -> Result<SourceContent, SkillError>;
 
-    /// List the direct children of a directory; a missing directory is empty.
+    /// List the direct children of a directory. An absent path inside a valid
+    /// boundary is empty. Unreadable and invalid paths are errors.
     fn entries(&self, root: &SourceRoot, dir: &str) -> Result<Vec<DirEntry>, SkillError>;
 }

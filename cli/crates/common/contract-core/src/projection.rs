@@ -29,6 +29,12 @@ impl FieldProjection {
             ));
         };
         let requested = comma_values(fields)?;
+        if requested.iter().any(|name| name == "all") && fields != "all" {
+            return Err(ContractError::new(
+                "invalid_request",
+                "all must be used alone.",
+            ));
+        }
         let names: Vec<_> = if requested == ["all"] {
             root.properties
                 .keys()
@@ -64,7 +70,7 @@ impl FieldProjection {
     }
 }
 
-/// Parse comma-separated names and enforce the exclusive all token.
+/// Parse nonempty comma-separated names in sorted, deduplicated order.
 pub fn comma_values(input: &str) -> ContractResult<Vec<String>> {
     let mut values = BTreeSet::new();
     for part in input.split(',') {
@@ -75,12 +81,6 @@ pub fn comma_values(input: &str) -> ContractResult<Vec<String>> {
             ));
         }
         values.insert(part.to_owned());
-    }
-    if values.contains("all") && input.split(',').count() != 1 {
-        return Err(ContractError::new(
-            "invalid_request",
-            "all must be used alone.",
-        ));
     }
     Ok(values.into_iter().collect())
 }

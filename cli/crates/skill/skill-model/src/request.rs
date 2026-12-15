@@ -19,7 +19,7 @@ pub struct SelectionDto {
     #[serde(default)]
     /// Actual discovered lower kebab-case node paths; an empty list selects the Root. No absolute paths or traversal.
     pub nodes: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "contract_core::serde_object::list")]
     /// Declared applicable References within the legitimate Skill source boundary.
     pub references: Vec<ReferenceDto>,
 }
@@ -33,6 +33,7 @@ pub struct RequestDto {
     pub schema: String,
     /// Applicable Skill selections; at least one, with no duplicate Skill names.
     #[schemars(length(min = 1))]
+    #[serde(deserialize_with = "contract_core::serde_object::list")]
     pub selections: Vec<SelectionDto>,
     #[serde(default)]
     /// Only declared applicable Shared modules, by their actual names.

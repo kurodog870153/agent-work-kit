@@ -60,11 +60,120 @@ fn run_stdin(args: &[&str], input: &str) -> Output {
     let mut all = vec!["work".to_owned()];
     all.extend(args.iter().map(|item| (*item).to_owned()));
     let input = input.to_owned();
-    execute(&all, &mut || input.clone())
+    execute(&all, &mut || Ok(input.clone()))
+}
+
+#[test]
+fn request_transport_and_object_shapes_are_checked_before_publication() {
+    let dir = Dir::new("request-boundary");
+    let root = dir.project("data");
+    let args = [
+        "work",
+        "discussion",
+        "create",
+        "--project-root",
+        &root,
+        "--request",
+        "-",
+    ]
+    .map(str::to_owned);
+    struct ReadFailure;
+
+    impl std::io::Read for ReadFailure {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("read failed after valid JSON prefix"))
+        }
+    }
+
+    use std::io::Read;
+    let output = execute(&args, &mut || {
+        std::io::read_to_string(DISCUSSION.as_bytes().chain(ReadFailure))
+    });
+    assert_eq!(reason(&output), "invalid_request");
+    assert!(output.stdout.contains("Cannot read request standard input"));
+    let output = execute(&args, &mut || Err(std::io::ErrorKind::InvalidData.into()));
+    assert_eq!(reason(&output), "invalid_request");
+
+    let schema = "work-discussion-create-request";
+    for invalid in [
+        format!(r#"["{schema}","disc-1",[{{"id":"req-1","text":"original"}}]]"#),
+        format!(r#"{{"schema":"{schema}","id":"disc-1","requests":[["req-1","original"]]}}"#),
+        format!(r#"{{"schema":"{schema}","id":"disc-1","id":"disc-2","requests":[]}}"#),
+        "{".to_owned(),
+    ] {
+        assert_eq!(
+            reason(&send(&root, &["discussion", "create"], &invalid)),
+            "invalid_request"
+        );
+    }
+    let missing = dir.path("missing.json");
+    assert_eq!(
+        reason(&run(&[
+            "discussion",
+            "create",
+            "--project-root",
+            &root,
+            "--request",
+            &missing
+        ])),
+        "invalid_request"
+    );
+    assert!(!std::path::Path::new(&root).join(".work").exists());
+
+    ok(&send(
+        &root,
+        &["discussion", "create"],
+        &format!("  \r\n{DISCUSSION}\r\n"),
+    ));
+    let request = dir.path("request.json");
+    fs::write(&request, DISCUSSION.replace("disc-1", "file-id")).unwrap();
+    ok(&run(&[
+        "discussion",
+        "create",
+        "--project-root",
+        &root,
+        "--request",
+        &request,
+    ]));
 }
 
 fn run(args: &[&str]) -> Output {
     run_stdin(args, "")
+}
+
+#[test]
+fn binary_rejects_invalid_utf8_on_stdin_before_publishing() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let dir = Dir::new("binary-stdin");
+    let root = dir.project("data");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_work"))
+        .args([
+            "discussion",
+            "create",
+            "--project-root",
+            &root,
+            "--request",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut request = DISCUSSION.as_bytes().to_vec();
+    request.push(0xff);
+    child.stdin.take().unwrap().write_all(&request).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let response = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        response.contains(r#""reason": "invalid_request""#),
+        "{response}"
+    );
+    assert!(response.contains("Cannot read request standard input"));
+    assert!(!response.contains(r#""data""#));
+    assert!(!std::path::Path::new(&root).join(".work").exists());
 }
 
 /// Run a record command against `root`, feeding `request` on standard input.

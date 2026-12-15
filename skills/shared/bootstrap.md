@@ -35,6 +35,7 @@ Shared Runtime usage rules for the Work and Tooling Skills. Activating a Skill g
 
 5. [Default] For Work CLI commands that accept a JSON Request, pass the complete JSON through stdin with `--request -` without creating a Request file. Use the existing file input when stdin is unreliable or another justified exception applies under section 3. Choosing the transport requires no separate user confirmation.
 6. [Required] Preserve the complete Request and valid UTF-8, Unicode and JSON escaping with either transport. End stdin with EOF after sending the complete input. Apply the same current Schema, Version, Digest, approval and authorization requirements to either transport. The existing CLI input contract for user-provided files still applies.
+7. [Required] For `skill switch`, supply at least one of `--active` and `--next` as a request file. Either input may use `-` for stdin when the other uses a file.
 
 ## 5. Source failure
 

@@ -48,6 +48,7 @@ flowchart LR
 7. 查詢 CLI 採 Compact JSON，正式及 Preview 儲存採 Pretty JSON；不以衍生狀態取代原紀錄。
 8. 已發布的正式歷史不可覆寫，目前狀態依領域契約更新，錯誤以新增修正紀錄處理；授權離線修復僅依本節獨立限制執行。
 9. 管理 Discussion、TASK、Execution、Attempt、Requirement／TASK Acceptance、Revise 及 Correction，各紀錄的職責與規則見 [Skill 架構](../skills/architecture.md) 第 4 節。外部檔案由 Host 管理，必要資訊經 Discussion 保存，不將外部資訊冒充使用者確認證據。
+10. Work CLI 提供 Execution 寫入、型別化結果及正式資料查詢。Host 依 Execute 決定何時保存並確認實際結果，並負責真實授權、證據與恢復判斷。TASK 完成沿用有效驗收及前置成果條件，允許沒有 Execution 的合法歷史。
 10. 不提供版本式資料 Migration，也不支援舊版 CLI、Schema 或資料格式；提供無持久化副作用的現行 Record 契約、單筆驗證及完整性 Digest 封裝能力。
 11. Host 經授權在離線副本執行資料修復、備份及替換；不得將 Seal 視為批准或正常正式寫入。
 12. Skill 的指令操作不建立或變更 Work 正式紀錄；失效來源僅影響相依操作。
@@ -152,6 +153,7 @@ flowchart LR
 2. Contract ID 由實際型別宣告且保持穩定，同一 CLI 內須唯一；Object ID 由 CLI 回傳。
 3. 不得強制 Metadata 驅動 Parser 或 Help，也不限制具體型別名稱、資源檔案路徑或一致性實作方式。
 4. Generated Request 必須經正式產生流程；業務驗證及批准遵守正式操作契約。
+5. Registry 的每個參數宣告至少須有一個旗標，涵蓋單值、布林開關及可重複參數。建立 Registry 時以 `missing_argument_flag` 拒絕缺少旗標的宣告；Describe 取第一個旗標作為公開名稱。
 
 ### 4.4 錯誤
 
@@ -169,7 +171,7 @@ flowchart LR
    2. Contract／Object 說明有效的結構與欄位，並以實際 Object ID 連結巢狀定義。
 5. 公開型別化回應共用 TypedData 封裝：`data.schema` 識別實際資料契約，`data.value` 保存該契約的值；正式檔案與 Preview 的資料形狀及 Digest 規則依各自契約。
 6. Work 的 `status` 提供有界統計。
-7. 正式 Record 的 `list` 提供 ID 及適用關聯篩選；`get` 支援多 ID、固定或歷史 Version 及根欄位選取，巢狀值完整回傳。
+7. 正式 Record 的 `list` 提供 ID 及適用關聯篩選；`get` 支援選取多個精確 ID、固定或歷史 Version 及根欄位選取，巢狀值完整回傳。正式 Record 與 Preview get 的 `all` 為普通 ID。需要全量時先 list，再按回傳 ID 查詢。
 8. `--fields all` 僅包含 Stored Fields；必要 Derived Fields 須明確指定，且僅正式最新版本可查。
 9. 欄位與關聯篩選以命令契約為準。
 10. `task-preview list/get/save/apply` 提供候選探索、審查、保存及批准後發布。
@@ -275,6 +277,8 @@ flowchart LR
 3. 持續清理沒有現行價值的歷史名稱黑名單、重複 Setup、Helper、參數及斷言；無完整承接證據者保留。不得為減量門檻、固定測試數量或形式覆蓋比例改變有效驗證，不建立永久測試 Registry。
 4. Workspace 的完整編譯、Discovery、Execution、Doc 及跨平台 Evidence 契約由 [Actions 驗證規範](../github/actions/validation.md) 定義；本節只定義測試責任，不重複 CI 編排。
 5. 測試承接遵循 [驗證責任與測試承接](../formal-verification/architecture.md#8-驗證責任與測試承接)；本節 Owner 邊界、公開 Parser／Serde／Schema、資料歷史及原生 IO 各有獨立保護責任。
+
+6. 維護者依實際差異驗證新增或變更的行為及 Bug Fix，補足自動化測試缺口或指出可承接的具名案例與斷言。回歸案例須能偵測原始缺陷。純重構核對受影響行為的既有覆蓋，並保留原生與整合層的獨有保護。此責任適用於本專案維護，與 Work 啟用無關。
 
 ## 7. 形式化規格維護
 

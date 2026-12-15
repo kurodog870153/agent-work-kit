@@ -52,7 +52,7 @@ def binary_simulation(work_binary=None, skill_binary=None, skills_dir=None, host
         capability_boundary_scenarios(work, skill, skills_dir, root, evidence)
         separate_operation_authorization(work, root, evidence)
         resume_formal_decisions(work, root, evidence)
-        review_exact_task_candidate(work, root, evidence)
+        review_exact_task_candidate(work, skill, skills_dir, root, evidence)
         correction_preview(work, root, evidence)
         reassess_material_changes(work, root, evidence)
         check(set(evidence["host_capability_scenarios"]) == scenario_names(binary_simulation),

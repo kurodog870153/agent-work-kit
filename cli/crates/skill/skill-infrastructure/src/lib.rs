@@ -4,6 +4,7 @@
 //! constrained to their owning Shared or Skill boundary.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use skill_feature::{DirEntry, SourceContent, SourceStore};
@@ -30,39 +31,39 @@ impl FsStore {
             SkillError::new(Reason::Unreadable, format!("installation root: {error}"))
         })?;
         let store = Self { install };
-        store.verify_boundaries()?;
+        store.skills()?;
         Ok(store)
     }
 
-    fn verify_boundaries(&self) -> Result<(), SkillError> {
-        let entries = fs::read_dir(&self.install)
-            .map_err(|error| SkillError::new(Reason::Unreadable, error.to_string()))?;
-        for entry in entries.flatten() {
+    fn installation_entries(&self) -> Result<fs::ReadDir, SkillError> {
+        fs::read_dir(&self.install).map_err(|error| unreadable(&self.install, error))
+    }
+
+    fn scan_skills(
+        &self,
+        entries: impl IntoIterator<Item = io::Result<fs::DirEntry>>,
+    ) -> Result<Vec<String>, SkillError> {
+        let mut skills = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| unreadable(&self.install, error))?;
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
             if name != SHARED_DIR && !is_kebab(&name) {
                 continue;
             }
-            reject_link(&entry.path(), Reason::MixedInstall)?;
-            let Ok(real) = fs::canonicalize(entry.path()) else {
-                continue;
-            };
-            if !real.is_dir() {
+            let path = entry.path();
+            let metadata = reject_link(&path, Reason::MixedInstall)?;
+            if name != SHARED_DIR && !metadata.is_dir() {
                 continue;
             }
-            if real.parent() != Some(self.install.as_path()) || !same_name(&real, &name) {
-                return Err(SkillError::new(
-                    Reason::MixedInstall,
-                    format!(
-                        "{name} resolves outside this installation: {}",
-                        real.display()
-                    ),
-                )
-                .with_source(name));
+            self.physical_boundary(&name, &path, &metadata)?;
+            if name != SHARED_DIR {
+                skills.push(name);
             }
         }
-        Ok(())
+        skills.sort();
+        Ok(skills)
     }
 
     fn boundary(&self, root: &SourceRoot) -> Result<PathBuf, SkillError> {
@@ -79,41 +80,64 @@ impl FsStore {
             }
         };
         let path = self.install.join(name);
-        if fs::symlink_metadata(&path).is_ok_and(|metadata| is_link(&metadata)) {
+        let metadata =
+            metadata_if_present(&path, fs::symlink_metadata(&path))?.ok_or_else(|| {
+                SkillError::new(
+                    Reason::UnknownRoot,
+                    format!("source boundary is absent: {name}"),
+                )
+            })?;
+        self.physical_boundary(name, &path, &metadata)
+    }
+
+    fn physical_boundary(
+        &self,
+        name: &str,
+        path: &Path,
+        metadata: &fs::Metadata,
+    ) -> Result<PathBuf, SkillError> {
+        if is_link(metadata) || !metadata.is_dir() {
             return Err(SkillError::new(
                 Reason::MixedInstall,
-                format!("{name} is not a physical source boundary"),
-            ));
-        }
-        let real = fs::canonicalize(&path).map_err(|_| {
-            SkillError::new(
-                Reason::UnknownRoot,
-                format!("source boundary is absent: {name}"),
+                format!("{name} is not a physical source directory"),
             )
-        })?;
-        if real.parent() != Some(self.install.as_path()) {
+            .with_source(name));
+        }
+        let real = fs::canonicalize(path).map_err(|error| unreadable(path, error))?;
+        if real.parent() != Some(self.install.as_path()) || !same_name(&real, name) {
             return Err(SkillError::new(
                 Reason::MixedInstall,
-                format!("{name} resolves outside this installation"),
-            ));
+                format!(
+                    "{name} resolves outside its source boundary: {}",
+                    real.display()
+                ),
+            )
+            .with_source(name));
         }
         Ok(real)
     }
 
     /// Resolve `relative` inside `boundary` and enforce the boundary on the real path.
-    fn resolve(&self, boundary: &Path, relative: &str) -> Result<PathBuf, SkillError> {
+    fn resolve(&self, boundary: &Path, relative: &str) -> Result<Option<PathBuf>, SkillError> {
         let mut path = boundary.to_path_buf();
         if !relative.is_empty() {
             validate_relative(relative)?;
-            for part in relative.split('/') {
+            let mut parts = relative.split('/').peekable();
+            while let Some(part) = parts.next() {
                 path.push(part);
-                reject_link(&path, Reason::UnsafeLink)?;
+                let Some(metadata) = metadata_if_present(&path, fs::symlink_metadata(&path))?
+                else {
+                    return Ok(None);
+                };
+                ensure_physical(&path, &metadata, Reason::UnsafeLink)?;
+                if parts.peek().is_some() && !metadata.is_dir() {
+                    return Err(not_directory(&path));
+                }
             }
         }
-        let real = fs::canonicalize(&path)
-            .map_err(|error| SkillError::new(Reason::Unreadable, format!("{relative}: {error}")))?;
+        let real = fs::canonicalize(&path).map_err(|error| unreadable(&path, error))?;
         if real.starts_with(boundary) {
-            Ok(real)
+            Ok(Some(real))
         } else if real.starts_with(&self.install) {
             Err(SkillError::new(
                 Reason::BoundaryViolation,
@@ -141,15 +165,41 @@ fn is_link(metadata: &fs::Metadata) -> bool {
 }
 
 fn reject_link(path: &Path, reason: Reason) -> Result<fs::Metadata, SkillError> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|error| SkillError::new(Reason::Unreadable, error.to_string()))?;
-    if is_link(&metadata) {
+    let metadata = fs::symlink_metadata(path).map_err(|error| unreadable(path, error))?;
+    ensure_physical(path, &metadata, reason)?;
+    Ok(metadata)
+}
+
+fn ensure_physical(path: &Path, metadata: &fs::Metadata, reason: Reason) -> Result<(), SkillError> {
+    if is_link(metadata) {
         return Err(SkillError::new(
             reason,
             format!("{} is not a physical source", path.display()),
         ));
     }
-    Ok(metadata)
+    Ok(())
+}
+
+fn unreadable(path: &Path, error: io::Error) -> SkillError {
+    SkillError::new(Reason::Unreadable, format!("{}: {error}", path.display()))
+}
+
+fn metadata_if_present(
+    path: &Path,
+    result: io::Result<fs::Metadata>,
+) -> Result<Option<fs::Metadata>, SkillError> {
+    match result {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(unreadable(path, error)),
+    }
+}
+
+fn not_directory(path: &Path) -> SkillError {
+    SkillError::new(
+        Reason::NotRegularFile,
+        format!("{} is not a directory", path.display()),
+    )
 }
 
 fn same_name(path: &Path, name: &str) -> bool {
@@ -158,29 +208,15 @@ fn same_name(path: &Path, name: &str) -> bool {
 
 impl SourceStore for FsStore {
     fn skills(&self) -> Result<Vec<String>, SkillError> {
-        self.verify_boundaries()?;
-        let mut skills = Vec::new();
-        let entries = fs::read_dir(&self.install)
-            .map_err(|error| SkillError::new(Reason::Unreadable, error.to_string()))?;
-        for entry in entries.flatten() {
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if name != SHARED_DIR
-                && is_kebab(&name)
-                && entry.file_type().is_ok_and(|kind| kind.is_dir())
-            {
-                skills.push(name);
-            }
-        }
-        skills.sort();
-        Ok(skills)
+        self.scan_skills(self.installation_entries()?)
     }
 
     fn read(&self, source: &SourceRef) -> Result<SourceContent, SkillError> {
         let boundary = self.boundary(&source.root)?;
         validate_relative(&source.path)?;
-        let real = self.resolve(&boundary, &source.path)?;
+        let real = self.resolve(&boundary, &source.path)?.ok_or_else(|| {
+            SkillError::new(Reason::Unreadable, format!("{} is absent", source.path))
+        })?;
         let metadata = fs::metadata(&real)
             .map_err(|error| SkillError::new(Reason::Unreadable, error.to_string()))?;
         if !metadata.is_file() {
@@ -200,16 +236,14 @@ impl SourceStore for FsStore {
 
     fn entries(&self, root: &SourceRoot, dir: &str) -> Result<Vec<DirEntry>, SkillError> {
         let boundary = self.boundary(root)?;
-        let real = match self.resolve(&boundary, dir) {
-            Ok(real) => real,
-            Err(error) if error.reason == Reason::Unreadable => return Ok(Vec::new()),
-            Err(error) => return Err(error),
+        let Some(real) = self.resolve(&boundary, dir)? else {
+            return Ok(Vec::new());
         };
-        if !real.is_dir() {
-            return Err(SkillError::new(
-                Reason::NotRegularFile,
-                format!("{dir} is not a directory"),
-            ));
+        if !fs::metadata(&real)
+            .map_err(|error| unreadable(&real, error))?
+            .is_dir()
+        {
+            return Err(not_directory(&real));
         }
         let mut found = Vec::new();
         let entries = fs::read_dir(&real)
@@ -231,3 +265,6 @@ impl SourceStore for FsStore {
         Ok(found)
     }
 }
+
+#[cfg(test)]
+mod tests;

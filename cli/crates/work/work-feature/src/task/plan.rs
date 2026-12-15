@@ -115,7 +115,8 @@ fn checked_reference(store: &impl RecordStore, reference: &DiscussionRef) -> Res
             .iter()
             .any(|item| &item.id == id)
         {
-            return Err(violation("unknown referenced requirement"));
+            return Err(violation("unknown referenced requirement")
+                .with_record(RecordKind::Discussion, &reference.id));
         }
     }
     for id in &reference.constraints {
@@ -125,7 +126,8 @@ fn checked_reference(store: &impl RecordStore, reference: &DiscussionRef) -> Res
             .iter()
             .any(|item| &item.id == id)
         {
-            return Err(violation("unknown referenced constraint"));
+            return Err(violation("unknown referenced constraint")
+                .with_record(RecordKind::Discussion, &reference.id));
         }
     }
     for id in &reference.decisions {
@@ -135,7 +137,8 @@ fn checked_reference(store: &impl RecordStore, reference: &DiscussionRef) -> Res
             .iter()
             .any(|item| &item.id == id)
         {
-            return Err(violation("unknown referenced decision"));
+            return Err(violation("unknown referenced decision")
+                .with_record(RecordKind::Discussion, &reference.id));
         }
     }
     Ok(())
@@ -548,7 +551,8 @@ fn review_plan(
         .collect();
     for task in selected.iter().chain(before.iter()) {
         for reference in &task.specification.discussion_refs {
-            checked_reference(store, reference)?;
+            checked_reference(store, reference)
+                .map_err(|error| error.with_record(RecordKind::Task, &task.id))?;
             discussion_ids.insert(reference.id.clone());
         }
     }
@@ -669,22 +673,23 @@ pub(super) fn preflight(
     let mut seen = BTreeSet::new();
     for item in &plan.tasks {
         if !seen.insert(item.id().clone()) {
-            return Err(violation("duplicate TASK in approved plan"));
+            return Err(violation("duplicate TASK in approved plan")
+                .with_record(RecordKind::Task, item.id()));
         }
         let actual = store.latest_version(RecordKind::Task, item.id())?;
         if let Some(candidate) = item.candidate() {
             let history = (1..=item.before().unwrap_or(0))
                 .map(|version| read_task(store, item.id(), version))
                 .collect::<Result<Vec<_>, _>>()?;
-            validate_candidate(item, &history)?;
+            validate_candidate(item, &history)
+                .map_err(|error| error.with_record(RecordKind::Task, item.id()))?;
             if candidate.version
-                != item
-                    .before()
-                    .unwrap_or(0)
-                    .checked_add(1)
-                    .ok_or_else(|| violation("version overflow"))?
+                != item.before().unwrap_or(0).checked_add(1).ok_or_else(|| {
+                    violation("version overflow").with_record(RecordKind::Task, item.id())
+                })?
             {
-                return Err(violation("invalid canonical candidate version"));
+                return Err(violation("invalid canonical candidate version")
+                    .with_record(RecordKind::Task, item.id()));
             }
             if actual == Some(candidate.version)
                 && read_task(store, &candidate.id, candidate.version)? == *candidate

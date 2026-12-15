@@ -17,3 +17,4 @@ Use only these installation resources (absolute paths, JSON string notation):
 
 1. Decode each path as a JSON string; use it directly as one argument or file path, independent of the current working directory. Verify the installation and required files before use; stop dependent operations if invalid.
 2. Read Shared Bootstrap, then Skill Root. Discover Task and Execute on demand: Task has independently selected technical nodes and conditional References; Execute uses only its Root and approved formal TASK and necessary on-demand record queries. The Host chooses and authorizes tools; activation grants no permission.
+3. For an explicit request to carry out or resume an approved formal TASK within granted authorization, use Execute as directed by Work Root.

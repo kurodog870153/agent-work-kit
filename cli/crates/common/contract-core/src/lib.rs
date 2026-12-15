@@ -15,6 +15,7 @@ pub mod projection;
 pub mod query;
 pub mod registry;
 pub mod schema;
+pub mod serde_object;
 pub mod validation;
 
 pub use error::{ContractError, ContractResult};

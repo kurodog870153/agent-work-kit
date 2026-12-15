@@ -98,23 +98,24 @@ fn required<'a>(matches: &'a ArgMatches, name: &str) -> Result<&'a str, SkillErr
 fn read_request(
     flag: &str,
     path: &str,
-    stdin: &mut dyn FnMut() -> String,
+    stdin: &mut dyn FnMut() -> std::io::Result<String>,
 ) -> Result<RequestDto, SkillError> {
-    let body = if path == "-" {
-        stdin()
+    let (source, body) = if path == "-" {
+        ("standard input", stdin())
     } else {
-        fs::read_to_string(path).map_err(|error| {
-            SkillError::new(
-                Reason::Unreadable,
-                format!("Cannot read request file: {:?}", error.kind()),
-            )
-            .with_request_diagnostic(
-                flag,
-                "Readable JSON request file, or - for standard input where permitted.",
-            )
-        })?
+        ("file", fs::read_to_string(path))
     };
-    serde_json::from_str(&body).map_err(|error| {
+    let body = body.map_err(|error| {
+        SkillError::new(
+            Reason::Unreadable,
+            format!("Cannot read request {source}: {:?}", error.kind()),
+        )
+        .with_request_diagnostic(
+            flag,
+            "Readable JSON request file, or - for standard input where permitted.",
+        )
+    })?;
+    contract_core::serde_object::from_str(&body).map_err(|error| {
         use serde_json::error::Category;
         let location = format!(
             "{flag}: JSON line {}, column {}",
@@ -150,7 +151,7 @@ fn read_request(
 }
 
 /// Run the CLI with explicit arguments (first element is the program name).
-pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
+pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> std::io::Result<String>) -> Output {
     let registry = match registry() {
         Ok(registry) => registry,
         Err(error) => return contract_failure(&error),
@@ -218,8 +219,22 @@ pub fn execute(args: &[String], stdin: &mut dyn FnMut() -> String) -> Output {
     }
 }
 
-fn run_runtime(name: &str, sub: &ArgMatches, stdin: &mut dyn FnMut() -> String) -> Output {
+fn run_runtime(
+    name: &str,
+    sub: &ArgMatches,
+    stdin: &mut dyn FnMut() -> std::io::Result<String>,
+) -> Output {
     let outcome = (|| -> Result<Output, SkillError> {
+        if name == "switch" && text(sub, "active") == Some("-") && text(sub, "next") == Some("-") {
+            return Err(SkillError::new(
+                Reason::InvalidRequest,
+                "--active and --next cannot both read from standard input.",
+            )
+            .with_request_diagnostic(
+                "--active / --next",
+                "Supply at least one request as a file.",
+            ));
+        }
         let store = FsStore::open(required(sub, "install")?)?;
         match name {
             "discover" => Ok(success(skill_flow::discover(
@@ -253,8 +268,8 @@ fn run_runtime(name: &str, sub: &ArgMatches, stdin: &mut dyn FnMut() -> String) 
 }
 
 /// Read all of standard input; used only when a request path is `-`.
-pub fn read_stdin() -> String {
+pub fn read_stdin() -> std::io::Result<String> {
     let mut body = String::new();
-    let _ = std::io::stdin().read_to_string(&mut body);
-    body
+    std::io::stdin().read_to_string(&mut body)?;
+    Ok(body)
 }

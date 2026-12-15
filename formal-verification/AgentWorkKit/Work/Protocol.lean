@@ -50,6 +50,33 @@ def prerequisites : Milestone → List Milestone
   | .completed => [.published, .taskAccepted]
   | .repaired => [.authorized]
 
+-- Host inputs established externally by the request, formal queries and source validation.
+def executeEntryReady (requested target approved authorized validSources declined : Bool) : Prop :=
+  requested = true ∧ target = true ∧ approved = true ∧ authorized = true ∧
+    validSources = true ∧ declined = false
+
+theorem explicit_approved_execution_can_enter_without_another_selection :
+    executeEntryReady true true true true true false := by
+  simp [executeEntryReady]
+
+theorem execution_entry_requires_valid_sources_and_no_conflicting_decline
+    (requested target approved authorized : Bool) :
+    ¬ executeEntryReady requested target approved authorized false false ∧
+    ¬ executeEntryReady requested target approved authorized true true := by
+  simp [executeEntryReady]
+
+-- This is a duty at a reporting/pause/end boundary, not a guard on TASK completion.
+def attemptSaveDue (actualOutcome atBoundary confirmed : Bool) : Prop :=
+  actualOutcome = true ∧ atBoundary = true ∧ confirmed = false
+
+theorem meaningful_outcome_requires_save_confirmation_at_boundary (confirmed : Bool) :
+    attemptSaveDue true true confirmed ↔ confirmed = false := by
+  simp [attemptSaveDue]
+
+theorem independent_acceptance_without_execution_has_no_attempt_duty (atBoundary confirmed : Bool) :
+    ¬ attemptSaveDue false atBoundary confirmed := by
+  simp [attemptSaveDue]
+
 theorem prerequisite_rank_strictly_decreases (m p : Milestone)
     (dependency : p ∈ prerequisites m) : rank p < rank m := by
   cases m <;> simp_all [prerequisites, rank] <;>

@@ -4,6 +4,21 @@ use work_model::{
     RecordRef, TaskChanges,
 };
 
+#[test]
+fn completion_rejects_a_successor_past_the_last_representable_version() {
+    let mut record = new_task(create()).unwrap();
+    record.specification.criteria.clear();
+    record.version = u32::MAX - 1;
+    assert_eq!(
+        complete_task(&record, u32::MAX - 1, &[]).unwrap().version,
+        u32::MAX
+    );
+    record.version = u32::MAX;
+    let error = complete_task(&record, u32::MAX, &[]).unwrap_err();
+    assert_eq!(error.reason, Reason::RuleViolation);
+    assert_eq!(error.message, "version overflow");
+}
+
 fn id(value: &str) -> RecordId {
     RecordId::parse(value).unwrap()
 }

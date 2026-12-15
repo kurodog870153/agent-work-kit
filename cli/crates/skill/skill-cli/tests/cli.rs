@@ -49,14 +49,14 @@ impl Drop for Dir {
 fn run(args: &[&str]) -> Output {
     let mut all = vec!["skill".to_owned()];
     all.extend(args.iter().map(|item| (*item).to_owned()));
-    execute(&all, &mut String::new)
+    execute(&all, &mut || Ok(String::new()))
 }
 
 fn run_stdin(args: &[&str], input: &str) -> Output {
     let mut all = vec!["skill".to_owned()];
     all.extend(args.iter().map(|item| (*item).to_owned()));
     let input = input.to_owned();
-    execute(&all, &mut || input.clone())
+    execute(&all, &mut || Ok(input.clone()))
 }
 
 fn node(name: &str) -> String {
@@ -78,6 +78,168 @@ fn install() -> Dir {
 
 fn install_arg(dir: &Dir) -> String {
     dir.path("install")
+}
+
+#[test]
+fn resolve_rejects_reader_errors_and_positional_objects() {
+    let dir = install();
+    let root = install_arg(&dir);
+    let args = ["skill", "resolve", "--install", &root, "--request", "-"];
+    let valid = format!(
+        r#"{{"schema":"{RESOLVE_REQUEST}","selections":[{{"skill":"work","nodes":["task"]}}]}}"#
+    );
+    let output = execute(&args.map(str::to_owned), &mut || {
+        Err(std::io::Error::other("read failed after valid JSON prefix"))
+    });
+    assert_eq!(output.code, 1);
+    assert!(
+        output.stdout.contains("\"reason\": \"unreadable\""),
+        "{}",
+        output.stdout
+    );
+    assert!(!output.stdout.contains("\"data\""));
+
+    for invalid in [
+        format!(r#"["{RESOLVE_REQUEST}",[{{"skill":"work"}}],[]]"#),
+        format!(r#"{{"schema":"{RESOLVE_REQUEST}","selections":[["work",[],[]]]}}"#),
+        format!(
+            r#"{{"schema":"{RESOLVE_REQUEST}","selections":[{{"skill":"work","references":[["","example.md"]]}}]}}"#
+        ),
+        "{".to_owned(),
+    ] {
+        let output = run_stdin(&args[1..], &invalid);
+        assert_eq!(output.code, 1);
+        assert!(
+            output.stdout.contains("\"reason\": \"invalid_request\""),
+            "{}",
+            output.stdout
+        );
+        assert!(!output.stdout.contains("\"data\""));
+    }
+    assert_eq!(run_stdin(&args[1..], &format!(" \r\n{valid}\r\n")).code, 0);
+}
+
+#[test]
+fn binary_rejects_invalid_utf8_without_resolving_a_selection() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let dir = install();
+    let root = install_arg(&dir);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_skill"))
+        .args(["resolve", "--install", &root, "--request", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut request =
+        format!(r#"{{"schema":"{RESOLVE_REQUEST}","selections":[{{"skill":"work"}}]}}"#)
+            .into_bytes();
+    request.push(0xff);
+    child.stdin.take().unwrap().write_all(&request).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let response = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(response.contains(r#""reason": "unreadable""#), "{response}");
+    assert!(response.contains("Cannot read request standard input"));
+    assert!(!response.contains(r#""data""#));
+}
+
+#[test]
+fn switch_transports_produce_the_same_result_and_dual_stdin_never_reads() {
+    let dir = install();
+    let root = install_arg(&dir);
+    let active = dir.path("active.json");
+    let next = dir.path("next.json");
+    let next_request = r#"{"schema":"skill-resolve-request","selections":[{"skill":"work"}]}"#;
+    fs::write(&active, REQUEST).unwrap();
+    fs::write(&next, next_request).unwrap();
+    let args = |active: &str, next: &str| {
+        [
+            "skill",
+            "switch",
+            "--install",
+            &root,
+            "--active",
+            active,
+            "--next",
+            next,
+        ]
+        .map(str::to_owned)
+    };
+    let files = execute(&args(&active, &next), &mut || {
+        panic!("file inputs must not read stdin")
+    });
+    assert_eq!(files.code, 0, "{}", files.stdout);
+    assert!(files.stdout.contains(r#""reset": false"#));
+    assert!(
+        files
+            .stdout
+            .contains("skill(work):instructions/task/instructions.md")
+    );
+    for (active_arg, next_arg, body) in [
+        ("-", next.as_str(), REQUEST),
+        (active.as_str(), "-", next_request),
+    ] {
+        let mut reads = 0;
+        let output = execute(&args(active_arg, next_arg), &mut || {
+            reads += 1;
+            Ok(body.to_owned())
+        });
+        assert_eq!(reads, 1);
+        assert_eq!(output, files);
+    }
+
+    for install in [&root, &dir.path("absent-install")] {
+        let args = [
+            "skill",
+            "switch",
+            "--install",
+            install,
+            "--active",
+            "-",
+            "--next",
+            "-",
+        ];
+        let rejected = execute(&args.map(str::to_owned), &mut || {
+            panic!("dual stdin must not read")
+        });
+        assert_eq!(rejected.code, 1);
+        assert!(rejected.stderr.is_empty());
+        assert!(
+            rejected
+                .stdout
+                .contains(r#""schema": "skill-error-response""#),
+            "{}",
+            rejected.stdout
+        );
+        assert!(rejected.stdout.contains(r#""reason": "invalid_request""#));
+        assert!(rejected.stdout.contains("--active and --next"));
+        assert!(
+            rejected
+                .stdout
+                .contains("Supply at least one request as a file.")
+        );
+        assert!(!rejected.stdout.contains(r#""data""#));
+    }
+    assert!(!dir.0.join(".work").exists());
+    assert!(!dir.0.join("install/.work").exists());
+}
+
+#[test]
+fn switch_help_and_describe_advertise_the_same_stdin_limit() {
+    let help = run(&["switch", "--help"]);
+    let describe = run(&["describe", "--command", "skill switch"]);
+    for output in [help, describe] {
+        assert_eq!(output.code, 0);
+        assert_eq!(
+            output
+                .stdout
+                .matches("only one of --active and --next may use -")
+                .count(),
+            2
+        );
+    }
 }
 
 #[test]

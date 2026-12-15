@@ -226,6 +226,8 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 4. README 保留使用者目標、安裝與自然語言 Skill 啟用範例。Rust 架構說明契約實作與資料保護。命令、參數與資料形狀以 CLI 契約為準，Runtime 文件保存操作語意與授權規範。
 5. Work 的 JSON Request 預設走 stdin。若 Host 無法可靠地使用 stdin，可按 Default 例外規則改用檔案。兩種方式都必須保留完整內容並遵守同一組操作前置條件。規則見 [Shared Bootstrap §4](../../skills/shared/bootstrap.md#4-cli-contracts)。
 
+   `skill switch` 接受雙檔案或單 stdin。兩個輸入都指定 `-` 時，CLI 於讀取前回傳 `invalid_request`，退出碼為 1。
+
 
 ## 4. Work Skill
 
@@ -242,6 +244,9 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 3. Execute 無技術子節點；正式 TASK 保存適用的必要技術限制、決策及驗收條件，執行只載入 Shared、Work Root、Execute Root 與必要正式資料查詢，不重新載入 Task 技術指令；仍可按需讀取目標專案規範及技術證據。
 4. Revise、Correction 是正式資料功能；Correction 共用規範集中 Work Root，Task 處理需求與規格修訂，Execute 判斷實質影響及重新驗收，不另建獨立 Node、預建 Reference 或固定流程；不提供資料 Migration。
 5. Host 依各正式功能的實質紀錄價值與 CLI 契約選擇操作；無正式紀錄價值的一般工作依適用規範、授權及必要驗證處理，不以任務規模或固定風險門檻強制流程，也不豁免既有正式義務。不使用固定操作角色事件映射；CLI 狀態查詢不決定下一步。
+6. 明確要求執行或續作已批准且已授權的正式 TASK 時，Host 依 Work Root 與 Shared 選取 Execute，沿用有效來源、選取及授權。必要事實不明、來源失效或與有效拒絕衝突時停止相依操作，先處理缺口。
+
+7. [Work Root 的測試覆蓋規範](../../skills/work/instructions/instructions.md#automated-test-coverage) 適用於啟用 Work 後的一般工作與正式 TASK。Task 與 Execute 依祖先鏈繼承。Task 保存具實質價值的限制與驗收條件，Execute 核對實際 Criteria、保存證據並提供 Red／Green 建議。測試層級、方法與順序由 Host 依實際行為及目標專案選擇。
 
 ### 4.2 正式資料邊界
 
@@ -303,7 +308,8 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
    3. 依完整交付成果、獨立驗收價值及真正的前置成果依賴規劃 TASK，不依檔案、技術分層或操作步驟強制拆分。Criteria 描述明確、可驗證且必要的結果；驗證方式由 Host 決定，僅在其本身屬正式需求時固定。
 3. **執行紀錄**
    1. 不要求逐一記錄每次指令、工具操作或驗證步驟，也不事前綁定每次工具操作。Host 自主決定實質 Execution／Attempt 粒度、實作及安全重試；未知結果先確認實際狀態，未確認的實質規格或授權變更須先處理。
-   2. Red/Green 為建議策略，不是固定 TDD 流程。保留必要測試、有效 Red、回歸及真實證據；額外驗證記錄於 Execution，不新增 Optional Criterion 或測試管理機制。
+   2. Host 在適用階段結束、安全暫停或回報前，以實際 TASK 版本保存並確認有意義的成果、失敗或可觀察的中斷。保存失敗或未知時如實回報並查核正式狀態。中斷後依可驗證證據及當前授權恢復，保留歷史且避免重複 Attempt。一般工作及沒有實際執行的獨立驗收無須建立 Execution。
+   3. Red/Green 為建議策略，不是固定 TDD 流程。保留必要測試、有效 Red、回歸及真實證據；額外驗證記錄於 Execution，不新增 Optional Criterion 或測試管理機制。
 4. **完成與驗收**
    1. AI／Host 或指定使用者提出驗收結論，Work 保存結論與來源，不自行判斷外部執行或驗收結果的真實性。
    2. Open TASK 所有目前有效 Criteria 通過且前置成果可用才允許完成；歷史 Completed 不自動代表目前有效。

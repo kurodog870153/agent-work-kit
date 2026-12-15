@@ -17,23 +17,29 @@ pub fn query_error(error: contract_core::ContractError) -> WorkError {
 
 /// IDs are normalized once, before any store access.
 #[derive(Debug, Clone)]
-pub enum QueryIds {
-    All,
-    Selected(Vec<RecordId>),
-}
+pub struct QueryIds(Vec<RecordId>);
 
 impl QueryIds {
     pub fn parse(input: &str) -> Result<Self, WorkError> {
-        let values = comma_values(input).map_err(query_error)?;
-        if values == ["all"] {
-            return Ok(Self::All);
-        }
-        Ok(Self::Selected(
-            values
-                .iter()
-                .map(|value| RecordId::parse(value).map_err(WorkError::from))
-                .collect::<Result<_, _>>()?,
-        ))
+        let ids = comma_values(input)
+            .map_err(query_error)
+            .and_then(|values| {
+                values
+                    .iter()
+                    .map(|value| RecordId::parse(value).map_err(WorkError::from))
+                    .collect()
+            })
+            .map_err(|error| {
+                error.with_diagnostic(contract_core::error::Diagnostic::request(
+                    "--ids".to_owned(),
+                    "Comma-separated exact record IDs.",
+                ))
+            })?;
+        Ok(Self(ids))
+    }
+
+    pub fn as_slice(&self) -> &[RecordId] {
+        &self.0
     }
 }
 
@@ -83,12 +89,7 @@ impl RecordGetRequest {
         version: &str,
         fields: &str,
     ) -> Result<Self, WorkError> {
-        let ids = QueryIds::parse(ids).map_err(|error| {
-            error.with_diagnostic(contract_core::error::Diagnostic::request(
-                "--ids".to_owned(),
-                "Comma-separated valid record IDs, or all alone.",
-            ))
-        })?;
+        let ids = QueryIds::parse(ids)?;
         let version = QueryVersion::parse(version).map_err(|error| {
             error.with_diagnostic(contract_core::error::Diagnostic::request(
                 "--version".to_owned(),
