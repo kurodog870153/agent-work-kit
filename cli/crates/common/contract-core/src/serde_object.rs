@@ -1,6 +1,4 @@
-//! Enforce the JSON object shapes declared by the formal record contracts.
-//! Serde's derived struct visitor also accepts positional arrays. At nested
-//! object boundaries, delegate only map input to the original typed visitor.
+//! Typed map-only deserialization for JSON object contracts.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -30,7 +28,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     }
 }
 
-pub(crate) fn one<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub fn one<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -38,7 +36,7 @@ where
     deserializer.deserialize_map(ObjectVisitor(PhantomData))
 }
 
-pub(crate) fn list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+pub fn list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -47,10 +45,18 @@ where
         .map(|items| items.into_iter().map(|item| item.0).collect())
 }
 
-pub(crate) fn optional<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub fn optional<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
     Option::<Object<T>>::deserialize(deserializer).map(|item| item.map(|item| item.0))
+}
+
+/// Decode one object and reject trailing JSON.
+pub fn from_str<T: serde::de::DeserializeOwned>(input: &str) -> serde_json::Result<T> {
+    let mut deserializer = serde_json::Deserializer::from_str(input);
+    let object = one(&mut deserializer)?;
+    deserializer.end()?;
+    Ok(object)
 }

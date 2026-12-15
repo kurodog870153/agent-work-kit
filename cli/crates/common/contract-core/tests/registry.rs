@@ -123,13 +123,75 @@ fn invalid_argument_flags_groups_and_variants_are_rejected() {
     assert_eq!(reason(Registry::build(r)), "unknown_group_member");
 }
 #[test]
+fn registry_rejects_arguments_without_flags_for_every_action() {
+    for action in [
+        ArgumentAction::Set,
+        ArgumentAction::SetTrue,
+        ArgumentAction::Append,
+    ] {
+        let mut domain = resources();
+        let mut arg = argument("input", "--input");
+        arg.flags.clear();
+        arg.action = action;
+        domain.root_commands[0].children[0].arguments.push(arg);
+        let error = match Registry::build(domain) {
+            Err(error) => error,
+            Ok(registry) => panic!(
+                "Accepted a flagless {action:?} argument: {:?}",
+                query::describe_leaf(&registry, "demo read")
+            ),
+        };
+        assert_eq!(error.reason(), "missing_argument_flag");
+        assert!(error.to_string().contains("demo read: input"));
+    }
+}
+
+#[test]
 fn clap_tree_matches_the_declared_command_tree() {
-    let mut node = command("demo");
-    node.arguments.push(argument("name", "--name"));
-    let matches = contract_core::clap_tree::build(&node)
-        .try_get_matches_from(["demo", "--name", "a"])
+    use contract_core::payload::LeafArgumentType;
+
+    let mut domain = resources();
+    let mut verbose = argument("verbose", "--verbose");
+    verbose.action = ArgumentAction::SetTrue;
+    let mut tag = argument("tag", "--tag");
+    tag.action = ArgumentAction::Append;
+    let root = &mut domain.root_commands[0];
+    root.children[0].arguments = vec![argument("name", "--name"), verbose, tag];
+    let matches = contract_core::clap_tree::build(root)
+        .try_get_matches_from([
+            "demo",
+            "read",
+            "--name",
+            "a",
+            "--verbose",
+            "--tag",
+            "b",
+            "--tag",
+            "c",
+        ])
         .unwrap();
+    let matches = matches.subcommand_matches("read").unwrap();
     assert_eq!(matches.get_one::<String>("name").unwrap(), "a");
+    assert!(matches.get_flag("verbose"));
+    assert_eq!(
+        matches
+            .get_many::<String>("tag")
+            .unwrap()
+            .collect::<Vec<_>>(),
+        ["b", "c"]
+    );
+
+    let registry = Registry::build(domain).unwrap();
+    let description = query::describe_leaf(&registry, "demo read").unwrap();
+    let [name, verbose, tag] = description.arguments.as_slice() else {
+        panic!("Expected exactly three arguments");
+    };
+    assert_eq!(name.name, "--name");
+    assert!(matches!(name.value_type, LeafArgumentType::String));
+    assert_eq!(verbose.name, "--verbose");
+    assert!(matches!(verbose.value_type, LeafArgumentType::Flag));
+    assert_eq!(tag.name, "--tag");
+    assert!(matches!(tag.value_type, LeafArgumentType::Repeatable));
 }
 
 #[test]

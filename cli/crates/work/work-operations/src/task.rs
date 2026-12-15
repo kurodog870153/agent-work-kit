@@ -11,7 +11,7 @@ pub use candidate::validate_candidate;
 
 use work_model::{
     AcceptanceStatus, Attempt, ConclusionInput, CriterionState, EXECUTION_SCHEMA, ExecutionRecord,
-    ExecutionRecordRequest, Item, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordId,
+    ExecutionRecordRequest, Item, REQUIREMENT_ACCEPTANCE_SCHEMA, Reason, RecordId, RecordKind,
     ReferenceChanges, RequiredText, RequirementAcceptanceRecord,
     RequirementAcceptanceRecordRequest, RequirementConclusion, RequirementScope, RequirementState,
     Retirement, Revision, TASK_ACCEPTANCE_SCHEMA, TASK_SCHEMA, TaskAcceptanceRecord,
@@ -337,9 +337,12 @@ pub fn validate_task_graph(tasks: &[TaskRecord]) -> Result<(), WorkError> {
     let mut graph = BTreeMap::new();
     for task in tasks {
         if graph.insert(task.id.clone(), task).is_some() {
-            return Err(violation("duplicate TASK in graph"));
+            return Err(
+                violation("duplicate TASK in graph").with_record(RecordKind::Task, &task.id)
+            );
         }
-        check_specification(&task.specification, &task.id)?;
+        check_specification(&task.specification, &task.id)
+            .map_err(|error| error.with_record(RecordKind::Task, &task.id))?;
     }
     fn visit(
         id: &RecordId,
@@ -351,18 +354,22 @@ pub fn validate_task_graph(tasks: &[TaskRecord]) -> Result<(), WorkError> {
             return Ok(());
         }
         if !visiting.insert(id.clone()) {
-            return Err(violation("cyclic TASK dependency"));
+            return Err(violation("cyclic TASK dependency").with_record(RecordKind::Task, id));
         }
         let task = graph
             .get(id)
             .ok_or_else(|| violation("unknown TASK dependency"))?;
         if task.status != TaskStatus::Retired {
             for dependency in &task.specification.dependencies {
-                let upstream = graph
-                    .get(dependency)
-                    .ok_or_else(|| violation("unknown TASK dependency"))?;
+                let upstream = graph.get(dependency).ok_or_else(|| {
+                    violation("unknown TASK dependency")
+                        .with_record(RecordKind::Task, id)
+                        .with_record(RecordKind::Task, dependency)
+                })?;
                 if upstream.status == TaskStatus::Retired && task.status == TaskStatus::Open {
-                    return Err(violation("open TASK depends on a retired TASK"));
+                    return Err(violation("open TASK depends on a retired TASK")
+                        .with_record(RecordKind::Task, id)
+                        .with_record(RecordKind::Task, dependency));
                 }
                 if upstream.status != TaskStatus::Retired {
                     visit(dependency, graph, visiting, visited)?;
@@ -481,7 +488,10 @@ pub fn complete_task(
         )));
     }
     let mut next = base.clone();
-    next.version = base.version + 1;
+    next.version = base
+        .version
+        .checked_add(1)
+        .ok_or_else(|| violation("version overflow"))?;
     next.status = TaskStatus::Completed;
     next.revision = None;
     Ok(next)
@@ -549,7 +559,10 @@ pub fn add_attempt(
         return Err(violation(format!("duplicate attempt: {}", attempt.id)));
     }
     let mut next = base.clone();
-    next.version = base.version + 1;
+    next.version = base
+        .version
+        .checked_add(1)
+        .ok_or_else(|| violation("version overflow"))?;
     next.attempts.push(attempt);
     Ok(next)
 }
@@ -755,7 +768,10 @@ pub fn append_task_acceptance(
     }
     judged_on_latest(task, request.task_version)?;
     let mut next = base.clone();
-    next.version = base.version + 1;
+    next.version = base
+        .version
+        .checked_add(1)
+        .ok_or_else(|| violation("version overflow"))?;
     next.conclusions.extend(conclusions_of(
         task,
         request.task_version,
@@ -812,7 +828,10 @@ pub fn append_requirement_acceptance(
         return Err(violation("an acceptance belongs to one Discussion"));
     }
     let mut next = base.clone();
-    next.version = base.version + 1;
+    next.version = base
+        .version
+        .checked_add(1)
+        .ok_or_else(|| violation("version overflow"))?;
     next.conclusions
         .push(requirement_conclusion(request, discussion_version)?);
     Ok(next)

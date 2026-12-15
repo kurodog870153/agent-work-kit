@@ -43,7 +43,6 @@ pub(crate) fn task_derived(
         });
     }
     let histories = dependency_histories(store, task)?;
-    verify_prerequisite_graph(&histories)?;
     let mut own = BTreeMap::new();
     for (id, history) in &histories {
         let current = history
@@ -75,44 +74,6 @@ pub(crate) fn task_derived(
         execution_blockers: result,
         other_changes: basis.other_changes,
     })
-}
-
-fn verify_prerequisite_graph(
-    histories: &BTreeMap<RecordId, Vec<TaskRecord>>,
-) -> Result<(), WorkError> {
-    fn visit(
-        id: &RecordId,
-        histories: &BTreeMap<RecordId, Vec<TaskRecord>>,
-        active: &mut BTreeSet<RecordId>,
-        visited: &mut BTreeSet<RecordId>,
-    ) -> Result<(), WorkError> {
-        if visited.contains(id) {
-            return Ok(());
-        }
-        if !active.insert(id.clone()) {
-            return Err(WorkError::new(
-                Reason::InvalidRecord,
-                "Cyclic TASK dependency.",
-            ));
-        }
-        let current = histories
-            .get(id)
-            .and_then(|history| history.last())
-            .ok_or_else(|| {
-                WorkError::new(Reason::InvalidRecord, "Missing prerequisite history.")
-            })?;
-        for dependency in &current.specification.dependencies {
-            visit(dependency, histories, active, visited)?;
-        }
-        active.remove(id);
-        visited.insert(id.clone());
-        Ok(())
-    }
-    let mut visited = BTreeSet::new();
-    for id in histories.keys() {
-        visit(id, histories, &mut BTreeSet::new(), &mut visited)?;
-    }
-    Ok(())
 }
 
 fn prerequisite_available(

@@ -95,18 +95,18 @@ fn commands(links: &mut Vec<ContractLink>) -> CommandNode {
             argument(
                 "active",
                 true,
-                "The actual active selection as a skill-resolve-request file.",
+                "The actual active selection as a skill-resolve-request file, or - for standard input (only one of --active and --next may use -).",
             ),
             argument(
                 "next",
                 true,
-                "The complete next selection as a skill-resolve-request file.",
+                "The complete next selection as a skill-resolve-request file, or - for standard input (only one of --active and --next may use -).",
             ),
         ],
     );
     switch.request_contract = Some(bind(ContractLink::of::<skill_model::RequestDto>()));
     switch.response_contract = Some(bind(ContractLink::of::<skill_model::SwitchData>()));
-    switch.preconditions.push("Supply two request files of the skill-resolve-request contract: actual active and complete next selections.".to_owned());
+    switch.preconditions.push("Supply two skill-resolve-request inputs: actual active and complete next selections. At least one must be a file.".to_owned());
     switch.preconditions.push("If reset is true, discard the entire old context and load added in order; never reuse old bodies. The Host must check applicability, semantic compatibility and operation authorization.".to_owned());
     let mut validate = command(
         "validate",

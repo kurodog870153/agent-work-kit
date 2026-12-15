@@ -54,6 +54,124 @@ fn fixture() -> MemoryStore {
 }
 
 #[test]
+fn preview_get_selects_literal_all_and_deduplicates_exact_ids() {
+    let store = fixture();
+    for name in ["all", "p", "unselected"] {
+        task_preview_save(&store, request(name, vec![draft(name)])).unwrap();
+    }
+    for (ids, expected) in [
+        ("all", &["all"][..]),
+        ("all,all", &["all"][..]),
+        ("p,all", &["all", "p"][..]),
+    ] {
+        let records = get(&store, ids, "all").unwrap().records;
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(records.iter().all(|record| record.derived.is_none()));
+    }
+    assert!(matches!(
+        get(&store, "all,missing", "all"),
+        Err(WorkError {
+            reason: Reason::NotFound,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn duplicate_and_invalid_candidates_identify_the_affected_task_without_publication() {
+    for duplicate in [true, false] {
+        let store = fixture();
+        let saved = task_preview_save(&store, request("p", vec![draft("t")])).unwrap();
+        let mut preview = saved.preview;
+        if duplicate {
+            preview.tasks.push(preview.tasks[0].clone());
+        } else if let TaskPlanItem::Create { candidate } = &mut preview.tasks[0] {
+            candidate.version = 2;
+        } else {
+            panic!("expected a Create candidate");
+        }
+        let saved = store.save_preview(&preview, Some(&saved.digest)).unwrap();
+        assert!(
+            get(&store, "p", "all").unwrap().records[0]
+                .derived
+                .is_none()
+        );
+        let derived = get(&store, "p", "derived")
+            .unwrap()
+            .records
+            .remove(0)
+            .derived
+            .unwrap();
+        let conflict = derived.conflict.unwrap();
+        assert_eq!(conflict.reason, Reason::RuleViolation);
+        assert_eq!(
+            conflict.records,
+            [ConflictRecord {
+                kind: RecordKind::Task,
+                id: id("t")
+            }]
+        );
+        let error = task_preview_apply(
+            &store,
+            TaskPreviewApplyRequest {
+                schema: TASK_PREVIEW_APPLY_SCHEMA.to_owned(),
+                id: id("p"),
+                approved_digest: saved.digest.clone(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.reason, conflict.reason);
+        assert_eq!(error.records, conflict.records);
+        assert!(store.ids(RecordKind::Task).unwrap().is_empty());
+        assert_eq!(store.read_preview(&id("p")).unwrap(), Some(saved));
+    }
+}
+
+#[test]
+fn preview_business_conflict_identifies_a_missing_discussion_relation() {
+    let store = fixture();
+    let saved = task_preview_save(&store, request("p", vec![draft("t")])).unwrap();
+    let mut preview = saved.preview;
+    let TaskPlanItem::Create { candidate } = &mut preview.tasks[0] else {
+        panic!("expected a Create candidate");
+    };
+    candidate.specification.discussion_refs[0]
+        .requirements
+        .push("missing".to_owned());
+    let saved = store.save_preview(&preview, Some(&saved.digest)).unwrap();
+    let view = get(&store, "p", "derived").unwrap();
+    let conflict = view.records[0]
+        .derived
+        .as_ref()
+        .unwrap()
+        .conflict
+        .as_ref()
+        .unwrap();
+    assert_eq!(conflict.reason, Reason::RuleViolation);
+    assert_eq!(
+        conflict.records,
+        [
+            ConflictRecord {
+                kind: RecordKind::Discussion,
+                id: id("d")
+            },
+            ConflictRecord {
+                kind: RecordKind::Task,
+                id: id("t")
+            },
+        ]
+    );
+    assert_eq!(store.read_preview(&id("p")).unwrap(), Some(saved));
+    assert!(store.ids(RecordKind::Task).unwrap().is_empty());
+}
+
+#[test]
 fn preview_queries_are_lazy_and_technical_failures_are_not_conflicts() {
     let store = fixture();
     let saved = task_preview_save(&store, request("p", vec![draft("t")])).unwrap();
@@ -195,7 +313,13 @@ fn preview_changes_use_exact_before_even_after_the_candidate_was_published() {
 fn preview_query_ids_are_stable_and_a_missing_preview_fails_the_whole_query() {
     let store = fixture();
     assert!(task_preview_list(&store).unwrap().ids.is_empty());
-    assert!(get(&store, "all", "derived").unwrap().records.is_empty());
+    assert!(matches!(
+        get(&store, "all", "derived"),
+        Err(WorkError {
+            reason: Reason::NotFound,
+            ..
+        })
+    ));
     task_preview_save(&store, request("z", vec![draft("tz")])).unwrap();
     task_preview_save(&store, request("a", vec![draft("ta")])).unwrap();
     assert_eq!(task_preview_list(&store).unwrap().ids, [id("a"), id("z")]);

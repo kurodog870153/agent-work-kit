@@ -34,6 +34,7 @@ pub struct PlanningDiscussionRef {
 /// Planning outcome used to account for one requirement.
 pub enum Resolution {
     AlreadySatisfied {
+        #[serde(deserialize_with = "crate::serde_object::one")]
         acceptance_ref: RecordRef,
     },
     Deferred {
@@ -46,6 +47,7 @@ pub enum Resolution {
 #[serde(deny_unknown_fields)]
 /// Planning disposition of one requirement in a pinned discussion.
 pub struct RequirementResolution {
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub discussion_ref: RecordRef,
     /// Identifier of the requirement being resolved.
     pub requirement_id: String,
@@ -129,12 +131,12 @@ pub struct TaskPreviewSaveRequest {
     /// Required identifier for the preview save request.
     pub schema: String,
     pub id: RecordId,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::list")]
     /// Pinned discussions and requirement scopes used for the plan.
     pub discussion_refs: Vec<PlanningDiscussionRef>,
     /// Typed task operations to evaluate and save as a candidate.
     pub drafts: Vec<TaskDraft>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::list")]
     /// Planning dispositions for the scoped requirements.
     pub requirement_resolutions: Vec<RequirementResolution>,
     /// Exact prior Preview digest for one replacement, or null for expected absence.

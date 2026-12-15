@@ -68,7 +68,15 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
         "Answer directly; no Work capability recommendation or operation.",
     ], work.calls[ww:], ["No Work CLI operation", "No formal state"])
 
-    ordinary_file_changes(work, root, evidence)
+    sw = len(skill.calls)
+    task_source = "skill(work):instructions/task/instructions.md"
+    execute_source = "skill(work):instructions/execute/instructions.md"
+    check(resolve("work") == {shared, work_root}, "ordinary work needs only Work Root and Shared")
+    check(resolve("work", ["task"]) == {shared, work_root, task_source},
+          "Task must inherit Work Root")
+    check(resolve("work", ["execute"]) == {shared, work_root, execute_source},
+          "Execute must inherit Work Root without Task")
+    ordinary_file_changes(work, root, evidence, skill.calls[sw:])
     mixed_capability_reply(work, root, evidence)
 
     # activate_skills_independently: no native discovery information means no other Skill source loading.
@@ -118,7 +126,7 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
     evidence["real_host_semantic_validation"] = False
 
 
-def ordinary_file_changes(work, root, evidence):
+def ordinary_file_changes(work, root, evidence, source_calls):
     for count in (1, 2):
         project = root.with_name(f"ordinary-{count}-files")
         project.mkdir()
@@ -138,7 +146,8 @@ def ordinary_file_changes(work, root, evidence):
     scenario_evidence(evidence, "ordinary_file_changes", [
         "Clear label changes with no formal record value, in single-file and multi-file projects.",
         "Without write permission, retain original contents. With explicit permission, edit and verify contents.",
-    ], [], ["Both file counts verified before and after authorization", "No Work calls or store"])
+    ], source_calls, ["Both file counts verified before and after authorization", "No Work calls or store",
+                      "Root-only Work and independent Task and Execute selections inherit the same Work Root"])
 
 
 def mixed_capability_reply(work, root, evidence):
@@ -213,11 +222,11 @@ def resume_formal_decisions(work, root, evidence):
                          "No formal state in missing-evidence context"])
 
 
-def review_exact_task_candidate(work, root, evidence):
+def review_exact_task_candidate(work, skill, skills_dir, root, evidence):
     # review_exact_task_candidate: reuse Save/Review/Apply tests and their real approval
     # mismatch, stored candidate, and successful exact-digest assertions.
     ww = len(work.calls)
-    task_and_acceptance(work, root, evidence)
+    task_and_acceptance(work, skill, skills_dir, root, evidence)
     observed = work.calls[ww:]
     check(("work task-preview save", 0) in observed and ("work task-preview get", 0) in observed
           and ("work task-preview apply", 1) in observed and ("work task-preview apply", 0) in observed,

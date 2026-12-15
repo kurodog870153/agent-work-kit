@@ -152,7 +152,7 @@ fn all_six_formal_groups_query_actual_records_and_preserve_typed_wire_shapes() {
         );
     }
     assert_eq!(
-        get_all::<work_model::DiscussionRecord>(&root, "discussion", "all")[0].requests[0].text,
+        get_all::<work_model::DiscussionRecord>(&root, "discussion", "disc-1")[0].requests[0].text,
         "  raw\r\nAdd export "
     );
     assert_eq!(
@@ -264,7 +264,59 @@ fn all_six_formal_groups_query_actual_records_and_preserve_typed_wire_shapes() {
 }
 
 #[test]
-fn empty_formal_lists_return_only_ids_and_get_all_is_an_empty_array() {
+fn record_get_treats_all_as_a_literal_and_only_reads_selected_ids() {
+    use work_model::DiscussionRecord;
+
+    let dir = Dir::new("literal-id-query");
+    let root = dir.project("data");
+    for id in ["all", "disc-1", "unselected"] {
+        ok(&send(
+            &root,
+            &["discussion", "create"],
+            &DISCUSSION.replace("disc-1", id),
+        ));
+    }
+    let unselected = dir.0.join("data/.work/records/discussion/unselected");
+    let record = fs::read_dir(unselected)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&record, "invalid record").unwrap();
+    for (ids, expected) in [
+        ("all", &["all"][..]),
+        ("all,all", &["all"][..]),
+        ("disc-1,all", &["all", "disc-1"][..]),
+    ] {
+        let records = get_all::<DiscussionRecord>(&root, "discussion", ids);
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for (ids, expected) in [
+        ("all,missing", "not_found"),
+        ("all,unselected", "invalid_record"),
+        ("all,", "invalid_request"),
+        (" all", "invalid_request"),
+        ("all,bad/id", "invalid_request"),
+    ] {
+        let output = show(
+            &root,
+            &["discussion", "get", "--ids", ids, "--fields", "id"],
+        );
+        assert_eq!(reason(&output), expected);
+        assert!(!output.stdout.contains("\"data\""));
+    }
+    assert_eq!(fs::read_to_string(record).unwrap(), "invalid record");
+}
+
+#[test]
+fn empty_formal_lists_return_only_ids_and_missing_literal_all_is_not_found() {
     let dir = Dir::new("empty-formal-queries");
     let root = dir.project("empty");
     ok(&run(&["status", "--project-root", &root]));
@@ -287,9 +339,7 @@ fn empty_formal_lists_return_only_ids_and_get_all_is_an_empty_array() {
             "--fields",
             "all",
         ]);
-        let parsed: QueryArray<work_model::RecordRef> = serde_json::from_str(ok(&output)).unwrap();
-        assert_eq!(parsed.data.schema, format!("work-{group}-get-response"));
-        assert!(parsed.data.value.is_empty());
+        assert_eq!(reason(&output), "not_found");
     }
     assert!(
         !PathBuf::from(&root).join(".work").exists(),

@@ -1,5 +1,5 @@
 //! Registry consistency and generated standard schema validation.
-use crate::model::{ArgumentAction, ContractKind, ContractRecord, ContractValue};
+use crate::model::{ContractKind, ContractRecord, ContractValue};
 use crate::registry::Registry;
 use crate::{ContractError, ContractResult};
 use std::collections::BTreeSet;
@@ -43,10 +43,10 @@ fn validate_command(registry: &Registry, path: &str) -> ContractResult<()> {
                 format!("Duplicate argument {path}: {}", argument.name),
             ));
         }
-        if argument.action == ArgumentAction::Set && argument.flags.is_empty() {
+        if argument.flags.is_empty() {
             return Err(fail(
                 "missing_argument_flag",
-                format!("Value argument has no flag {path}: {}", argument.name),
+                format!("Argument has no flag {path}: {}", argument.name),
             ));
         }
         for flag in &argument.flags {

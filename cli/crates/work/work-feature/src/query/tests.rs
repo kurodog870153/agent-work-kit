@@ -281,7 +281,8 @@ fn all_versions_and_latest_are_distinct_and_missing_subjects_fail_whole_query() 
     let store = store();
     let all = RecordGetRequest::parse(RecordKind::Discussion, "D01", "all", "all").unwrap();
     assert_eq!(get_records(&store, &all).unwrap().len(), 2);
-    let latest = RecordGetRequest::parse(RecordKind::Discussion, "all", "latest", "id").unwrap();
+    let latest =
+        RecordGetRequest::parse(RecordKind::Discussion, "D01,D02", "latest", "id").unwrap();
     let records = get_records(&store, &latest).unwrap();
     assert_eq!(
         records

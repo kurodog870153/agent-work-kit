@@ -17,7 +17,7 @@ mod record;
 mod repair;
 mod request;
 mod response;
-mod serde_object;
+use contract_core::serde_object;
 mod stored_record;
 mod task;
 

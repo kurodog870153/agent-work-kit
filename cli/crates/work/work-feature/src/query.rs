@@ -1,9 +1,9 @@
 //! Read only queries: explicit records and versions, no automatic context expansion.
 
 use work_model::{
-    AttemptResult, CountedRecordStatistics, DiscussionStatus, QueryIds, QueryRecord, QueryVersion,
-    Reason, RecordGetRequest, RecordId, RecordKind, RecordListRequest, RecordStatistics,
-    StatusCount, StoredRecord, TaskStatus, WorkError, WorkStatistics, stored_status,
+    AttemptResult, CountedRecordStatistics, DiscussionStatus, QueryRecord, QueryVersion, Reason,
+    RecordGetRequest, RecordId, RecordKind, RecordListRequest, RecordStatistics, StatusCount,
+    StoredRecord, TaskStatus, WorkError, WorkStatistics, stored_status,
 };
 
 use crate::RecordStore;
@@ -15,20 +15,14 @@ pub fn get_records(
     store: &impl RecordStore,
     request: &RecordGetRequest,
 ) -> Result<Vec<QueryRecord>, WorkError> {
-    let mut ids = match &request.ids {
-        QueryIds::All => store.ids(request.kind)?,
-        QueryIds::Selected(ids) => ids.clone(),
-    };
-    ids.sort();
-    ids.dedup();
     let mut records = Vec::new();
-    for id in ids {
-        let newest = latest(store, request.kind, &id)?;
+    for id in request.ids.as_slice() {
+        let newest = latest(store, request.kind, id)?;
         let versions = match request.version {
             QueryVersion::Latest => newest..=newest,
             QueryVersion::All => 1..=newest,
             QueryVersion::Number(version) if version <= newest => version..=version,
-            QueryVersion::Number(_) => return Err(not_found(request.kind, &id)),
+            QueryVersion::Number(_) => return Err(not_found(request.kind, id)),
         };
         for version in versions {
             if request.projection.includes("derived") && version != newest {
@@ -37,8 +31,8 @@ pub fn get_records(
                     "Derived fields are only available for the latest record version.",
                 ));
             }
-            let record = store.read(request.kind, &id, version)?;
-            check_identity(&record, request.kind, &id, version)?;
+            let record = store.read(request.kind, id, version)?;
+            check_identity(&record, request.kind, id, version)?;
             let mut view = QueryRecord::from(record);
             if request.projection.includes("derived") {
                 match &mut view {

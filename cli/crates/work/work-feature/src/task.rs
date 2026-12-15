@@ -171,15 +171,8 @@ fn prerequisite_conditions(
     store: &impl RecordStore,
     task: &TaskRecord,
 ) -> Result<ReviewedDependencies, WorkError> {
-    let mut pending = task.specification.dependencies.clone();
-    let mut seen = BTreeSet::new();
     let mut conditions = empty_review();
-    while let Some(id) = pending.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let version = latest(store, RecordKind::Task, &id)?;
-        let history = task_history(store, &id)?;
+    for (id, history) in validity::dependency_histories(store, task)? {
         let upstream = history
             .last()
             .ok_or_else(|| not_found(RecordKind::Task, &id))?;
@@ -193,9 +186,8 @@ fn prerequisite_conditions(
         }
         conditions
             .records
-            .push(only(RecordKind::Task, &id, Some(version)));
+            .push(only(RecordKind::Task, &id, Some(upstream.version)));
         append_review(&mut conditions, review);
-        pending.extend(upstream.specification.dependencies.iter().cloned());
     }
     Ok(conditions)
 }

@@ -66,6 +66,9 @@ pub(super) fn changes_since(
 ) -> Result<Vec<StateTarget>, WorkError> {
     let mut changed = BTreeSet::new();
     let mut before = pinned.clone();
+    if pinned.version >= newest {
+        return Ok(Vec::new());
+    }
     for version in (pinned.version + 1)..=newest {
         let after = read_discussion(store, &pinned.id, version)?;
         if before.current_state.goal != after.current_state.goal {
@@ -257,14 +260,33 @@ pub(super) fn dependency_histories(
     store: &impl RecordStore,
     task: &TaskRecord,
 ) -> Result<BTreeMap<RecordId, Vec<TaskRecord>>, WorkError> {
-    let mut pending = task.specification.dependencies.clone();
+    enum Visit {
+        Enter(RecordId),
+        Leave(RecordId),
+    }
+
+    let mut active = BTreeSet::from([task.id.clone()]);
+    let mut pending: Vec<_> = task
+        .specification
+        .dependencies
+        .iter()
+        .cloned()
+        .map(Visit::Enter)
+        .collect();
     let mut histories = BTreeMap::new();
-    while let Some(id) = pending.pop() {
-        if id == task.id {
-            return Err(WorkError::new(
-                Reason::InvalidRecord,
-                "cyclic TASK dependency",
-            ));
+    while let Some(visit) = pending.pop() {
+        let id = match visit {
+            Visit::Enter(id) => id,
+            Visit::Leave(id) => {
+                active.remove(&id);
+                continue;
+            }
+        };
+        if active.contains(&id) {
+            return Err(
+                WorkError::new(Reason::InvalidRecord, "cyclic TASK dependency")
+                    .with_record(RecordKind::Task, &id),
+            );
         }
         if histories.contains_key(&id) {
             continue;
@@ -273,7 +295,16 @@ pub(super) fn dependency_histories(
         let current = history
             .last()
             .ok_or_else(|| WorkError::new(Reason::NotFound, "dependency TASK missing"))?;
-        pending.extend(current.specification.dependencies.iter().cloned());
+        active.insert(id.clone());
+        pending.push(Visit::Leave(id.clone()));
+        pending.extend(
+            current
+                .specification
+                .dependencies
+                .iter()
+                .cloned()
+                .map(Visit::Enter),
+        );
         histories.insert(id, history);
     }
     Ok(histories)

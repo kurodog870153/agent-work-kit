@@ -179,7 +179,7 @@ fn preview_query_rejects_invalid_roots_and_preserves_business_field_paths() {
     }
 
     for (ids, fields) in [
-        ("all,a", "all"),
+        ("all,a,", "all"),
         ("a", "all,derived"),
         ("a", "version"),
         ("a", "derived.changes"),
@@ -201,8 +201,8 @@ fn required_text_rejects_blank_values() {
 #[test]
 fn invalid_query_parameters_are_rejected_by_the_model() {
     for (ids, version, fields) in [
-        ("all,D01", "latest", "all"),
-        ("all,all", "latest", "all"),
+        ("all, D01", "latest", "all"),
+        ("all,,all", "latest", "all"),
         ("D01", "0", "id"),
         ("D01", "-1", "id"),
         ("D01", "latest", "requests.0.text"),

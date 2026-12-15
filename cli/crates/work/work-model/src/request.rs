@@ -21,6 +21,7 @@ pub struct DiscussionCreateRequest {
     /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
     #[schemars(length(min = 1))]
+    #[serde(deserialize_with = "crate::serde_object::list")]
     /// Original requests supplied for this discussion.
     pub requests: Vec<RequirementInput>,
 }
@@ -60,8 +61,11 @@ impl<T> Default for ItemChanges<T> {
 pub struct StateChanges {
     /// Replacement goal value, if the round changes the current goal.
     pub goal: Option<String>,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub requirements: ItemChanges<Item>,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub constraints: ItemChanges<Item>,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub decisions: ItemChanges<Decision>,
 }
 
@@ -106,28 +110,28 @@ pub struct DiscussionRoundRequest {
     #[schemars(range(min = 1))]
     /// Use the actual current published version, or absence where permitted; do not guess.
     pub expected_version: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::list")]
     /// Original requests introduced during this round.
     pub add_requests: Vec<RequirementInput>,
     #[serde(default)]
     /// Identifiers of original requests resolved in this round.
     pub resolve_requests: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::optional")]
     /// User-confirmed answer to an existing unanswered question.
     pub answer: Option<AnswerRequest>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::one")]
     /// Changes to the current discussion goal and confirmed content.
     pub changes: StateChanges,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::list")]
     /// Evidence confirming the changes made in this round.
     pub round_evidence: Vec<RoundEvidence>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::list")]
     /// Pending items introduced during this round.
     pub add_pending: Vec<NewPending>,
     #[serde(default)]
     /// Identifiers of pending items resolved in this round.
     pub resolve_pending: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_object::optional")]
     /// Question to publish for a subsequent answer.
     pub ask: Option<Question>,
     #[serde(default)]
@@ -147,11 +151,13 @@ pub struct CorrectionDraftRequest {
     pub schema: String,
     /// Stable record identifier: ASCII letters, digits, hyphen or underscore.
     pub id: RecordId,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     pub target: RecordRef,
     /// Proposed additive correction to the published target.
     pub statement: String,
     /// Reason for requesting the correction.
     pub reason: String,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     /// Identify the actual source of the evidence or conclusion.
     pub origin: Origin,
 }
@@ -163,6 +169,7 @@ pub struct CorrectionApplyRequest {
     #[schemars(schema_with = "crate::description::schema_correction_apply_request")]
     /// Current contract identifier; use the declared constant.
     pub schema: String,
+    #[serde(deserialize_with = "crate::serde_object::one")]
     /// Same correction draft used to produce the reviewed preview.
     pub draft: CorrectionDraftRequest,
     /// Exact candidate returned during preview and independently approved.

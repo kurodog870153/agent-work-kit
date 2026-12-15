@@ -8,17 +8,73 @@ use std::path::PathBuf;
 use work_cli::registry;
 
 #[test]
+fn apply_reports_the_conflicting_task_and_preserves_the_unpublished_plan() {
+    use work_model::{
+        TaskCreateRequest, TaskDraft, TaskPreviewApplyRequest, TaskPreviewSaveRequest,
+    };
+
+    let dir = Dir::new("preview-conflicting-task");
+    let root = dir.project("data");
+    seed(&root);
+    let input = TaskPreviewSaveRequest {
+        schema: work_model::TASK_PREVIEW_SAVE_SCHEMA.to_owned(),
+        id: work_model::RecordId::parse("review").unwrap(),
+        drafts: ["t1", "t2"]
+            .into_iter()
+            .map(|id| {
+                TaskDraft::Create(
+                    serde_json::from_str::<TaskCreateRequest>(&TASK.replace("task-1", id)).unwrap(),
+                )
+            })
+            .collect(),
+        discussion_refs: Vec::new(),
+        requirement_resolutions: Vec::new(),
+        expected_digest: None,
+    };
+    let saved: PreviewEnvelope = serde_json::from_str(ok(&send(
+        &root,
+        &["task-preview", "save"],
+        &serde_json::to_string(&input).unwrap(),
+    )))
+    .unwrap();
+    let later = TASK
+        .replace("task-1", "t2")
+        .replace("Export", "Unrelated title");
+    ok(&task_save(&root, &later));
+    let apply = TaskPreviewApplyRequest {
+        schema: work_model::TASK_PREVIEW_APPLY_SCHEMA.to_owned(),
+        id: input.id,
+        approved_digest: saved.data.value.envelope.digest,
+    };
+    let output = send(
+        &root,
+        &["task-preview", "apply"],
+        &serde_json::to_string(&apply).unwrap(),
+    );
+    assert_eq!(reason(&output), "version_conflict");
+    assert!(output.stdout.contains("[task t2]"));
+    assert_eq!(
+        listed_ids(&show(&root, &["task", "list"])),
+        [work_model::RecordId::parse("t2").unwrap()]
+    );
+    assert_eq!(
+        listed_ids(&show(&root, &["task-preview", "list"])),
+        [work_model::RecordId::parse("review").unwrap()]
+    );
+}
+
+#[test]
 fn task_preview_lifecycle_returns_all_candidate_variants_without_changing_storage() {
     use work_model::*;
     let dir = Dir::new("preview-query-lifecycle");
     let root = dir.project("data");
     assert!(listed_ids(&show(&root, &["task-preview", "list"])).is_empty());
     assert_eq!(
-        ok(&show(
+        reason(&show(
             &root,
             &["task-preview", "get", "--ids", "all", "--fields", "derived"]
         )),
-        "{\"status\":\"ok\",\"data\":{\"schema\":\"work-task-preview-get-response\",\"value\":[]}}\n"
+        "not_found"
     );
     assert!(!PathBuf::from(&root).join(".work").exists());
     seed(&root);
@@ -109,7 +165,7 @@ fn task_preview_lifecycle_returns_all_candidate_variants_without_changing_storag
     .unwrap();
     let all = show(
         &root,
-        &["task-preview", "get", "--ids", "all", "--fields", "all"],
+        &["task-preview", "get", "--ids", "review", "--fields", "all"],
     );
     assert!(!ok(&all).contains("derived"));
     assert!(ok(&all).contains("reviewed_dependencies"));
@@ -317,7 +373,7 @@ fn preview_queries_propagate_formal_corruption_and_validate_all_physical_preview
     assert_eq!(
         reason(&show(
             &root,
-            &["task-preview", "get", "--ids", "all", "--fields", "all"]
+            &["task-preview", "get", "--ids", "plan-1", "--fields", "all"]
         )),
         "invalid_record"
     );

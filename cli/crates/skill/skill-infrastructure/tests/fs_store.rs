@@ -147,6 +147,8 @@ fn reason_of(store: &FsStore, source: &SourceRef) -> Reason {
 fn a_normal_installation_validates_and_resolves() {
     let tree = Tree::new("normal");
     base(&tree);
+    tree.text("readme", "unrelated installation metadata");
+    tree.text("release.json", "{}");
     let store = FsStore::open(tree.install()).expect("open");
     assert_eq!(store.skills().unwrap(), ["tooling", "work"]);
     let report = validate_all(&store).expect("validation runs");
@@ -155,6 +157,69 @@ fn a_normal_installation_validates_and_resolves() {
     assert_eq!(resolution.sources.len(), 3);
     let found = discover(&store, "work", "").expect("discovers");
     assert_eq!(found.children.len(), 1);
+}
+
+#[test]
+fn optional_directories_may_be_absent_but_cannot_be_files() {
+    let tree = Tree::new("optional-directories");
+    base(&tree);
+    let store = FsStore::open(tree.install()).unwrap();
+    assert!(
+        store
+            .entries(&SourceRoot::Shared, "bootstrap")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(validate_all(&store).unwrap().is_valid());
+    tree.text("shared/bootstrap", "not a directory");
+    for dir in ["bootstrap", "bootstrap/nested"] {
+        let error = store.entries(&SourceRoot::Shared, dir).unwrap_err();
+        assert_eq!(error.reason, Reason::NotRegularFile);
+        assert!(error.message.contains("bootstrap"));
+    }
+    assert_eq!(
+        validate_all(&store).unwrap_err().reason,
+        Reason::NotRegularFile
+    );
+}
+
+#[test]
+fn discovery_preserves_valid_siblings_and_does_not_walk_grandchildren() {
+    let tree = Tree::new("partial");
+    base(&tree);
+    tree.text("work/instructions/broken/instructions.md", "no frontmatter");
+    tree.text(
+        "work/instructions/task/deeper/instructions.md",
+        "no frontmatter",
+    );
+    let store = FsStore::open(tree.install()).unwrap();
+    let found = discover(&store, "work", "").unwrap();
+    assert_eq!(
+        found
+            .children
+            .iter()
+            .map(|child| child.node.as_str())
+            .collect::<Vec<_>>(),
+        ["task"]
+    );
+    assert_eq!(found.failures.len(), 1);
+    assert_eq!(found.failures[0].reason, Reason::MissingFrontmatter);
+    assert!(
+        found.failures[0]
+            .source
+            .as_deref()
+            .unwrap()
+            .contains("broken")
+    );
+    let report = validate_all(&store).unwrap();
+    assert!(!report.is_valid());
+    assert!(report.failures.iter().any(|error| {
+        error
+            .source
+            .as_deref()
+            .unwrap_or_default()
+            .contains("deeper")
+    }));
 }
 
 #[test]
