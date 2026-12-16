@@ -229,4 +229,30 @@ theorem nonexistent_attempt_version_is_rejected (history : History)
       prerequisites = none := by
   simp [recordObservedAttempt, missing]
 
+-- Source: skills/work/instructions/execute/instructions.md, rules 4–5.
+-- Red/Green is recommended. When adopted, Red reaches the target gap and
+-- Green reaches the intended behavior with a passing result.
+inductive TestResult where
+  | passed | targetGap | compilationFailure | setupFailure | skipped | unknown
+  deriving DecidableEq, Repr
+
+structure TestObservation where
+  behaviorReached : Bool
+  result : TestResult
+  deriving DecidableEq, Repr
+
+def redGreenEvidence (red green : TestObservation) : Bool :=
+  red.behaviorReached && decide (red.result = .targetGap) &&
+    green.behaviorReached && decide (green.result = .passed)
+
+theorem unrelated_failure_is_not_red (green : TestObservation) :
+    redGreenEvidence ⟨false, .compilationFailure⟩ green = false ∧
+    redGreenEvidence ⟨false, .setupFailure⟩ green = false := ⟨rfl, rfl⟩
+
+theorem success_without_reached_behavior_is_not_green (red : TestObservation) :
+    redGreenEvidence red ⟨false, .passed⟩ = false := by simp [redGreenEvidence]
+
+theorem actual_gap_and_verified_fix_are_nonempty_evidence :
+    redGreenEvidence ⟨true, .targetGap⟩ ⟨true, .passed⟩ = true := rfl
+
 end AgentWorkKit.Work.Execution

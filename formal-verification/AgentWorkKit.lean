@@ -1,5 +1,9 @@
 module
 
+public import AgentWorkKit.Global.Clarification
+public import AgentWorkKit.Global.Authorization
+public import AgentWorkKit.Global.Changes
+
 public import AgentWorkKit.Work.Acceptance
 public import AgentWorkKit.Work.Apply
 public import AgentWorkKit.Work.Correction

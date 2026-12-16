@@ -331,4 +331,16 @@ theorem local_seal_keeps_payload_and_requires_validity {Digest : Type}
     · exact valid
     · simp [sealLocal, sealRecord, valid] at sealed
 
+-- Source: skills/work/instructions/instructions.md, Formal record rules 1, 4 and 7.
+-- The Host supplies authorization, backup, isolation and verification evidence.
+-- Validate and Seal check a local record. Replacement requires independently
+-- verified history and cross-record consistency as well as authorization.
+def replacementReady (explicitAuthorization originalBackup isolatedWriters verifiedMeaning
+    verifiedPinnedHistory verifiedCrossRecordConsistency : Prop) : Prop :=
+  explicitAuthorization ∧ originalBackup ∧ isolatedWriters ∧ verifiedMeaning ∧
+    verifiedPinnedHistory ∧ verifiedCrossRecordConsistency
+
+theorem local_seal_cannot_authorize_replacing_originals (backup isolation meaning history consistent : Prop) :
+    ¬ replacementReady False backup isolation meaning history consistent := by simp [replacementReady]
+
 end AgentWorkKit.Work.Repair
