@@ -26,6 +26,12 @@ function Invoke-InstallerCore {
     $cli = Parse-InstallerCli -Tokens $CliArgs
     if ($cli.Action -eq 'help') { Get-InstallerCliUsage; return }
     function Write-InstallerLog([string] $Message) { if ($cli.Verbose) { Write-Output "Installer: $Message" } }
+    $responseLanguage = $null
+    if ($null -ne $cli.ResponseLanguage) {
+        try { $responseLanguage = ConvertTo-InstallerResponseLanguage $cli.ResponseLanguage }
+        catch { throw (New-InstallerCliError 'Invalid --response-language') }
+        if (!$responseLanguage) { throw (New-InstallerCliError 'Empty --response-language') }
+    }
     $selectedHost = $cli.InstallerHost
     if ($null -eq $selectedHost) {
         switch (Read-InstallerChoice -Prompt 'Select Host: 1) Codex, 2) Claude Code' -Default '') {
@@ -100,6 +106,16 @@ function Invoke-InstallerCore {
     if ($inspection.Kind -eq 'unsafe') {
         throw "targets cannot be installed: $($inspection.Reason). Existing content is preserved and not taken over; inspect it yourself or choose other directories."
     }
+    if ($null -eq $responseLanguage) {
+        $defaultLanguage = if ($inspection.Kind -eq 'managed') { $inspection.State.response_language } else { 'auto' }
+        $responseLanguage = $defaultLanguage
+        if (-not $cli.NonInteractive) {
+            $answer = Read-Host "Response language [$defaultLanguage]"
+            if ($null -eq $answer) { throw 'installation cancelled' }
+            $normalized = ConvertTo-InstallerResponseLanguage $answer
+            if ($normalized) { $responseLanguage = $normalized }
+        }
+    }
     $previousGlobalDir = ''
     $previousGlobalSha = ''
     if ($inspection.Kind -eq 'managed' -and $null -ne $inspection.State.global_instructions_dir) {
@@ -139,8 +155,16 @@ function Invoke-InstallerCore {
         }
         if (-not (Test-InstallerPathEqual $globalDir $previousGlobalDir)) { $previousGlobalSha = '' }
     }
+    $globalBytes = $null
+    $desiredGlobalSha = ''
+    if ($globalEnabled) {
+        $globalBytes = New-InstallerGlobalBytes -Path $globalSource -ResponseLanguage $responseLanguage
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $desiredGlobalSha = [BitConverter]::ToString($sha.ComputeHash($globalBytes)).Replace('-', '').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+    }
     try {
-        $plan = Get-InstallerGlobalPlan -Source $globalSource -Target $script:InstallerGlobalTarget -Enabled $globalEnabled `
+        $plan = Get-InstallerGlobalPlan -DesiredSha $desiredGlobalSha -Target $script:InstallerGlobalTarget -Enabled $globalEnabled `
             -NonInteractive $cli.NonInteractive -PreviousSha $previousGlobalSha
     } catch {
         throw "Global Instructions target differs, is unsafe, or needs interactive confirmation (use --global-instructions no to skip it): $($_.Exception.Message)"
@@ -148,7 +172,7 @@ function Invoke-InstallerCore {
     $globalAction = $plan.Action
     if ($globalAction -eq 'confirm') {
         Write-Output "Global $globalFilename differs (current SHA-256 $($plan.TargetSha256), new $($plan.SourceSha256))."
-        if ((Read-InstallerChoice -Prompt "Replace Global $globalFilename? (y/n)" -Default 'n') -eq 'y') { $globalAction = 'replace' }
+        if ((Read-InstallerChoice -Prompt "Replace Global ${globalFilename}? (y/n)" -Default 'n') -eq 'y') { $globalAction = 'replace' }
         else { $globalAction = 'skip'; $globalDir = ''; $script:InstallerGlobalTarget = '' }
     }
 
@@ -182,6 +206,11 @@ function Invoke-InstallerCore {
     Write-Output "Skills: $skillsDir\{work,tooling,shared}"
     Write-Output "Host discovery: $hostSkillsDir\{work,tooling}"
     Write-Output "CLI: $installDir\bin\{work,skill}"
+    Write-Output "Response language: $responseLanguage"
+    if (($previousGlobalDir -and -not (Test-InstallerPathEqual $globalDir $previousGlobalDir)) -or
+        ($globalEnabled -and $globalAction -eq 'skip')) {
+        Write-Output 'Previous Global Instructions may remain and affect the Host context.'
+    }
     Write-Output "Global Instructions: $(if ($script:InstallerGlobalTarget) { $script:InstallerGlobalTarget } else { 'disabled' }) ($globalAction)"
     if ($cli.DryRun) { Write-Output 'Dry run: no installation target changed.'; return }
     if (-not $cli.NonInteractive -and (Read-InstallerChoice -Prompt 'Proceed with installation? (y/n)' -Default 'n') -ne 'y') { throw 'installation cancelled' }
@@ -199,11 +228,11 @@ function Invoke-InstallerCore {
         if ($globalDir -ne '') { New-InstallerDirectories -Path $globalDir }
         Add-InstallerTxCreated -Directories $script:InstallerCreatedDirs -Reset
         Invoke-InstallerInject 'prepare'
-        Copy-InstallerPayload -Root $Root -WorkBinary $workBinary -SkillBinary $skillBinary -GlobalSource $globalSource -GlobalAction $globalAction
+        Copy-InstallerPayload -Root $Root -WorkBinary $workBinary -SkillBinary $skillBinary -GlobalBytes $globalBytes -GlobalAction $globalAction
         $entries = Get-InstallerNewManifest -GlobalDir $globalDir -GlobalTarget $script:InstallerGlobalTarget -GlobalSourceSha $plan.SourceSha256
         $statePath = Join-Path $script:InstallerTx 'staged/state'
         Write-InstallerState -Path $statePath -InstallerHost $selectedHost -Version $version -RustVersion $rustVersion `
-            -BaseDir $baseDir -GlobalDir $globalDir -Files $entries
+            -BaseDir $baseDir -GlobalDir $globalDir -ResponseLanguage $responseLanguage -Files $entries
         if (-not (Test-InstallerStateTarget (Read-InstallerState -Path $statePath))) { throw 'prepared install state is invalid' }
         $components = @('work', 'tooling', 'shared', 'bin', 'host-work', 'host-tooling')
         if ($globalAction -in @('install', 'replace')) { $components += 'global' }

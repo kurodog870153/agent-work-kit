@@ -17,14 +17,25 @@ installer_state_clear() {
     installer_state_rust_version=''
     installer_state_base_dir=''
     installer_state_global_dir=''
+    installer_state_response_language=''
     installer_state_files=()
 }
 
 # Decode using the macOS system JavaScript engine; no third-party parser or installed CLI.
 # JSON.parse alone silently accepts repeated keys, so check decoded keys in each object.
 installer_state_decode() {
-    /usr/bin/osascript -l JavaScript - "$1" <<'JXA'
+    /usr/bin/osascript -l JavaScript - "$@" 3<&0 <<'JXA'
 ObjC.import('Foundation');
+function normalizeLanguage(value) {
+    if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
+        throw new Error('invalid response language');
+    }
+    value = value.replace(/^[\u0020\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+|[\u0020\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+$/g, '');
+    if (encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, 'x').length > 256) {
+        throw new Error('response language exceeds 256 UTF-8 bytes');
+    }
+    return /^[aA][uU][tT][oO]$/.test(value) ? 'auto' : value;
+}
 function exactKeys(value, keys) {
     return value !== null && typeof value === 'object' && !Array.isArray(value) &&
         Object.keys(value).length === keys.length &&
@@ -45,11 +56,19 @@ function rejectDuplicates(text) {
     }
 }
 function run(argv) {
+    if (argv[0] === 'language') {
+        var input = $.NSFileHandle.alloc.initWithFileDescriptor(3);
+        var data = input.readDataToEndOfFile;
+        var raw = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding));
+        if (typeof raw !== 'string' || raw[0] !== '.') throw new Error('invalid response language encoding');
+        var language = normalizeLanguage(raw.slice(1));
+        return language + '\t' + JSON.stringify(language);
+    }
     var text = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null));
     if (typeof text !== 'string') throw new Error('invalid state encoding');
     var state = JSON.parse(text);
     rejectDuplicates(text);
-    if (!exactKeys(state, ['host', 'version', 'rust_workspace_version', 'base_dir', 'global_instructions_dir', 'status', 'files']) ||
+    if (!exactKeys(state, ['host', 'version', 'rust_workspace_version', 'base_dir', 'global_instructions_dir', 'response_language', 'status', 'files']) ||
         (state.host !== 'codex' && state.host !== 'claude') || state.status !== 'installed' ||
         !Array.isArray(state.files) || state.files.length === 0) throw new Error('invalid state structure');
     function safeString(value) {
@@ -57,8 +76,9 @@ function run(argv) {
     }
     if (![state.version, state.rust_workspace_version, state.base_dir].every(safeString) ||
         (state.global_instructions_dir !== null && (!safeString(state.global_instructions_dir) || state.global_instructions_dir[0] !== '/'))) throw new Error('invalid state fields');
+    if (!state.response_language || normalizeLanguage(state.response_language) !== state.response_language) throw new Error('invalid state response language');
     var result = [state.host, state.version, state.rust_workspace_version, state.base_dir,
-        state.global_instructions_dir === null ? '-' : state.global_instructions_dir];
+        state.global_instructions_dir === null ? '-' : state.global_instructions_dir, state.response_language];
     state.files.forEach(function (file) {
         if (!exactKeys(file, ['path', 'sha256']) || !safeString(file.path) || !safeString(file.sha256) ||
             !/^[A-Za-z0-9._/-]+$/.test(file.path) || !/^[0-9a-f]{64}$/.test(file.sha256)) throw new Error('invalid file record');
@@ -70,6 +90,11 @@ function run(argv) {
 JXA
 }
 
+installer_state_language() {
+    # A leading UTF-8 BOM in the value is data. Prefix the stream before decoding it.
+    printf '.%s' "$1" | installer_state_decode language
+}
+
 installer_state_read() {
     local file="$1" parsed line index count hash relative seen="|" global_count=0 global_name
     local re_entry='^([0-9a-f]{64})  ([A-Za-z0-9._/-]+)$'
@@ -79,13 +104,13 @@ installer_state_read() {
     parsed="$(installer_state_decode "$file")" || return 1
     while IFS= read -r line; do lines+=("$line"); done <<< "$(printf '%s' "$parsed" | tr '\t' '\n')"
     count=${#lines[@]}
-    (( count >= 7 )) || return 1
+    (( count >= 8 )) || return 1
     installer_version_valid "${lines[1]}" && installer_version_valid "${lines[2]}" || return 1
     installer_derive_install_dir "${lines[3]}" "${lines[0]}" >/dev/null || return 1
     [[ "${lines[4]}" == '-' ]] || installer_path_valid "${lines[4]}" || return 1
     global_name=AGENTS.md
     [[ "${lines[0]}" != claude ]] || global_name=CLAUDE.md
-    for ((index=5; index<count; index++)); do
+    for ((index=6; index<count; index++)); do
         [[ "${lines[index]}" =~ $re_entry ]] || return 1
         hash="${BASH_REMATCH[1]}"; relative="${BASH_REMATCH[2]}"
         installer_relative_valid "$relative" || return 1
@@ -106,13 +131,14 @@ installer_state_read() {
     installer_state_rust_version="${lines[2]}"
     installer_state_base_dir="${lines[3]}"
     if [[ "${lines[4]}" != '-' ]]; then installer_state_global_dir="${lines[4]}"; fi
+    installer_state_response_language="${lines[5]}"
     installer_state_files=("${entries[@]}")
 }
 
-# installer_state_write FILE HOST VERSION RUST_VERSION BASE_DIR GLOBAL_DIR_OR_EMPTY ENTRY...
+# installer_state_write FILE HOST VERSION RUST_VERSION BASE_DIR GLOBAL_DIR_OR_EMPTY LANGUAGE_JSON ENTRY...
 installer_state_write() {
-    local file="$1" host="$2" version="$3" rust="$4" base="$5" global="$6" entry sorted index=0 total
-    shift 6
+    local file="$1" host="$2" version="$3" rust="$4" base="$5" global="$6" language_json="$7" entry sorted index=0 total
+    shift 7
     total=$#
     (( total > 0 )) || return 1
     sorted="$(printf '%s\n' "$@" | LC_ALL=C sort -k2,2)" || return 1
@@ -121,6 +147,7 @@ installer_state_write() {
         printf '  "base_dir": "%s",\n' "$base"
         if [[ -n "$global" ]]; then printf '  "global_instructions_dir": "%s",\n' "$global"
         else printf '  "global_instructions_dir": null,\n'; fi
+        printf '  "response_language": %s,\n' "$language_json"
         printf '  "status": "installed",\n  "files": [\n'
         while IFS= read -r entry; do
             index=$((index + 1))

@@ -8,6 +8,7 @@ Usage: install-agent-work-kit-from-{source,package}.command [options]
   --base-dir <directory>  Base for .agents/agent-work-kit or .claude/agent-work-kit (default: user home)
   --instructions-dir <directory>
   --global-instructions yes|no
+  --response-language <language>
   --non-interactive
   --dry-run
   --verbose
@@ -40,6 +41,7 @@ installer_cli_option_exists() {
 installer_cli_parse() {
     installer_cli_action=install
     installer_cli_host=''
+    installer_cli_response_language=''
     installer_cli_global_instructions=''
     installer_cli_base_dir=''
     installer_cli_instructions_dir=''
@@ -63,7 +65,7 @@ installer_cli_parse() {
                     --verbose) installer_cli_verbose=1 ;;
                 esac
                 ;;
-            --host|--base-dir|--instructions-dir|--global-instructions)
+            --host|--base-dir|--instructions-dir|--global-instructions|--response-language)
                 [[ "$seen" != *",$flag,"* ]] || { installer_cli_error "duplicate option $flag"; return 2; }
                 seen+="$flag,"
                 (( $# )) || { installer_cli_error "missing value for $flag"; return 2; }
@@ -74,6 +76,7 @@ installer_cli_parse() {
                     --host)
                         [[ "$value" == codex || "$value" == claude ]] || { installer_cli_error 'invalid Host'; return 2; }
                         installer_cli_host="$value" ;;
+                    --response-language) installer_cli_response_language="$value" ;;
                     --base-dir) installer_cli_base_dir="$value" ;;
                     --instructions-dir) installer_cli_instructions_dir="$value" ;;
                     --global-instructions)

@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
 
+installer_render_global() {
+    local source="$1" language="$2" line literal count=0
+    local marker='{{RESPONSE_LANGUAGE}}'
+    [[ -f "$source" && ! -L "$source" ]] || return 1
+    # Escape ASCII punctuation so the preference stays a literal Markdown paragraph.
+    literal="$(printf '%s\n' "$language" | LC_ALL=C sed 's/[[:punct:]]/\\&/g')" || return 1
+    while IFS= read -r line; do
+        if [[ "$line" == "$marker" ]]; then
+            count=$((count + 1))
+            printf '%s\n' "$literal" || return 1
+        elif [[ "$line" == *"$marker"* ]]; then
+            return 1
+        else
+            printf '%s\n' "$line" || return 1
+        fi
+    done < "$source"
+    [[ -z "$line" && "$count" == 1 ]]
+}
+
 installer_release_field() {
     local lines
     lines="$(sed -n "s/^  \"$2\": \"\([^\"]*\)\",\{0,1\}\$/\1/p" "$1")" || return 1
@@ -54,7 +73,7 @@ installer_stage_payload() {
     cp -- "$installer_skill_binary" "$installer_tx/staged/bin/skill" || return 1
     chmod 755 "$installer_tx/staged/bin/work" "$installer_tx/staged/bin/skill" || return 1
     if [[ "$installer_global_action" == install || "$installer_global_action" == replace ]]; then
-        cp -- "$installer_global_source" "$installer_tx/staged/global" || return 1
+        printf '%s' "$installer_global_bytes" > "$installer_tx/staged/global" || return 1
     fi
 }
 

@@ -73,6 +73,17 @@ function Test-InstallerManifestMatches {
 }
 
 # Validate the narrow JSON grammar before ConvertFrom-Json (which can collapse duplicate keys).
+function ConvertTo-InstallerResponseLanguage {
+    param([string] $Value)
+    if ($Value -match '[\x00-\x1f\x7f-\x9f\u2028\u2029]') { throw 'invalid response language' }
+    $normalized = [regex]::Replace($Value, '\A[\x20\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+|[\x20\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+\z', '')
+    if ([Text.UTF8Encoding]::new($false, $true).GetByteCount($normalized) -gt 256) {
+        throw 'response language exceeds 256 UTF-8 bytes'
+    }
+    if ($normalized -cmatch '\A[aA][uU][tT][oO]\z') { return 'auto' }
+    return $normalized
+}
+
 # String tokens implement JSON escaping; the grammar allows only the root and file record shapes.
 function Test-InstallerStateJson {
     param([string] $Text)
@@ -86,13 +97,26 @@ function Test-InstallerStateJson {
     if (-not [regex]::IsMatch($Text, $grammar, [Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(5))) { return $false }
     $depth = 0; $rootNames = @(); $recordNames = @()
     foreach ($token in [regex]::Matches($Text, "$str|[{}]")) {
+        # Validate escaped surrogate pairs before the JSON reader can replace unpaired units.
+        $escapes = [regex]::Matches($token.Value, '\\(?:u([0-9a-fA-F]{4})|.)')
+        for ($i = 0; $i -lt $escapes.Count; $i++) {
+            $escape = $escapes[$i]
+            if (-not $escape.Groups[1].Success) { continue }
+            $code = [Convert]::ToInt32($escape.Groups[1].Value, 16)
+            if ($code -ge 0xD800 -and $code -le 0xDBFF) {
+                if ($i + 1 -ge $escapes.Count) { return $false }
+                $next = $escapes[$i + 1]
+                if ($next.Index -ne $escape.Index + $escape.Length -or $next.Value -cnotmatch '\A\\u[dD][c-fC-F][0-9a-fA-F]{2}\z') { return $false }
+                $i++
+            } elseif ($code -ge 0xDC00 -and $code -le 0xDFFF) { return $false }
+        }
         if ($token.Value -ceq '{') { $depth++; $recordNames = @(); continue }
         if ($token.Value -ceq '}') { $depth--; continue }
         if ($Text.Substring($token.Index + $token.Length) -notmatch '^[ \t\r\n]*:') { continue }
         # Decode escape sequences in keys before checking duplicates.
         $key = (ConvertFrom-Json -InputObject ('{"key":' + $token.Value + '}') -ErrorAction Stop).key
         if ($depth -eq 1) {
-            if ($key -cnotin @('files','global_instructions_dir','host','base_dir','rust_workspace_version','status','version') -or $rootNames -ccontains $key) { return $false }
+            if ($key -cnotin @('files','global_instructions_dir','response_language','host','base_dir','rust_workspace_version','status','version') -or $rootNames -ccontains $key) { return $false }
             $rootNames += $key
         } else {
             if ($key -cnotin @('path','sha256') -or $recordNames -ccontains $key) { return $false }
@@ -108,16 +132,20 @@ function Read-InstallerState {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
     if (Test-InstallerReparse (Get-Item -LiteralPath $Path -Force)) { return $null }
     try {
-        $text = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true))
+        $text = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($Path))
         if (-not (Test-InstallerStateJson $text)) { return $null }
         $value = ConvertFrom-Json -InputObject $text -ErrorAction Stop
     } catch { return $null }
-    $keys = @('files','global_instructions_dir','host','base_dir','rust_workspace_version','status','version')
+    $keys = @('files','global_instructions_dir','response_language','host','base_dir','rust_workspace_version','status','version')
     if ($value -isnot [pscustomobject] -or @($value.PSObject.Properties).Count -ne $keys.Count) { return $null }
     foreach ($key in $keys) { if ($value.PSObject.Properties.Name -cnotcontains $key) { return $null } }
     if ($value.host -isnot [string] -or $value.host -cnotin @('codex', 'claude') -or
         $value.status -isnot [string] -or $value.status -cne 'installed' -or
         -not (Test-InstallerVersion $value.version) -or -not (Test-InstallerVersion $value.rust_workspace_version)) { return $null }
+    if ($value.response_language -isnot [string] -or $value.response_language.Length -eq 0) { return $null }
+    try {
+        if (-not [string]::Equals((ConvertTo-InstallerResponseLanguage $value.response_language), $value.response_language, [StringComparison]::Ordinal)) { return $null }
+    } catch { return $null }
     if ($value.base_dir -isnot [string]) { return $null }
     try { $null = Get-InstallerDerivedInstallDir $value.base_dir $value.host } catch { return $null }
     if ($null -ne $value.global_instructions_dir -and
@@ -152,7 +180,10 @@ function ConvertTo-InstallerManifestLines {
 
 function Write-InstallerState {
     param([string] $Path, [string] $InstallerHost, [string] $Version, [string] $RustVersion, [string] $BaseDir,
-        [AllowNull()][string] $GlobalDir, [string[]] $Files)
+        [AllowNull()][string] $GlobalDir, [string] $ResponseLanguage, [string[]] $Files)
+    if (!$ResponseLanguage -or -not [string]::Equals((ConvertTo-InstallerResponseLanguage $ResponseLanguage), $ResponseLanguage, [StringComparison]::Ordinal)) {
+        throw 'invalid state response language'
+    }
     # Windows PowerShell 5.1 ConvertTo-Json indents differently from macOS.
     # Use its JSON string escaping, but write the fixed two-space layout explicitly.
     $lines = [System.Collections.Generic.List[string]]::new()
@@ -163,6 +194,7 @@ function Write-InstallerState {
     $lines.Add('  "base_dir": ' + (ConvertTo-Json -InputObject $BaseDir -Compress) + ',')
     $globalJson = if ([string]::IsNullOrEmpty($GlobalDir)) { 'null' } else { ConvertTo-Json -InputObject $GlobalDir -Compress }
     $lines.Add('  "global_instructions_dir": ' + $globalJson + ',')
+    $lines.Add('  "response_language": ' + (ConvertTo-Json -InputObject $ResponseLanguage -Compress) + ',')
     $lines.Add('  "status": "installed",')
     $lines.Add('  "files": [')
     [string[]] $sorted = @(foreach ($entry in $Files) { $entry.Substring(66) + '  ' + $entry.Substring(0, 64) })

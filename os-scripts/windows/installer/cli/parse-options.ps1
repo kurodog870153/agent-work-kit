@@ -14,6 +14,7 @@ Usage: install-agent-work-kit-from-{source,package}.bat [options]
   --base-dir <directory>  Base for .agents/agent-work-kit or .claude/agent-work-kit (default: user home)
   --instructions-dir <directory>
   --global-instructions yes|no
+  --response-language <language>
   --non-interactive
   --dry-run
   --verbose
@@ -41,6 +42,7 @@ function Parse-InstallerCli {
         InstallerHost = $null
         GlobalInstructions = $null
         BaseDir = $null
+        ResponseLanguage = $null
         InstructionsDir = $null
         NonInteractive = $false
         DryRun = $false
@@ -60,13 +62,13 @@ function Parse-InstallerCli {
             '--non-interactive' { $result.NonInteractive = $true }
             '--dry-run' { $result.DryRun = $true }
             '--verbose' { $result.Verbose = $true }
-            { $_ -in @('--host', '--base-dir', '--instructions-dir', '--global-instructions') } {
+            { $_ -in @('--host', '--base-dir', '--instructions-dir', '--global-instructions', '--response-language') } {
                 $index++
                 if ($index -ge $Tokens.Count -or [string]::IsNullOrEmpty($Tokens[$index]) -or $Tokens[$index].StartsWith('--')) {
                     throw (New-InstallerCliError "Missing value for $flag")
                 }
                 $value = $Tokens[$index]
-                if ($value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
+                if ($flag -cne '--response-language' -and $value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
                     $value = $value.Substring(1, $value.Length - 2)
                 }
                 switch -CaseSensitive ($flag) {
@@ -78,6 +80,7 @@ function Parse-InstallerCli {
                         if ($value -cnotin @('yes', 'no')) { throw (New-InstallerCliError 'Invalid Global Instructions choice') }
                         $result.GlobalInstructions = $value -ceq 'yes'
                     }
+                    '--response-language' { $result.ResponseLanguage = $value }
                     '--base-dir' { $result.BaseDir = $value }
                     '--instructions-dir' { $result.InstructionsDir = $value }
                 }

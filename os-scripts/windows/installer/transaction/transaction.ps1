@@ -64,7 +64,7 @@ function Start-InstallerTx {
     $tx = $script:InstallerTx
     New-Item -ItemType Directory -Path $tx -ErrorAction Stop | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $tx 'staged'), (Join-Path $tx 'backup') -ErrorAction Stop | Out-Null
-    [IO.File]::WriteAllText((Join-Path $tx 'format'), 'base-directory-v1', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $tx 'format'), 'base-directory-v2', [Text.UTF8Encoding]::new($false))
     Add-InstallerTxCreated -Directories $script:InstallerCreatedDirs -Reset
 }
 
@@ -185,7 +185,7 @@ function Read-InstallerTxPlan {
     if (-not (Test-Path -LiteralPath $tx -PathType Container) -or (Test-InstallerReparse (Get-Item -LiteralPath $tx -Force))) { throw 'unsafe installation transaction' }
     $format = Join-Path $tx 'format'
     if (-not (Test-Path -LiteralPath $format -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $format -Force)) -or
-        [IO.File]::ReadAllText($format) -cne 'base-directory-v1') { throw 'unsafe or unsupported installation transaction' }
+        [IO.File]::ReadAllText($format) -cne 'base-directory-v2') { throw 'unsafe or unsupported installation transaction' }
     foreach ($item in @(Get-ChildItem -LiteralPath $tx -Force)) {
         if (Test-InstallerReparse $item) { throw 'unsafe installation transaction' }
         $valid = switch -CaseSensitive ($item.Name) {
@@ -252,8 +252,23 @@ function Undo-InstallerTx {
 function Complete-InstallerTx {
     $plan = Read-InstallerTxPlan
     if ($null -eq $plan) { throw 'committed installation transaction has no plan' }
-    if (Test-InstallerExists (Join-Path $script:InstallerTx 'staged/state')) { Invoke-InstallerTxApply -Name 'state' }
-    $state = Read-InstallerState -Path (Join-Path $script:InstallerInstallDir 'install-state.json')
+    $published = Join-Path $script:InstallerInstallDir 'install-state.json'
+    $staged = Join-Path $script:InstallerTx 'staged/state'
+    $hasStaged = Test-InstallerExists $staged
+    $state = Read-InstallerState -Path $(if ($hasStaged) { $staged } else { $published })
+    if (-not (Test-InstallerStateTarget $state)) { throw 'invalid transaction state' }
+    if ($null -ne $state.global_instructions_dir) {
+        $name = if ($state.host -ceq 'claude') { 'CLAUDE.md' } else { 'AGENTS.md' }
+        $target = Join-Path $state.global_instructions_dir $name
+        $entry = $state.files | Where-Object { $_.path -ceq "global/$name" }
+        if (-not (Test-InstallerDirectoryPathSafe $state.global_instructions_dir) -or
+            -not (Test-Path -LiteralPath $target -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $target -Force)) -or
+            (Get-InstallerFileSha256 -Path $target) -cne $entry.sha256) {
+            throw 'committed Global Instructions differ from the transaction State'
+        }
+    }
+    if ($hasStaged) { Invoke-InstallerTxApply -Name 'state' }
+    $state = Read-InstallerState -Path $published
     if (-not (Test-InstallerStateTarget $state) -or -not (Test-InstallerManifestMatches -InstallDir $script:InstallerInstallDir -Entries @(ConvertTo-InstallerManifestLines -Files $state.files))) { throw 'published installation is invalid' }
     try { Remove-InstallerTx } catch { [Console]::Error.WriteLine("Warning: installation transaction awaits cleanup: $($script:InstallerTx)") }
 }

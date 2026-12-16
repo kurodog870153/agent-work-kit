@@ -55,4 +55,12 @@ Assert-Invalid 'Duplicate option --verbose' @('--verbose', '--verbose')
 
 Assert-Invalid 'Conflicting actions' @('--help', '--dry-run')
 
+$language = '"' + $unicodeDirectory + '\name"'
+$parsed = Parse-InstallerCli -Tokens @('--response-language', $language)
+Assert-True ($parsed.ResponseLanguage -ceq $language) 'response language token boundary'
+Assert-True ((Get-InstallerCliUsage).Contains('--response-language <language>')) 'response language help'
+Assert-Invalid 'Missing value for --response-language' @('--response-language', '--dry-run')
+Assert-Invalid 'Missing value for --response-language' @('--response-language', '')
+Assert-Invalid 'Duplicate option --response-language' @('--response-language', 'auto', '--response-language', 'English')
+
 Write-Output '[PASS] Installer CLI parser'

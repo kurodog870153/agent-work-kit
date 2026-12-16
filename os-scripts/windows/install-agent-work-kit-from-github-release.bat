@@ -14,6 +14,7 @@ goto installer_entry_scan
 if defined installer_entry_help (
     echo Usage: install-agent-work-kit-from-github-release.bat [installer options]
     echo Downloads the fixed Windows x64 Release, verifies SHA-256, then runs its Package installer.
+    echo Use --response-language ^<language^> to set the response language.
     set "result=0"
     goto installer_entry_finish
 )
@@ -57,8 +58,17 @@ $cli = @()
 if ($args.Count -gt 2) { $cli = [string[]] $args[2..($args.Count - 1)] }
 $releaseTag = '__AGENT_WORK_KIT_RELEASE_TAG__'
 $selectedHost = $null
+$nonInteractive = $false
+$verbose = $false
 for ($index = 0; $index -lt $cli.Count; $index++) {
-    if ($cli[$index] -cne '--host') { continue }
+    $flag = $cli[$index]
+    if ($flag -ceq '--non-interactive') { $nonInteractive = $true }
+    if ($flag -ceq '--verbose') { $verbose = $true }
+    if ($flag -cin @('--base-dir', '--instructions-dir', '--global-instructions', '--response-language')) {
+        if ($index + 1 -lt $cli.Count -and -not $cli[$index + 1].StartsWith('--')) { $index++ }
+        continue
+    }
+    if ($flag -cne '--host') { continue }
     if ($null -ne $selectedHost -or $index + 1 -ge $cli.Count -or $cli[$index + 1] -cnotin @('codex', 'claude')) {
         [Console]::Error.WriteLine('Error: invalid --host.')
         exit 2
@@ -67,7 +77,7 @@ for ($index = 0; $index -lt $cli.Count; $index++) {
     $index++
 }
 if ($null -eq $selectedHost) {
-    if ($cli -contains '--non-interactive') {
+    if ($nonInteractive) {
         [Console]::Error.WriteLine('Error: --host is required in non-interactive mode.')
         exit 2
     }
@@ -122,7 +132,7 @@ function Clear-ReleaseStaleScratch {
                 }
             }
             Remove-Item -LiteralPath $folder.FullName -Force -ErrorAction Stop
-            if ($cli -contains '--verbose') { Write-Output 'Downloader: removed unused temporary directory' }
+            if ($verbose) { Write-Output 'Downloader: removed unused temporary directory' }
         } catch { Write-Warning "Downloader temporary directory awaits cleanup: $($folder.FullName). $_" }
     }
 }

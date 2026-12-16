@@ -11,13 +11,14 @@ open Identity Entry
 -- os-scripts/{mac,windows}/installer/{state,target,install/resources}; E2E verification and
 -- host_simulation/installed_entry.py. This is a semantic view after native
 -- strict JSON/path/type checks, not another parser/schema. readFacts covers
--- the seven root keys, file record keys, decoded duplicate keys, absolute
+-- the eight root keys, normalized response language, file keys, decoded duplicates, absolute
 -- normalized base, version/status, legal paths/hash and Global consistency.
 -- Pretty JSON/UTF-8/LF and physical equality stay native test responsibilities.
 structure Record where
   installation : Installation
   versions : Versions
   globalEnabled : Bool
+  responseLanguage : String
   files : List File
   deriving DecidableEq, Repr
 
@@ -25,6 +26,7 @@ structure Observation where
   target : Installation
   versions : Versions
   actual : List File
+  globalLanguage : Option String
   readFacts : Bool
   physicalSafe : Bool
   entryPathsMatch : Bool
@@ -48,6 +50,7 @@ structure Consistent (r : Record) (o : Observation) (component : Nat → Compone
   unique : (r.files.map File.path).Nodup
   actual : r.files.Perm o.actual
   participants : complete r.globalEnabled component r.files
+  language : o.globalLanguage = if r.globalEnabled then some r.responseLanguage else none
 
 def valid (r : Record) (o : Observation) (component : Nat → Component) : Prop :=
   Consistent r o component ∧ o.pendingTransaction = false
@@ -133,10 +136,10 @@ theorem manifest_enumeration_order_is_irrelevant (r : Record) (o : Observation)
   constructor
   · intro ⟨v, clear⟩
     exact ⟨⟨v.reader, v.physical, v.entries, v.identity, v.versions, v.unique,
-      v.actual.trans h.symm, v.participants⟩, clear⟩
+      v.actual.trans h.symm, v.participants, v.language⟩, clear⟩
   · intro ⟨v, clear⟩
     exact ⟨⟨v.reader, v.physical, v.entries, v.identity, v.versions, v.unique,
-      v.actual.trans h, v.participants⟩, clear⟩
+      v.actual.trans h, v.participants, v.language⟩, clear⟩
 
 -- One optional authority, not independent per-component states.
 def replace (_authority : Option Record) (next : Record) : Option Record := some next
@@ -149,16 +152,42 @@ def witnessComponent (n : Nat) : Component :=
   | 0 => .work | 1 => .tooling | 2 => .shared | 3 => .workCli
   | 4 => .skillCli | 5 => .hostWork | _ => .hostTooling
 
-def witnessRecord : Record := ⟨⟨1, .codex⟩, ⟨2, 3⟩, false,
+def witnessRecord : Record := ⟨⟨1, .codex⟩, ⟨2, 3⟩, false, "auto",
   [⟨0, 10⟩, ⟨1, 11⟩, ⟨2, 12⟩, ⟨3, 13⟩, ⟨4, 14⟩, ⟨5, 15⟩, ⟨6, 16⟩]⟩
 
 def witnessObservation : Observation :=
-  ⟨witnessRecord.installation, witnessRecord.versions, witnessRecord.files,
+  ⟨witnessRecord.installation, witnessRecord.versions, witnessRecord.files, none,
     true, true, true, false⟩
 
 theorem valid_state_with_distinct_versions_is_reachable :
     valid witnessRecord witnessObservation witnessComponent := by
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, .refl _, ?_⟩, rfl⟩ <;>
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, .refl _, ?_, rfl⟩, rfl⟩ <;>
     simp [witnessRecord, complete, required, witnessComponent]
+
+theorem mismatched_global_language_rejects (r : Record) (o : Observation)
+    (c : Nat → Component) (enabled : r.globalEnabled = true)
+    (mismatch : o.globalLanguage ≠ some r.responseLanguage) : inspect r o c = none := by
+  apply state_existence_does_not_establish_validity
+  intro h
+  exact mismatch (by simpa [enabled] using h.1.language)
+
+def globalWitnessComponent (n : Nat) : Component :=
+  if n = 7 then .global else witnessComponent n
+
+def globalWitnessRecord : Record :=
+  { witnessRecord with
+    globalEnabled := true
+    responseLanguage := "Japanese"
+    files := witnessRecord.files ++ [⟨7, 17⟩] }
+
+def globalWitnessObservation : Observation :=
+  { witnessObservation with
+    actual := witnessObservation.actual ++ [⟨7, 17⟩]
+    globalLanguage := some "Japanese" }
+
+theorem enabled_global_with_matching_language_is_reachable :
+    valid globalWitnessRecord globalWitnessObservation globalWitnessComponent := by
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, .refl _, ?_, rfl⟩, rfl⟩ <;>
+    simp [globalWitnessRecord, witnessRecord, complete, required, globalWitnessComponent, witnessComponent]
 
 end AgentWorkKit.Installer.State

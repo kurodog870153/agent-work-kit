@@ -51,7 +51,7 @@ installer_tx_remove() {
 installer_tx_begin() {
     local entry
     mkdir -- "$installer_tx" && mkdir -- "$installer_tx/staged" "$installer_tx/backup" || return 1
-    printf 'base-directory-v1\n' > "$installer_tx/format" || return 1
+    printf 'base-directory-v2\n' > "$installer_tx/format" || return 1
     : > "$installer_tx/created" || return 1
     for entry in "${installer_created_dirs[@]+"${installer_created_dirs[@]}"}"; do printf '%s\n' "$entry" >> "$installer_tx/created"; done
 }
@@ -155,7 +155,7 @@ installer_tx_load_plan() {
     installer_tx_names=(); installer_tx_had=(); installer_tx_finals=()
     [[ -d "$installer_tx" && ! -L "$installer_tx" ]] || return 1
     [[ -f "$installer_tx/format" && ! -L "$installer_tx/format" &&
-       "$(cat "$installer_tx/format")" == base-directory-v1 ]] || return 1
+       "$(cat "$installer_tx/format")" == base-directory-v2 ]] || return 1
     for entry in "$installer_tx"/* "$installer_tx"/.[!.]*; do
         [[ -e "$entry" || -L "$entry" ]] || continue
         case "${entry##*/}" in
@@ -223,6 +223,19 @@ installer_tx_finish() {
     local index status
     installer_tx_load_plan; status=$?
     (( status == 0 )) || { installer_fail "unsafe installation transaction; preserved for review: $installer_tx"; return 1; }
+    # The plan loader has read the staged or already published State.
+    if [[ -n "$installer_state_global_dir" ]]; then
+        local entry target name=AGENTS.md
+        [[ "$installer_state_host" != claude ]] || name=CLAUDE.md
+        target="$installer_state_global_dir/$name"
+        installer_directory_path_safe "$installer_state_global_dir" &&
+            [[ -f "$target" && ! -L "$target" ]] ||
+            { installer_fail 'committed Global Instructions are missing or unsafe'; return 1; }
+        for entry in "${installer_state_files[@]}"; do
+            [[ "$entry" != *"  global/$name" ]] || [[ "$(installer_sha256 "$target")" == "${entry%%  *}" ]] ||
+                { installer_fail 'committed Global Instructions differ from the transaction State'; return 1; }
+        done
+    fi
     if [[ -e "$installer_tx/staged/state" ]]; then installer_tx_apply_component state || return 1; fi
     installer_state_read "$installer_install_dir/install-state.json" || { installer_fail 'published install state is invalid'; return 1; }
     installer_state_matches_target || return 1

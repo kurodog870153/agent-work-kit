@@ -4,6 +4,7 @@ import hashlib
 import json
 import subprocess
 import re
+import string
 from pathlib import Path
 
 from host_simulation.cli import typed_value
@@ -27,12 +28,26 @@ def assert_no_target(result, home, target):
         raise AssertionError(f"rejected package changed the target: {result!r}")
 
 
-def assert_installation(layout, info, global_instructions):
+def assert_rendered_global(template, installed, response_language):
+    marker = b"{{RESPONSE_LANGUAGE}}"
+    data = template.splitlines(keepends=True)
+    indices = [i for i, line in enumerate(data) if line.rstrip(b"\r\n") == marker]
+    if len(indices) != 1:
+        raise AssertionError("expected one Global template data line")
+    index = indices[0]
+    literal = "".join("\\" + char if char in string.punctuation else char for char in response_language)
+    data[index] = literal.encode("utf-8") + data[index][len(marker):]
+    if installed != b"".join(data):
+        raise AssertionError("installed Global Instructions differ from expected rendering")
+
+
+def assert_installation(layout, info, global_instructions, response_language="auto", retained_global=None):
     """Exact State, resource set, physical discovery entries and runnable binaries."""
     raw_state = layout.state.read_bytes().decode("utf-8")
     state = json.loads(raw_state)
     if (set(state) != set(STATE_KEYS) or state["host"] != layout.host or state["version"] != info["version"] or
             state["rust_workspace_version"] != info["rust_workspace_version"] or state["status"] != "installed" or
+            state["response_language"] != response_language or
             Path(state["base_dir"]) != layout.base_dir or
             state["global_instructions_dir"] != (str(layout.global_dir) if global_instructions else None)):
         raise AssertionError(f"unexpected installation state: {state!r}")
@@ -76,7 +91,10 @@ def assert_installation(layout, info, global_instructions):
         subprocess.run([str(binary), "--help"], check=True, capture_output=True, timeout=30)
     if any(layout.install.glob(".agent-work-kit-txn*")):
         raise AssertionError("a successful installation retained its transaction")
-    if global_instructions != layout.global_file.is_file():
+    if retained_global is not None:
+        if global_instructions or layout.global_file.read_bytes() != retained_global:
+            raise AssertionError("unmanaged Global Instructions changed")
+    elif global_instructions != layout.global_file.is_file():
         raise AssertionError("Global Instructions presence does not match the selection")
     return entries
 

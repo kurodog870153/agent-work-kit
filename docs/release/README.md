@@ -129,6 +129,7 @@ macOS Terminal：
 6. `--non-interactive`：不讀取互動輸入；需要確認時會拒絕安裝並保留原目標。
 7. `--dry-run`：列出預計動作，不修改正式安裝目標。
 8. `--verbose`：顯示較詳細的診斷資訊。
+9. `--response-language <language>` 設定回覆語言偏好。語言名稱含空白時須加引號。
 
 ### 3.5 安裝時的確認
 
@@ -136,19 +137,37 @@ macOS Terminal：
 
 1. 目標目錄不存在或為空時，視為首次安裝；沒有 `install-state.json` 是正常情況。
 2. 目標已有內容，但 `install-state.json` 缺少、損毀或不符合目前規格時，安裝器保留原內容並拒絕接管；本安裝器不解析舊版安裝，也不提供升級、遷移或專用清理。
-3. 已選擇安裝 Global Instructions，且目標檔案內容與 ZIP 中的版本不同時，安裝器會顯示差異並詢問是否取代。拒絕取代時保留原檔案。
+3. 啟用 Global Instructions 時，若目標已有不同內容且無法確認由同組安裝管理，安裝器會在互動模式詢問是否取代。拒絕取代時保留原檔案。
 4. 使用 `--non-interactive` 時，安裝器不會詢問；遇到 Global Instructions 差異等必須確認的情況，會拒絕安裝並保留原目標。
 
 ### 3.6 安裝狀態與重新安裝
 
-安裝器在 `<install_dir>/install-state.json` 管理唯一的正式安裝狀態，以 `base_dir` 記錄正規化的絕對基底路徑，由它與 `host` 推導實體安裝根目錄 `install_dir` 及 Skill／CLI 位置；探索目錄由同一個基底目錄與 Host 推導，不另記錄 `host_skills_dir`。`files` Manifest 為包含 `path` 與 `sha256` 的物件陣列，以 Pretty JSON 保存；其中 `host-skills/work/SKILL.md`、`host-skills/tooling/SKILL.md` 記錄生成入口的 SHA-256。舊版使用 `install_dir` 欄位或字串陣列 Manifest 的 State 不相容。不需要手動建立或修改。
+#### 狀態檔與 Skill 入口
+
+安裝器管理每組安裝的 `install-state.json`。請讓安裝器建立與更新此檔案。未指定 `--base-dir` 時，以使用者 Home 為基底。
 
 | Host | 預設狀態檔位置 |
 | --- | --- |
 | Codex | `~/.agents/agent-work-kit/install-state.json` |
 | Claude Code | `~/.claude/agent-work-kit/install-state.json` |
 
-預設以使用者 Home 為基底，推導出上表的實體安裝根目錄。使用 `--base-dir <path>` 自訂後，重新安裝必須再提供**相同的基底目錄**；不反向搜尋或自動遷移。Codex 實體入口為 `<base_dir>/.agents/skills/{work,tooling}/SKILL.md`，Claude Code 為 `<base_dir>/.claude/skills/{work,tooling}/SKILL.md`。自訂基底的入口留在該目錄內，使用者 Home 的 Skill 入口不受影響。安裝器不調整 Host 的探索設定，也不建立 Shared 入口。原始碼及 ZIP 保留模板，正式 Runtime 不安裝模板副本。重新安裝先驗證 State、Manifest 與實體入口，成功後更新入口；缺失、被修改、未知內容或非法連結均安全拒絕，不自行修復。重新安裝時沿用同一 Host 的有效 Global Instructions 設定，也可用 `--global-instructions yes|no` 指定；首次安裝預設啟用。狀態檔存在不代表安裝有效，還須驗證所有受管理資源。
+自訂基底時，Skill 入口位於該基底下，原本的 Home 入口保留。Codex 使用 `<base_dir>/.agents/skills/{work,tooling}/SKILL.md`，Claude Code 使用 `<base_dir>/.claude/skills/{work,tooling}/SKILL.md`。Host 沿用原有探索設定，Shared 由 Work 與 Tooling 共用。
+
+#### 重新安裝
+
+1. 使用原本的 Host。若曾指定 `--base-dir <path>`，請再次提供**相同的基底目錄**。
+2. 安裝器會驗證狀態檔、受管理檔案與 Skill 入口。發現缺失、修改、未知內容或不安全連結時，安裝器會停止並保留現有內容。舊版安裝狀態與舊版未完成交易的處理方式見 [安全警告與錯誤處理](#37-安全警告與錯誤處理)。
+
+#### 語言與 Global Instructions
+
+| 設定 | 首次安裝 | 重新安裝 |
+| --- | --- | --- |
+| 回覆語言 | 預設 `auto`，由 Host 判斷 | 沿用同組有效安裝的偏好 |
+| Global Instructions | 預設啟用 | 沿用同組有效安裝的設定 |
+
+1. Source、Package 和 Downloader 都支援 `--response-language <language>`，例如 `--response-language "繁體中文"`。明確指定時優先使用該值。互動模式可修改，留空接受預設。Dry Run 會顯示所選語言。
+2. Work、Tooling 與已啟用的 Global Instructions 共用同組安裝的語言偏好。實際回覆語言由 Host 依適用規範判斷。
+3. 使用 `--global-instructions yes|no` 可指定是否啟用。停用、拒絕取代或改位置時會保留舊文件。舊文件及 Host 已載入的指令仍可能影響回覆。
 
 ### 3.7 安全警告與錯誤處理
 

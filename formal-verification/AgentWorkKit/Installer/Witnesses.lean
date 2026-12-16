@@ -44,7 +44,7 @@ theorem fully_applied_observation_is_consistent (old : Snapshot) (a : Option Sta
     State.Consistent State.witnessRecord
       (observe (applyParts desired {initial old a with phase := .prepared, journal := true}
         (required false)).actual) State.witnessComponent := by
-  refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_⟩ <;>
+  refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, rfl⟩ <;>
     simp [State.witnessRecord, State.witnessObservation, State.complete, State.witnessComponent,
       required, observe, applyParts, desired]
 

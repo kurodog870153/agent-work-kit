@@ -65,7 +65,22 @@ flowchart TD
 | 交易管理 | 統籌使用者層級互斥、交易生命週期、整體提交及失敗處理。 |
 | 狀態管理 | 統一驗證、管理正式安裝狀態及必要的交易暫存資訊。 |
 
-Global Instructions 未啟用時，不參與其目標檢查或安裝交易；啟用時，取代既有內容須符合使用者授權。預覽安裝不得修改正式安裝目標。不得刪除或覆蓋無法確認歸屬或與本次安裝無關的資料。Shared 為本套件管理的共用資源，不得因同名目錄即認定其所有權；來源或目標含未知內容、來源邊界不明或與其他 Skill／套件衝突時，依安全預檢拒絕不安全的接管。
+### 3.1 回覆語言
+
+1. Source、Package 與 Downloader 共用 `--response-language <language>`。Installer 是同組有效安裝語言偏好的唯一寫入者。
+2. 明確指定的值優先。省略時，首次安裝預設為 `auto`，重裝沿用同組有效安裝的偏好。互動模式可修改偏好，留空即可接受預設。
+3. 語言值須為合法 Unicode，去除外側空白後以 UTF-8 計 1 至 256 Bytes。`auto` 接受 ASCII 大小寫變體，正式值一律使用小寫。非法編碼、控制字元、Unicode 行段分隔字元及明確指定的空白值均須拒絕。
+
+### 3.2 Global Instructions
+
+1. 未啟用時，略過 Global Instructions 的目標檢查與交易。啟用時，取代既有內容須符合使用者授權。
+2. 已啟用的 Global Instructions 須使用同組有效安裝的語言偏好。發布套件與已安裝文件須分別通過完整性驗證，交易完成時受管理文件須與 State 一致。
+3. 停用、拒絕取代或改位置時保留舊文件，並在已知留存情境提示。
+
+### 3.3 目標保護
+
+1. 預覽安裝不得修改正式安裝目標。不得刪除或覆蓋無法確認歸屬或與本次安裝無關的資料。
+2. Shared 由本套件管理。所有權須有充分證據，同名目錄不足以確認歸屬。來源或目標含未知內容、來源邊界不明或與其他 Skill／套件衝突時，依安全預檢拒絕不安全的接管。
 
 ## 4. 安裝交易
 
@@ -88,7 +103,7 @@ Global Instructions 未啟用時，不參與其目標檢查或安裝交易；啟
 ## 5. 安裝狀態
 
 1. 每組安裝的正式狀態僅有一個權威來源，對應 Runtime CLI、Shared、Skill 的同一組有效安裝及 Host。所有正式狀態及必要暫存資訊由整體交易集中管理，各元件不得獨立管理或提交安裝狀態。
-2. Source、Package 與各平台遵循共用狀態契約。唯一狀態檔位於 `install_dir/install-state.json`，僅以 `base_dir` 記錄絕對基底路徑，由 `host` 推導 `install_dir`，並核對正式安裝目標。交易暫存 State 同樣核對正式目標；保留 Host、整體發布版本、Rust workspace 版本、Global Instructions、完成狀態及受管理檔案 Manifest，不增加 `host_skills_dir` 或連結專用欄位。`files` Manifest 新增 `host-skills/work/SKILL.md` 與 `host-skills/tooling/SKILL.md` 邏輯路徑及渲染後實際 SHA-256，由 Host 與 `base_dir` 推導實體入口。保留既有七欄位，不另存探索目錄；`files` 為非空物件陣列，每筆僅包含 `path`（唯一合法邏輯相對路徑）及 `sha256`（64 字元小寫十六進位字串）。固定以 Pretty JSON 寫入：UTF-8 without BOM、兩個空格縮排、LF、檔尾換行，根欄位依 host／version／rust_workspace_version／base_dir／global_instructions_dir／status／files 順序、檔案欄位依 path／sha256 順序、files 依 path ordinal 升冪。讀取依 JSON 語意驗證，不限制空白、欄位或陣列順序；拒絕未知、缺少或重複欄位及不合法型別、內容。舊版字串陣列 Manifest 不視為有效，不提供遷移。不要求內部集合型別一致或新增執行依賴。
+2. Source、Package 與各平台遵循共用狀態契約。唯一狀態檔位於 `install_dir/install-state.json`，僅以 `base_dir` 記錄絕對基底路徑，由 `host` 推導 `install_dir`，並核對正式安裝目標。交易暫存 State 同樣核對正式目標；保留 Host、整體發布版本、Rust workspace 版本、Global Instructions、完成狀態及受管理檔案 Manifest，不增加 `host_skills_dir` 或連結專用欄位。`files` Manifest 新增 `host-skills/work/SKILL.md` 與 `host-skills/tooling/SKILL.md` 邏輯路徑及渲染後實際 SHA-256，由 Host 與 `base_dir` 推導實體入口。正式 State 使用八欄位，不另存探索目錄；`files` 為非空物件陣列，每筆僅包含 `path`（唯一合法邏輯相對路徑）及 `sha256`（64 字元小寫十六進位字串）。固定以 Pretty JSON 寫入：UTF-8 without BOM、兩個空格縮排、LF、檔尾換行，根欄位依 host／version／rust_workspace_version／base_dir／global_instructions_dir／response_language／status／files 順序、檔案欄位依 path／sha256 順序、files 依 path ordinal 升冪。讀取依 JSON 語意驗證，不限制空白、欄位或陣列順序；拒絕未知、缺少或重複欄位及不合法型別、內容。缺少 `response_language` 的舊版 State、舊版交易格式及舊版字串陣列 Manifest 不視為有效，不提供遷移。不要求內部集合型別一致或新增執行依賴。
 3. 發布版本以根目錄的 [`VERSION`](../../VERSION) 為準。[Rust workspace](../../cli/Cargo.toml) 版本以其 Cargo manifest 的 workspace 版本為準，兩者不得混用。安裝狀態、發布套件與 Work／Skill CLI 的 Rust host 中繼資料須使用一致的 Rust workspace 版本語意。
 4. 暫存資訊僅供交易判斷及必要復原使用，不是正式安裝狀態；完成後清理不再需要的交易資訊。狀態檔存在不代表安裝有效，須同時驗證實際安裝內容。
 5. 重新安裝時僅沿用同一 Host 的有效既有設定，明確的使用者選擇優先。目標目錄不存在或為空且無既有安裝時視為首次安裝，預設啟用 Global Instructions；目標已有內容但無有效狀態時，保留原內容並拒絕接管，但已確認屬於未完成交易的內容可依交易失敗處理原則安全處理。

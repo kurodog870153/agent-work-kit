@@ -127,6 +127,14 @@ done
 capture_snapshot 'control after injected failures' "$probe"
 pass 'macOS snapshot failure propagation'
 
+source "$repo_root/os-scripts/mac/installer/state/state.sh"
+decoded_language="$(installer_state_language ' AUTO ')" || fail 'read response language from the installer input pipe'
+[[ "$decoded_language" == $'auto\t"auto"' ]] || fail 'normalize and serialize piped response language'
+decoded_language="$(installer_state_language '')" || fail 'read an empty response language from the installer input pipe'
+[[ "$decoded_language" == $'\t""' ]] || fail 'preserve an empty response language for the interactive default'
+if installer_state_language $'\xff' >"$scratch/out" 2>&1; then fail 'accept invalid UTF-8 response language'; fi
+pass 'Response language input pipe'
+
 run --global-instructions no --dry-run || fail 'dry run'
 [[ ! -e "$scratch/t" ]] || fail 'dry run changed target'
 pass 'Dry run'
@@ -155,12 +163,15 @@ pass 'Reinstallation'
 
 
 # State reader contract: reordered keys/records, escaped keys, and malformed or ambiguous JSON.
-source "$repo_root/os-scripts/mac/installer/state/state.sh"
+expected_global() {
+    local language="${2:-auto}"
+    sed "s/^{{RESPONSE_LANGUAGE}}$/$language/" "$1"
+}
 source "$repo_root/os-scripts/mac/installer/target/preflight.sh"
 state="$install/install-state.json"
 cp -- "$state" "$scratch/state.orig"
 hash="$(printf '%064d' 0)"
-fixture='{"files":[{"sha256":"'"$hash"'","path":"host-skills/tooling/SKILL.md"},{"path":"host-skills/work/SKILL.md","sha256":"'"$hash"'"}],"status":"installed","global_instructions_dir":null,"base_dir":"/tmp/state","rust_workspace_version":"1.2.3","version":"1.2.3","host":"codex"}'
+fixture='{"files":[{"sha256":"'"$hash"'","path":"host-skills/tooling/SKILL.md"},{"path":"host-skills/work/SKILL.md","sha256":"'"$hash"'"}],"status":"installed","global_instructions_dir":null,"response_language":"auto","base_dir":"/tmp/state","rust_workspace_version":"1.2.3","version":"1.2.3","host":"codex"}'
 printf '%s\n' "$fixture" > "$scratch/state.fixture"
 installer_state_read "$scratch/state.fixture" || fail 'reordered compact State rejected'
 printf '%s\n' "$fixture" | sed 's/"host":/"\\u0068ost":/' > "$scratch/state.fixture"
@@ -180,6 +191,27 @@ reject_state() {
     printf '%s\n' "$fixture" > "$scratch/state.fixture" || fail 'write control State fixture'
     installer_state_read "$scratch/state.fixture" || fail "State reader control after $name"
 }
+ascii_limit="$(printf '%0256d' 0)"
+bmp_limit="$(printf '語%.0s' {1..85})a"
+non_bmp_limit="$(printf '😀%.0s' {1..64})"
+for language in "$ascii_limit" "$bmp_limit" "$non_bmp_limit"; do
+    decoded_language="$(installer_state_language "$language")" || fail 'reject a 256-byte response language'
+    [[ "$decoded_language" == "$language"$'\t'"\"$language\"" ]] || fail 'change a 256-byte response language'
+    printf '%s\n' "${fixture/\"auto\"/\"$language\"}" > "$scratch/state.fixture"
+    installer_state_read "$scratch/state.fixture" || fail 'reject a 256-byte State response language'
+    [[ "$installer_state_response_language" == "$language" ]] || fail 'change a 256-byte State response language'
+    if installer_state_language "${language}a" >"$scratch/out" 2>&1 ||
+       ! grep -Fq 'response language exceeds 256 UTF-8 bytes' "$scratch/out"; then
+        fail 'expected byte-limit rejection for a 257-byte response language'
+    fi
+    reject_state overlong-language "${fixture/\"auto\"/\"${language}a\"}" 'response language exceeds 256 UTF-8 bytes'
+done
+pass 'Response language UTF-8 byte limits'
+
+reject_state legacy-seven "${fixture/,\"response_language\":\"auto\"/}" 'invalid state structure'
+reject_state language-null "${fixture/\"response_language\":\"auto\"/\"response_language\":null}" 'invalid state response language'
+reject_state language-blank "${fixture/\"response_language\":\"auto\"/\"response_language\":\" \"}" 'invalid state response language'
+reject_state language-not-normalized "${fixture/\"response_language\":\"auto\"/\"response_language\":\"AUTO\"}" 'invalid state response language'
 reject_state legacy-base "${fixture/\"base_dir\"/\"install_dir\"}" 'invalid state structure'
 reject_state both-bases "$(printf '%s' "$fixture" | sed 's@"base_dir":@"install_dir":"/tmp/state","base_dir":@')" 'invalid state structure'
 reject_state relative-base "${fixture/\/tmp\/state/state}" 'silent'
@@ -211,7 +243,7 @@ cmp -s "$state" "$scratch/state.orig" || fail 'State output is not stable'
 installer_state_read "$state" || fail 'read original State'
 {
     printf '{\n  "host": "%s",\n  "version": "%s",\n  "rust_workspace_version": "%s",\n' "$installer_state_host" "$installer_state_version" "$installer_state_rust_version"
-    printf '  "base_dir": "%s",\n  "global_instructions_dir": "%s",\n  "status": "installed",\n  "files": [\n' "$installer_state_base_dir" "$installer_state_global_dir"
+    printf '  "base_dir": "%s",\n  "global_instructions_dir": "%s",\n  "response_language": "auto",\n  "status": "installed",\n  "files": [\n' "$installer_state_base_dir" "$installer_state_global_dir"
     for ((i=0; i<${#installer_state_files[@]}; i++)); do
         printf '    "%s"' "${installer_state_files[i]}"
         if (( i+1 < ${#installer_state_files[@]} )); then printf ',\n'; else printf '\n'; fi
@@ -227,7 +259,7 @@ pass 'State serialization'
 # An older transaction is rejected even when it stopped before recording a plan.
 tx="$install/.agent-work-kit-txn"
 mkdir -- "$tx"
-printf 'physical-entries-v1\n' > "$tx/format"
+printf 'base-directory-v1\n' > "$tx/format"
 capture_snapshot 'Legacy transaction' "$scratch"; before="$snapshot_value"
 reject_install 'Legacy transaction' 'unsafe installation transaction' --instructions-dir "$globaldir"
 assert_snapshot 'Legacy transaction' "$before"
@@ -251,7 +283,7 @@ INSTALLER_TEST_FAILURE=apply-global reject_install 'Rollback apply-global' 'inje
 assert_snapshot 'Rollback apply-global' "$before_global"
 [[ ! -e "$install/.agent-work-kit-txn" ]] || fail 'failure at apply-global left transaction resources'
 run --instructions-dir "$globaldir" || fail 'replace own Global Instructions'
-cmp -s "$root/instructions/global-instructions.md" "$globaldir/AGENTS.md" || fail 'Global Instructions not replaced'
+cmp -s <(expected_global "$root/instructions/global-instructions.md") "$globaldir/AGENTS.md" || fail 'Global Instructions not replaced'
 cp -- "$scratch/global.src" "$root/instructions/global-instructions.md"
 run --instructions-dir "$globaldir" || fail 'restore Global Instructions'
 pass 'Transaction rollback'
@@ -268,6 +300,14 @@ done
 status=0
 INSTALLER_TEST_CRASH=after-commit run --instructions-dir "$globaldir" || status=$?
 [[ "$status" -eq 97 ]] || fail "crash after commit (expected 97, actual $status)"
+cp -- "$globaldir/AGENTS.md" "$scratch/committed-global.orig" || fail 'save committed Global Instructions'
+printf 'external edit\n' >> "$globaldir/AGENTS.md" || fail 'change committed Global Instructions'
+capture_snapshot 'Committed Global external edit' "$scratch"
+tampered="$snapshot_value"
+reject_install 'Committed Global verification' 'committed Global Instructions differ' --instructions-dir "$globaldir"
+assert_snapshot 'Committed Global verification' "$tampered"
+[[ -f "$install/.agent-work-kit-txn/committed" ]] || fail 'committed Global rejection cleared transaction'
+cp -- "$scratch/committed-global.orig" "$globaldir/AGENTS.md" || fail 'restore committed Global Instructions'
 run --instructions-dir "$globaldir" || fail 'recovery after commit'
 [[ -f "$install/install-state.json" && ! -e "$install/.agent-work-kit-txn" ]] || fail 'commit recovery'
 assert_snapshot 'Recovery after commit' "$crash_before"
@@ -275,31 +315,34 @@ assert_snapshot 'Recovery after commit' "$crash_before"
 cp -- "$root/instructions/global-instructions.md" "$scratch/crash-global.old" || fail 'save crash source'
 printf '\n# committed crash update\n' >> "$root/instructions/global-instructions.md" || fail 'change crash source'
 cp -- "$root/instructions/global-instructions.md" "$scratch/crash-global.new" || fail 'save new crash source'
-run --instructions-dir "$globaldir" || fail 'publish expected new crash state'
+new_language=French
+run --instructions-dir "$globaldir" --response-language "$new_language" || fail 'publish expected new crash state'
+grep -Fq '"response_language": "French"' "$state" || fail 'wrong language in new crash baseline'
+cmp -s "$globaldir/AGENTS.md" <(expected_global "$scratch/crash-global.new" "$new_language") || fail 'wrong Global language in new crash baseline'
 capture_snapshot 'Expected new crash state' "$scratch"; crash_new="$snapshot_value"
 [[ "$crash_new" != "$crash_before" ]] || fail 'changed source did not change installed state'
 cp -- "$scratch/crash-global.old" "$root/instructions/global-instructions.md"
-run --instructions-dir "$globaldir" || fail 'restore old crash baseline'
+run --instructions-dir "$globaldir" --response-language auto || fail 'restore old crash baseline'
 assert_snapshot 'Old crash baseline' "$crash_before"
 cp -- "$scratch/crash-global.new" "$root/instructions/global-instructions.md"
 status=0
-INSTALLER_TEST_CRASH=verify run --instructions-dir "$globaldir" || status=$?
+INSTALLER_TEST_CRASH=verify run --instructions-dir "$globaldir" --response-language "$new_language" || status=$?
 [[ "$status" == 97 ]] || fail "changed-source pre-verify interruption: expected 97, actual $status"
 [[ ! -e "$install/.agent-work-kit-txn/committed" ]] || fail 'changed-source pre-verify interruption was already committed'
-cmp -s "$globaldir/AGENTS.md" "$scratch/crash-global.new" || fail 'changed-source pre-verify interruption did not apply new bytes'
+cmp -s "$globaldir/AGENTS.md" <(expected_global "$scratch/crash-global.new" "$new_language") || fail 'changed-source pre-verify interruption did not apply new bytes'
 # Stop the next installation before Prepare writes anything, so a fresh
 # installation cannot conceal whether recovery restored the old or new bytes.
-INSTALLER_TEST_FAILURE=prepare reject_install 'Changed-source pre-verify recovery' 'injected failure at prepare' --instructions-dir "$globaldir"
+INSTALLER_TEST_FAILURE=prepare reject_install 'Changed-source pre-verify recovery' 'injected failure at prepare' --instructions-dir "$globaldir" --response-language "$new_language"
 assert_snapshot 'Changed-source pre-verify recovery' "$crash_before"
 [[ ! -e "$install/.agent-work-kit-txn" ]] || fail 'changed-source pre-verify recovery left transaction resources'
 pass 'Changed-source pre-verify crash recovery'
 status=0
-INSTALLER_TEST_CRASH=after-commit run --instructions-dir "$globaldir" || status=$?
+INSTALLER_TEST_CRASH=after-commit run --instructions-dir "$globaldir" --response-language "$new_language" || status=$?
 [[ "$status" == 97 ]] || fail 'changed-source commit interruption was not injected'
 run --instructions-dir "$globaldir" || fail 'recover changed committed state'
 assert_snapshot 'Changed committed crash recovery' "$crash_new"
 cp -- "$scratch/crash-global.old" "$root/instructions/global-instructions.md"
-run --instructions-dir "$globaldir" || fail 'restore source after committed crash'
+run --instructions-dir "$globaldir" --response-language auto || fail 'restore source after committed crash'
 assert_snapshot 'Restored old state after committed crash' "$crash_before"
 pass 'Transaction crash recovery'
 
@@ -371,7 +414,7 @@ else
     done
     [[ ! -e "$install/.agent-work-kit-txn" ]] || fail 'cross-volume Host transaction remains'
     global_source="$root/instructions/global-instructions.md"
-    cmp -s "$global_source" "$cross_global/AGENTS.md" || fail 'cross-volume initial Global Instructions'
+    cmp -s <(expected_global "$global_source") "$cross_global/AGENTS.md" || fail 'cross-volume initial Global Instructions'
     cp -- "$global_source" "$scratch/cross-global.orig" || fail 'save cross-volume Global Instructions'
     printf '\n# cross-volume test update\n' >> "$global_source" || fail 'update cross-volume Global Instructions fixture'
     status=0
@@ -379,7 +422,7 @@ else
     [[ "$status" == 97 ]] || fail "cross-volume Global interruption: expected 97, actual $status"
     cmp -s "$cross_global/AGENTS.md" "$scratch/cross-global.orig" || fail 'cross-volume Global backup changed original target'
     HOME="$cross_home" run --global-instructions yes --instructions-dir "$cross_global" || fail 'cross-volume Global recovery'
-    cmp -s "$global_source" "$cross_global/AGENTS.md" || fail 'cross-volume Global update not published'
+    cmp -s <(expected_global "$global_source") "$cross_global/AGENTS.md" || fail 'cross-volume Global update not published'
     [[ ! -e "$install/.agent-work-kit-txn" && ! -e "$cross_global/AGENTS.md.agent-work-kit-tmp" ]] || fail 'cross-volume recovery left transaction resources'
     pass 'Cross-volume recovery'
 fi

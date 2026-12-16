@@ -64,7 +64,7 @@ class InstallationTests(unittest.TestCase):
             layout.install.mkdir(parents=True)
             state = {"host": "claude", "version": "1.2.3", "rust_workspace_version": "1.2.3",
                      "base_dir": str(layout.base_dir),
-                     "global_instructions_dir": None, "status": "installed", "files": []}
+                     "global_instructions_dir": None, "response_language": "auto", "status": "installed", "files": []}
             layout.state.write_text(json.dumps(state), encoding="utf-8")
             info = {"version": "1.2.3", "rust_workspace_version": "1.2.3"}
             layout.state.write_text(json.dumps({**state, "host": "codex"}), encoding="utf-8")
