@@ -49,4 +49,11 @@ expect_invalid 'unknown option --HELP' --HELP
 expect_invalid 'duplicate option --verbose' --verbose --verbose
 
 expect_invalid 'conflicting actions' --help --dry-run
+language='"繁體中文 (TW) \ ?&"'
+installer_cli_parse --response-language "$language" </dev/null
+[[ "$installer_cli_response_language" == "$language" ]] || fail 'response language token boundary'
+installer_cli_usage | grep -Fq -- '--response-language <language>' || fail 'response language help'
+expect_invalid 'missing value for --response-language' --response-language --dry-run
+expect_invalid 'missing value for --response-language' --response-language ''
+expect_invalid 'duplicate option --response-language' --response-language auto --response-language English
 printf '[PASS] Installer CLI parser\n'

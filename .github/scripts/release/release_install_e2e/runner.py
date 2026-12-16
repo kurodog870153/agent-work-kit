@@ -10,7 +10,9 @@ from .layout import HostLayout
 from .package import extract_checked, verify_cli_entries, verify_readme_download
 from .process import run_installer_for_host, set_phase
 from .scenarios.coexistence import exercise_coexistence
-from .scenarios.configuration import install_custom_base, preserve_unknown_content, select_global_instructions
+from .scenarios.configuration import (
+    install_custom_base, preserve_unknown_content, select_global_instructions, verify_initial_response_language,
+)
 from .scenarios.installation import exercise_cli_entries, install_package
 from .scenarios.recovery import verify_first_install_rollback, verify_update_recovery
 from .scenarios.source_install import verify_source_install
@@ -49,6 +51,9 @@ def exercise_package(package, root, platform, info, host_evidence, zip_path, def
 
     log_phase("Host simulation on the installed CLIs")
     run_installed_host_simulation(layout, host_evidence, zip_path, info, platform)
+
+    log_phase("first interactive response language")
+    verify_initial_response_language(script, root, host, platform, info, run_installer)
 
     log_phase("Global Instructions selection")
     select_global_instructions(package, script, layout, info, run_installer)

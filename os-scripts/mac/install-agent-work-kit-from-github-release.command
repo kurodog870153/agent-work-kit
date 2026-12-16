@@ -30,6 +30,7 @@ if (( $# == 1 )) && [[ "$1" == --help || "$1" == -h ]]; then
     cat <<'USAGE'
 Usage: install-agent-work-kit-from-github-release.command [installer options]
 Downloads the fixed macOS ARM64 Release, verifies SHA-256, then runs its Package installer.
+Use --response-language <language> to set the response language.
 Use --help on the Package installer for the complete option list.
 USAGE
     exit 0
@@ -41,13 +42,21 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
 fi
 selected_host=''
 non_interactive=0
+verbose=0
 forward_args=("$@")
 for ((index=0; index<$#; index++)); do
     argument="${forward_args[index]}"
     if [[ "$argument" == --non-interactive ]]; then non_interactive=1; fi
+    if [[ "$argument" == --verbose ]]; then verbose=1; fi
+    case "$argument" in
+        --base-dir|--instructions-dir|--global-instructions|--response-language)
+            if (( index + 1 < $# )) && [[ "${forward_args[index+1]}" != --* ]]; then index=$((index + 1)); fi
+            continue ;;
+    esac
     if [[ "$argument" == --host ]]; then
         [[ -z "$selected_host" && $((index + 1)) -lt $# ]] || { printf 'Error: invalid --host.\n' >&2; exit 2; }
         selected_host="${forward_args[index+1]}"
+        index=$((index + 1))
         [[ "$selected_host" == codex || "$selected_host" == claude ]] || { printf 'Error: invalid --host.\n' >&2; exit 2; }
     fi
 done
@@ -62,8 +71,6 @@ if [[ -z "$selected_host" ]]; then
     forward_args+=(--host "$selected_host")
 fi
 archive="agent-work-kit-$release_tag-$selected_host-macos-arm64.zip"
-verbose=0
-for argument in "$@"; do [[ "$argument" == --verbose ]] && verbose=1; done
 release_log() { (( verbose )) && printf 'Downloader: %s\n' "$1" || true; }
 curl_protocol='=https'
 

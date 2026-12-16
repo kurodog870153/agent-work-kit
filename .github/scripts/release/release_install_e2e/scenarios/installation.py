@@ -12,7 +12,7 @@ from ..process import run_installer_for_host
 from ..verification import assert_failed, assert_installation, assert_no_target, assert_success, assert_validated_root
 
 
-CLI_OPTIONS = ("--host", "--global-instructions", "--base-dir",
+CLI_OPTIONS = ("--host", "--response-language", "--global-instructions", "--base-dir",
                "--instructions-dir", "--non-interactive", "--dry-run", "--verbose",
                "--help")
 

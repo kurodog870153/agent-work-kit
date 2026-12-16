@@ -11,7 +11,27 @@ from .cli import check
 
 
 STATE_KEYS = ("host", "version", "rust_workspace_version", "base_dir",
-              "global_instructions_dir", "status", "files")
+              "global_instructions_dir", "response_language", "status", "files")
+
+
+def valid_response_language(value):
+    if not isinstance(value, str) or not value or value != value.strip(
+            "\x20\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"):
+        return False
+    if value.isascii() and value.lower() == "auto" and value != "auto":
+        return False
+    if any(ord(char) <= 31 or 127 <= ord(char) <= 159 or char in "\u2028\u2029" for char in value):
+        return False
+    try:
+        return len(value.encode("utf-8")) <= 256
+    except UnicodeEncodeError:
+        return False
+
+
+def unique_json_object(pairs):
+    result = dict(pairs)
+    check(len(result) == len(pairs), "duplicate installation State field")
+    return result
 
 
 def derive_install_dir(base_dir, host):
@@ -64,8 +84,9 @@ def read_installed_entry(discovery, name):
         paths[key] = path
     check(set(paths) == set(labels.values()), f"missing entry paths: {entry}")
     check(physical(paths["state"]), "missing or unsafe State")
-    state = json.loads(paths["state"].read_text(encoding="utf-8"))
+    state = json.loads(paths["state"].read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
     check(isinstance(state, dict) and set(state) == set(STATE_KEYS), "invalid installation State fields")
+    check(valid_response_language(state["response_language"]), "invalid installation State response language")
     expected_host = {".agents": "codex", ".claude": "claude"}.get(discovery.parent.name)
     check(expected_host is not None and state["host"] == expected_host and state["status"] == "installed",
           "invalid installation State or Host")

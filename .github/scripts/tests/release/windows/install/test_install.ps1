@@ -10,6 +10,12 @@ if (-not $resolved.StartsWith($repoRoot + [IO.Path]::DirectorySeparatorChar, [St
 $originalProfile = $env:USERPROFILE
 
 function Fail([string] $Message) { throw "[FAIL] $Message" }
+function Get-TestRenderedGlobalSha256([string] $Template, [string] $Language = 'auto') {
+    $expected = [IO.File]::ReadAllText($Template).Replace('{{RESPONSE_LANGUAGE}}', $Language)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($expected))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
 function Pass([string] $Message) { Write-Output "[PASS] $Message" }
 function Run([string[]] $Arguments, [hashtable] $Environment = @{}) {
     foreach ($key in $Environment.Keys) { Set-Item -Path "env:$key" -Value $Environment[$key] }
@@ -172,12 +178,40 @@ try {
         $fixturePath = Join-Path $scratch 'state.fixture'
         $utf8 = [Text.UTF8Encoding]::new($false)
         $hash = '0' * 64
-        $fixture = '{"files":[{"sha256":"' + $hash + '","path":"host-skills/tooling/SKILL.md"},{"path":"host-skills/work/SKILL.md","sha256":"' + $hash + '"}],"status":"installed","global_instructions_dir":null,"base_dir":"C:\\state","rust_workspace_version":"1.2.3","version":"1.2.3","host":"codex"}'
+        $fixture = '{"files":[{"sha256":"' + $hash + '","path":"host-skills/tooling/SKILL.md"},{"path":"host-skills/work/SKILL.md","sha256":"' + $hash + '"}],"status":"installed","global_instructions_dir":null,"response_language":"auto","base_dir":"C:\\state","rust_workspace_version":"1.2.3","version":"1.2.3","host":"codex"}'
         [IO.File]::WriteAllText($fixturePath, $fixture, $utf8)
         if ($null -eq (Read-InstallerState -Path $fixturePath)) { Fail 'reordered compact State rejected' }
         [IO.File]::WriteAllText($fixturePath, $fixture.Replace('"host":', '"\u0068ost":'), $utf8)
         if ($null -eq (Read-InstallerState -Path $fixturePath)) { Fail 'valid escaped JSON key rejected' }
+        $languageLimits = @(
+            ('a' * 256)
+            (('\u8a9e' * 85) + 'a')
+            ('\ud83d\ude00' * 64)
+        )
+        foreach ($limit in $languageLimits) {
+            $language = (ConvertFrom-Json ('{"value":"' + $limit + '"}')).value
+            if ((ConvertTo-InstallerResponseLanguage $language) -cne $language) { Fail 'change a 256-byte response language' }
+            [IO.File]::WriteAllText($fixturePath, $fixture.Replace('"auto"', ('"' + $limit + '"')), $utf8)
+            if ((Read-InstallerState -Path $fixturePath).response_language -cne $language) { Fail 'reject a 256-byte State response language' }
+            $reason = $null
+            try { $null = ConvertTo-InstallerResponseLanguage ($language + 'a') } catch { $reason = $_.Exception.Message }
+            if ($reason -cne 'response language exceeds 256 UTF-8 bytes') { Fail 'expected byte-limit rejection for a 257-byte response language' }
+            [IO.File]::WriteAllText($fixturePath, $fixture.Replace('"auto"', ('"' + $limit + 'a"')), $utf8)
+            if ($null -ne (Read-InstallerState -Path $fixturePath)) { Fail 'accept a 257-byte State response language' }
+        }
+        Pass 'Response language UTF-8 byte limits'
+        foreach ($validLanguage in @('"English (US)"', '"quote\"slash\\"')) {
+            [IO.File]::WriteAllText($fixturePath, $fixture.Replace('"auto"', $validLanguage), $utf8)
+            $decodedLanguage = (ConvertFrom-Json ('{"value":' + $validLanguage + '}')).value
+            if ((Read-InstallerState -Path $fixturePath).response_language -cne $decodedLanguage) { Fail 'normalized response language did not round-trip' }
+        }
         $invalid = [ordered]@{
+            legacySeven = $fixture.Replace(',"response_language":"auto"', '')
+            nullLanguage = $fixture.Replace('"response_language":"auto"', '"response_language":null')
+            controlLanguage = $fixture.Replace('"auto"', '"\u0085English"')
+            paddedLanguage = $fixture.Replace('"response_language":"auto"', '"response_language":" auto"')
+            nonCanonicalAuto = $fixture.Replace('"response_language":"auto"', '"response_language":"AUTO"')
+            unpairedSurrogate = $fixture.Replace('"response_language":"auto"', '"response_language":"\ud800"')
             legacyBase = $fixture.Replace('"base_dir"', '"install_dir"')
             bothBases = $fixture.Replace('"base_dir":', '"install_dir":"C:\\state","base_dir":')
             relativeBase = $fixture.Replace('"C:\\state"', '"state"')
@@ -203,7 +237,7 @@ try {
         }
         foreach ($case in $invalid.GetEnumerator()) {
             [IO.File]::WriteAllText($fixturePath, $case.Value, $utf8)
-            $grammarRejected = $case.Key -in @('legacyBase', 'bothBases', 'duplicateRoot', 'duplicateField', 'unknownField', 'unknownFileField', 'caseCollision', 'invalidJson')
+            $grammarRejected = $case.Key -in @('legacyBase', 'bothBases', 'duplicateRoot', 'duplicateField', 'unknownField', 'unknownFileField', 'caseCollision', 'invalidJson', 'unpairedSurrogate')
             $grammarValid = Test-InstallerStateJson ([IO.File]::ReadAllText($fixturePath, $utf8))
             if ($grammarRejected -eq $grammarValid) { Fail "State reader validation: $($case.Key); unexpected JSON grammar result: $grammarValid" }
             if ($null -ne (Read-InstallerState -Path $fixturePath)) { Fail "State reader validation: $($case.Key); expected rejected; actual accepted" }
@@ -229,7 +263,7 @@ try {
         $legacyTx = Join-Path $installDir '.agent-work-kit-txn'
         New-Item -ItemType Directory -Path $legacyTx | Out-Null
         $legacyFormat = Join-Path $legacyTx 'format'
-        [IO.File]::WriteAllText($legacyFormat, 'physical-entries-v1', $utf8)
+        [IO.File]::WriteAllText($legacyFormat, 'base-directory-v1', $utf8)
         $before = Get-Snapshot
         Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Legacy transaction' 'unsafe or unsupported installation transaction'
         if ((Get-Snapshot) -cne $before) { Fail 'legacy transaction was modified' }
@@ -253,7 +287,7 @@ try {
     if ((Get-Snapshot) -ne $beforeGlobal -or (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn'))) { Fail 'failure at apply-global did not restore' }
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0) { Fail "replace own Global Instructions: $($result.Output)" }
-    if ((Get-TestFileSha256 $globalSource) -ne (Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md'))) { Fail 'Global Instructions not replaced' }
+    if ((Get-TestRenderedGlobalSha256 $globalSource) -ne (Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md'))) { Fail 'Global Instructions not replaced' }
     [IO.File]::WriteAllBytes($globalSource, $originalGlobal)
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0) { Fail "restore Global Instructions: $($result.Output)" }
@@ -268,39 +302,59 @@ try {
         if ((Get-Snapshot) -cne $crashBefore) { Fail "recovery bytes changed after $stage" }
     }
 
+    # An unchanged Global file is still covered by committed recovery.
+    $globalFile = Join-Path $globalDir 'AGENTS.md'
+    $originalInstalledGlobal = [IO.File]::ReadAllBytes($globalFile)
+    $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = 'after-commit' }
+    if ($result.Code -ne 97) { Fail 'committed Global verification probe did not reach commit' }
+    [IO.File]::AppendAllText($globalFile, 'external edit')
+    $tampered = Get-Snapshot
+    Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Committed Global verification' 'committed Global Instructions differ'
+    if ((Get-Snapshot) -cne $tampered -or -not (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn/committed'))) {
+        Fail 'committed Global rejection changed content or cleared transaction'
+    }
+    [IO.File]::WriteAllBytes($globalFile, $originalInstalledGlobal)
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail 'committed Global verification recovery did not restore the baseline' }
+    Pass 'Committed Global verification'
+
     # Changed source proves recovery finishes the new committed state, not old bytes.
     $crashOldSource = [IO.File]::ReadAllBytes($globalSource)
     [IO.File]::AppendAllText($globalSource, "`n# committed crash update`n")
     $crashNewSource = [IO.File]::ReadAllBytes($globalSource)
-    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    $newLanguage = 'French'
+    $update = $codex + @('--instructions-dir', $globalDir, '--response-language', $newLanguage)
+    $result = Run $update
     if ($result.Code -ne 0) { Fail "publish expected new crash state: $($result.Output)" }
     $crashNew = Get-Snapshot
     if ((Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md')) -cne
-        (Get-TestFileSha256 $globalSource)) { Fail 'changed source was not installed before crash baseline capture' }
+        (Get-TestRenderedGlobalSha256 $globalSource $newLanguage)) { Fail 'changed source was not installed before crash baseline capture' }
+    $publishedState = ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $installDir 'install-state.json')))
+    if ($publishedState.response_language -cne $newLanguage) { Fail 'new crash baseline has the wrong response language' }
     if ($crashNew -ceq $crashBefore) { Fail 'changed source did not change installed state' }
     [IO.File]::WriteAllBytes($globalSource, $crashOldSource)
-    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    $result = Run ($codex + @('--instructions-dir', $globalDir, '--response-language', 'auto'))
     if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail 'restore old crash baseline' }
     [IO.File]::WriteAllBytes($globalSource, $crashNewSource)
-    $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = 'verify' }
+    $result = Run $update @{ INSTALLER_TEST_CRASH = 'verify' }
     if ($result.Code -ne 97) { Fail "changed-source pre-verify interruption: expected 97, actual $($result.Code): $($result.Output)" }
     if (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn/committed')) { Fail 'changed-source pre-verify interruption was already committed' }
     if ((Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md')) -cne
-        (Get-TestFileSha256 $globalSource)) { Fail 'changed-source pre-verify interruption did not apply new bytes' }
+        (Get-TestRenderedGlobalSha256 $globalSource $newLanguage)) { Fail 'changed-source pre-verify interruption did not apply new bytes' }
     # Stop the next installation before Prepare writes anything, so a fresh
     # installation cannot conceal whether recovery restored the old or new bytes.
-    $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_FAILURE = 'prepare' }
+    $result = Run $update @{ INSTALLER_TEST_FAILURE = 'prepare' }
     Assert-Rejected $result 'Changed-source pre-verify recovery' 'injected failure at prepare'
     if ((Get-Snapshot) -cne $crashBefore -or (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn'))) {
         Fail 'changed-source pre-verify recovery did not restore the exact old state'
     }
     Pass 'Changed-source pre-verify crash recovery'
-    $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = 'after-commit' }
+    $result = Run $update @{ INSTALLER_TEST_CRASH = 'after-commit' }
     if ($result.Code -ne 97) { Fail 'changed-source commit interruption was not injected' }
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashNew) { Fail 'changed committed crash recovery differs from exact new state' }
     [IO.File]::WriteAllBytes($globalSource, $crashOldSource)
-    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    $result = Run ($codex + @('--instructions-dir', $globalDir, '--response-language', 'auto'))
     if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail 'restore source after committed crash' }
     Pass 'Transaction crash recovery'
 
@@ -398,7 +452,7 @@ try {
             if ((Get-TestFileSha256 $crossGlobalTarget) -cne $crossGlobalHash) { Fail 'cross-drive Global backup changed original target' }
             $result = Run $crossOptions
             if ($result.Code -ne 0) { Fail "cross-drive Global replacement recovery: $($result.Output)" }
-            if ((Get-TestFileSha256 $crossGlobalTarget) -cne (Get-TestFileSha256 $globalSource)) {
+            if ((Get-TestFileSha256 $crossGlobalTarget) -cne (Get-TestRenderedGlobalSha256 $globalSource)) {
                 Fail 'cross-drive Global replacement did not publish the new source'
             }
             if (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn')) { Fail 'cross-drive Recovery left a transaction' }

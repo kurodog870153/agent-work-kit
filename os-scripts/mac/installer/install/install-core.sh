@@ -51,6 +51,15 @@ installer_prompt() {
 
 installer_cli_parse "$@" || exit 2
 if [[ "$installer_cli_action" == help ]]; then installer_cli_usage; exit 0; fi
+response_language=''
+response_language_json=''
+if [[ -n "$installer_cli_response_language" ]]; then
+    decoded="$(installer_state_language "$installer_cli_response_language")" ||
+        { installer_cli_error 'invalid --response-language'; exit 2; }
+    response_language="${decoded%%$'\t'*}"
+    response_language_json="${decoded#*$'\t'}"
+    [[ -n "$response_language" ]] || { installer_cli_error 'empty --response-language'; exit 2; }
+fi
 installer_log() { [[ "$installer_cli_verbose" == 1 ]] && printf 'Installer: %s\n' "$1" || true; }
 installer_created_dirs=()
 installer_state_clear
@@ -132,6 +141,22 @@ if [[ "$installer_target_kind" == unsafe ]]; then
  >&2
     exit 1
 fi
+if [[ -z "$response_language" ]]; then
+    default_language="${installer_state_response_language:-auto}"
+    response_language="$default_language"
+    if [[ "$installer_cli_non_interactive" != 1 ]]; then
+        IFS= read -r -p "Response language [$default_language] " answer ||
+            { installer_fail 'installation cancelled'; exit 1; }
+        decoded="$(installer_state_language "$answer")" ||
+            { installer_fail 'invalid response language'; exit 1; }
+        response_language="${decoded%%$'\t'*}"
+        response_language="${response_language:-$default_language}"
+    fi
+    decoded="$(installer_state_language "$response_language")" ||
+        { installer_fail 'invalid response language'; exit 1; }
+    response_language_json="${decoded#*$'\t'}"
+fi
+
 previous_global_dir=''
 previous_global_sha=''
 if [[ "$installer_target_kind" == managed ]]; then
@@ -177,7 +202,16 @@ if [[ "$global_enabled" == 1 ]]; then
     [[ "$installer_global_dir" == "$previous_global_dir" ]] || previous_global_sha=''
     installer_log 'Global Instructions directory checked'
 fi
-installer_global_plan "$installer_global_source" "$installer_global_target" "$global_enabled" "$installer_cli_non_interactive" "$previous_global_sha" ||
+installer_global_bytes=''
+desired_global_sha=''
+if [[ "$global_enabled" == 1 ]]; then
+    installer_global_bytes="$(installer_render_global "$installer_global_source" "$response_language" && printf '.')" ||
+        { installer_fail 'invalid Global Instructions template'; exit 1; }
+    installer_global_bytes="${installer_global_bytes%.}"
+    desired_global_sha="$(printf '%s' "$installer_global_bytes" | shasum -a 256)" || exit 1
+    desired_global_sha="${desired_global_sha%% *}"
+fi
+installer_global_plan "$desired_global_sha" "$installer_global_target" "$global_enabled" "$installer_cli_non_interactive" "$previous_global_sha" ||
     { installer_fail 'Global Instructions target differs, is unsafe, or needs interactive confirmation (use --global-instructions no to skip it)'; exit 1; }
 if [[ "$installer_global_action" == confirm ]]; then
     printf 'Global %s differs (current SHA-256 %s, new %s).\n' "$global_filename" "$installer_global_target_sha" "$installer_global_source_sha"
@@ -208,6 +242,10 @@ done
 # --- Plan and confirmation -----------------------------------------------------------------------------------
 printf 'Host: %s; version: %s; Rust workspace: %s; action: %s\n' "$selected_host" "$version" "$rust_version" "$installer_target_kind"
 printf 'Install: %s\nSkills: %s/{work,tooling,shared}\nCLI: %s/bin/{work,skill}\nHost discovery: %s/{work,tooling}\n' "$installer_install_dir" "$installer_skills_dir" "$installer_install_dir" "$installer_host_skills_dir"
+printf 'Response language: %s\n' "$response_language"
+if [[ "$previous_global_dir" != "$installer_global_dir" && -n "$previous_global_dir" || "$global_enabled" == 1 && "$installer_global_action" == skip ]]; then
+    printf '%s\n' 'Previous Global Instructions may remain and affect the Host context.'
+fi
 printf 'Global Instructions: %s (%s)\n' "${installer_global_target:-disabled}" "$installer_global_action"
 if [[ "$installer_cli_dry_run" == 1 ]]; then printf 'Dry run: no installation target changed.\n'; exit 0; fi
 if [[ "$installer_cli_non_interactive" != 1 ]]; then
@@ -232,7 +270,7 @@ installer_create_directories "$installer_skills_dir" &&
 installer_inject prepare || installer_transaction_failed 'prepare failed'
 installer_stage_payload && installer_build_manifest || installer_transaction_failed 'could not prepare installation resources'
 installer_state_write "$installer_tx/staged/state" "$selected_host" "$version" "$rust_version" "$installer_base_dir" \
-    "$installer_global_dir" "${installer_new_files[@]}" || installer_transaction_failed 'could not prepare install state'
+    "$installer_global_dir" "$response_language_json" "${installer_new_files[@]}" || installer_transaction_failed 'could not prepare install state'
 installer_state_read "$installer_tx/staged/state" && installer_state_matches_target || installer_transaction_failed 'prepared install state is invalid'
 plan=(work tooling shared bin host-work host-tooling)
 [[ "$installer_global_action" != install && "$installer_global_action" != replace ]] || plan+=(global)

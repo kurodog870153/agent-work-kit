@@ -17,7 +17,7 @@ Agent Work Kit（`agent-work-kit`）提供 Work 與 Tooling 兩個 Skill，協�
 1. [macOS ARM64 安裝腳本](https://github.com/kurodog870153/agent-work-kit/releases/latest/download/install-agent-work-kit-from-github-release.command)
 2. [Windows x64 安裝腳本](https://github.com/kurodog870153/agent-work-kit/releases/latest/download/install-agent-work-kit-from-github-release.bat)
 
-安裝步驟與選項請參閱 [Release 安裝指引](docs/release/README.md)。
+安裝時可設定 AI 回覆與 Work 新撰自然語言紀錄的語言偏好。安裝步驟與選項請參閱 [Release 安裝指引](docs/release/README.md)。
 
 ## 3. 使用方式
 

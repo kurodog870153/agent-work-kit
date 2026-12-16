@@ -1,21 +1,81 @@
 """Global Instructions, custom bases and preservation of unknown content."""
 
 import json
+from copy import copy
 
 from host_simulation.installed_entry import read_installed_entry
 
 from ..layout import HostLayout
-from ..verification import assert_failed, assert_installation, assert_installed_resolution, assert_success
+from ..verification import assert_failed, assert_installation, assert_installed_resolution, assert_rendered_global, assert_success
+
+
+def verify_initial_response_language(script, root, host, platform, info, run_installer):
+    for case, answer, language in (("default", "", "auto"), ("explicit", "English (UK)", "English (UK)")):
+        home = root / f"interactive first install {case}"
+        home.mkdir()
+        layout = HostLayout(home, host, platform)
+        options = ["--base-dir", str(home), "--global-instructions", "no"]
+        result = run_installer(script, home, options, answers=f"{answer}\ny\n")
+        assert_success(result)
+        assert_installation(layout, info, global_instructions=False, response_language=language)
+
+    print("[PASS] First interactive response language", flush=True)
 
 
 def select_global_instructions(package, script, layout, info, run_installer):
     home = layout.home
     assert_success(run_installer(script, home, ["--non-interactive", "--global-instructions", "yes"]))
     assert_installation(layout, info, global_instructions=True)
-    if layout.global_file.read_bytes() != (package / "instructions/global-instructions.md").read_bytes():
-        raise AssertionError("Global Instructions were not installed from the package")
-    assert_success(run_installer(script, home, ["--non-interactive", "--global-instructions", "yes"]))
+    template = (package / "instructions/global-instructions.md").read_bytes()
+    assert_rendered_global(template, layout.global_file.read_bytes(), "auto")
+    language = "日本語 (JP)"
+    global_options = ["--non-interactive", "--global-instructions", "yes"]
+    assert_success(run_installer(script, home, [*global_options, "--response-language", language]))
+    assert_installation(layout, info, global_instructions=True, response_language=language)
+    updated = layout.global_file.read_bytes()
+    assert_rendered_global(template, updated, language)
+    assert_success(run_installer(script, home, global_options))
+    assert_installation(layout, info, global_instructions=True, response_language=language)
+    assert_success(run_installer(script, home, ["--non-interactive", "--global-instructions", "no"]))
+    assert_installation(layout, info, global_instructions=False, response_language=language, retained_global=updated)
+    interactive = ["--base-dir", str(layout.base_dir), "--global-instructions", "yes",
+                   "--instructions-dir", str(layout.global_dir)]
+    assert_success(run_installer(script, home, interactive, answers="\ny\n"))
+    assert_installation(layout, info, global_instructions=True, response_language=language)
+    before_cancel = layout.snapshot()
+    cancelled = run_installer(script, home, interactive, answers="English (UK)\nn\n")
+    assert_failed(cancelled)
+    if b"installation cancelled" not in cancelled[1] + cancelled[2] or layout.snapshot() != before_cancel:
+        raise AssertionError("cancellation failed to preserve the installed response language")
+    assert_success(run_installer(script, home, interactive, answers="English (UK)\ny\n"))
+    assert_installation(layout, info, global_instructions=True, response_language="English (UK)")
+    assert_success(run_installer(script, home, [*global_options, "--response-language", " AUTO "]))
     assert_installation(layout, info, global_instructions=True)
+    assert_rendered_global(template, layout.global_file.read_bytes(), "auto")
+
+    previous_global = layout.global_file.read_bytes()
+    moved = copy(layout)
+    moved.global_dir = home / "relocated global"
+    moved.global_file = moved.global_dir / layout.global_file.name
+    retention_notice = b"Previous Global Instructions may remain"
+    moved_result = run_installer(script, home, [*global_options, "--instructions-dir", str(moved.global_dir)])
+    assert_success(moved_result)
+    if retention_notice not in moved_result[1] + moved_result[2] or layout.global_file.read_bytes() != previous_global:
+        raise AssertionError("moving Global Instructions did not preserve and report the previous file")
+    assert_installation(moved, info, global_instructions=True)
+    assert_rendered_global(template, moved.global_file.read_bytes(), "auto")
+
+    modified_global = b"# Global instructions maintained by the user\n"
+    moved.global_file.write_bytes(modified_global)
+    decline = ["--base-dir", str(layout.base_dir), "--global-instructions", "yes",
+               "--instructions-dir", str(moved.global_dir), "--response-language", "auto"]
+    declined = run_installer(script, home, decline, answers="n\ny\n")
+    assert_success(declined)
+    output = declined[1] + declined[2]
+    if b"differs" not in output or retention_notice not in output or layout.global_file.read_bytes() != previous_global:
+        raise AssertionError("declining Global replacement did not preserve and report the existing files")
+    assert_installation(moved, info, global_instructions=False, retained_global=modified_global)
+    print("[PASS] Global Instructions relocation and declined replacement", flush=True)
 
 
 def preserve_unknown_content(script, root, host, platform, common, run_installer):

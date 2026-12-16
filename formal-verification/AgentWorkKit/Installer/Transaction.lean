@@ -223,7 +223,8 @@ theorem cleared_success_is_usable (g : Bool) (old desired : Snapshot) (r : State
     (Or.inl done)).2.2
   have clear := inv.2.2.2.2.2.2.2.2.2.2.1 done
   exact ⟨⟨consistent.reader, consistent.physical, consistent.entries, consistent.identity,
-    consistent.versions, consistent.unique, consistent.actual, consistent.participants⟩, clear⟩
+    consistent.versions, consistent.unique, consistent.actual, consistent.participants,
+    consistent.language⟩, clear⟩
 
 theorem cleanup_warning_is_not_yet_usable (g : Bool) (old desired : Snapshot) (r : State.Record)
     (observe : Snapshot → State.Observation) (c : Nat → Component) (s : Machine)

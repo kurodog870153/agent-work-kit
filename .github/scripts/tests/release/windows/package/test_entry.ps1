@@ -88,7 +88,8 @@ try {
             $installDir = Join-Path $baseDir "$hostDir/agent-work-kit"
             $skillsParent = Join-Path $installDir "skills"
             $caseName = 'install formal ZIP'
-            $result = Invoke-BatchEntry $entry @('--host', $installerHost, '--non-interactive', '--global-instructions', 'no', '--base-dir', $baseDir)
+            $language = ([string] [char] 0x65E5) + [char] 0x672C + [char] 0x8A9E + ' (JP)'
+            $result = Invoke-BatchEntry $entry @('--response-language', $language, '--host', $installerHost, '--non-interactive', '--global-instructions', 'no', '--base-dir', $baseDir)
             Assert-EntrySuccess $installerHost $caseName $result
             $caseName = 'verify installed resources'
             $statePath = Join-Path $installDir 'install-state.json'
@@ -102,12 +103,12 @@ try {
                 Fail-Entry $installerHost $caseName 'required installed resources missing or obsolete resources present' $result
             }
             $caseName = 'verify installed State'
-            $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+            $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
             $releaseInfo = Get-Content -LiteralPath (Join-Path $package 'release-info.json') -Raw | ConvertFrom-Json
             if ($state.host -cne $installerHost -or $releaseInfo.host -cne $installerHost -or
                 $state.status -ne 'installed' -or $state.version -ne $releaseInfo.version -or
                 $state.rust_workspace_version -ne $releaseInfo.rust_workspace_version -or
-                $state.base_dir -ne $baseDir) { Fail-Entry $installerHost $caseName 'Windows Package state is invalid' $result }
+                $state.base_dir -ne $baseDir -or $state.response_language -cne $language) { Fail-Entry $installerHost $caseName 'Windows Package state is invalid' $result }
         } catch {
             if ($_.Exception.Message.StartsWith('[FAIL] Windows Package entry:')) { throw }
             Fail-Entry $installerHost $caseName $_.Exception.Message $result

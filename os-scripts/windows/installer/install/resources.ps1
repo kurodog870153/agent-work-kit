@@ -33,9 +33,26 @@ function Write-InstallerSkillEntry {
     [IO.File]::WriteAllText($Destination, $entry, [Text.UTF8Encoding]::new($false))
 }
 
+function New-InstallerGlobalBytes {
+    param([string] $Path, [string] $ResponseLanguage)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $Path -Force))) {
+        throw 'Global Instructions source is missing or a link'
+    }
+    $encoding = [Text.UTF8Encoding]::new($false, $true)
+    $template = $encoding.GetString([IO.File]::ReadAllBytes($Path))
+    $marker = [regex] '(?m)^\{\{RESPONSE_LANGUAGE\}\}(?=\r?$)'
+    $match = $marker.Match($template)
+    if (-not $match.Success -or [regex]::Matches($template, '\{\{RESPONSE_LANGUAGE\}\}').Count -ne 1) {
+        throw 'invalid Global Instructions template'
+    }
+    # CommonMark accepts a backslash escape before each ASCII punctuation character.
+    $line = [regex]::Replace($ResponseLanguage, '[!-/:-@\x5b-\x60\x7b-\x7e]', '\$0')
+    return ,$encoding.GetBytes($template.Substring(0, $match.Index) + $line + $template.Substring($match.Index + $match.Length))
+}
+
 # Copies the verified sources into the transaction. Shared is copied once and used by both Skills.
 function Copy-InstallerPayload {
-    param([string] $Root, [string] $WorkBinary, [string] $SkillBinary, [string] $GlobalSource, [string] $GlobalAction)
+    param([string] $Root, [string] $WorkBinary, [string] $SkillBinary, [byte[]] $GlobalBytes, [string] $GlobalAction)
     $staged = Join-Path $script:InstallerTx 'staged'
     foreach ($name in 'work', 'tooling', 'shared') {
         Copy-Item -LiteralPath (Join-Path $Root "skills/$name") -Destination (Join-Path $staged $name) -Recurse -ErrorAction Stop
@@ -47,7 +64,7 @@ function Copy-InstallerPayload {
     New-Item -ItemType Directory -Path (Join-Path $staged 'bin') -ErrorAction Stop | Out-Null
     Copy-Item -LiteralPath $WorkBinary -Destination (Join-Path $staged 'bin/work.exe') -ErrorAction Stop
     Copy-Item -LiteralPath $SkillBinary -Destination (Join-Path $staged 'bin/skill.exe') -ErrorAction Stop
-    if ($GlobalAction -in @('install', 'replace')) { Copy-Item -LiteralPath $GlobalSource -Destination (Join-Path $staged 'global') -ErrorAction Stop }
+    if ($GlobalAction -in @('install', 'replace')) { [IO.File]::WriteAllBytes((Join-Path $staged 'global'), $GlobalBytes) }
 }
 
 # Expected entries of the new installation: managed files plus the Global Instructions copy it owns.

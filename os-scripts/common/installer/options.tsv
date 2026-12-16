@@ -4,6 +4,7 @@ option	-h
 option	--host
 option	--base-dir
 option	--instructions-dir
+option	--response-language
 option	--global-instructions
 option	--non-interactive
 option	--dry-run

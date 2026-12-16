@@ -26,10 +26,12 @@ def verify_source_install(source, root, host, platform, info, common, run_instal
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
         "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
     }
-    assert_success(run_installer(source, source_home, common, extra_env=source_environment, stream_output=True))
+    language = "Français (CA)"
+    assert_success(run_installer(source, source_home, [*common, "--response-language", language],
+                                 extra_env=source_environment, stream_output=True))
     official = Path(os.environ["VALIDATED_BINARY_IDENTITY"]).parent
     consume_binaries(official, platform, os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"],
                      os.environ["BINARY_PRODUCER_ATTEMPT"])
 
-    entries = assert_installation(source_layout, info, global_instructions=False)
+    entries = assert_installation(source_layout, info, global_instructions=False, response_language=language)
     assert_installed_resolution(entries, source_layout.home)

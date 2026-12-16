@@ -14,7 +14,7 @@ from pathlib import Path
 
 from release_install_e2e.layout import HostLayout
 from release_install_e2e.package import verify_readme_download
-from release_install_e2e.verification import assert_installation, assert_installed_resolution
+from release_install_e2e.verification import assert_installation, assert_installed_resolution, assert_rendered_global
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests/release/common"))
 from downloader_server import build_test_downloaders
 
@@ -27,7 +27,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         self.server.requests.append((self.command, self.path, code))
 
 
-def exercise_public_crash(invoke, layout, info):
+def exercise_public_crash(invoke, layout, info, response_language):
     """An interrupted public install leaves a recoverable transaction; the next run restores service."""
     before = layout.snapshot()
     interrupted = invoke(INSTALLER_TEST_CRASH="verify")
@@ -37,7 +37,7 @@ def exercise_public_crash(invoke, layout, info):
     if restarted.returncode:
         raise AssertionError(f"public entry recovery failed: {restarted.stdout!r}, {restarted.stderr!r}")
     after = layout.snapshot()
-    assert_installation(layout, info, global_instructions=True)
+    assert_installation(layout, info, global_instructions=True, response_language=response_language)
     state = json.loads(layout.state.read_text(encoding="utf-8"))
     if after != before or state["status"] != "installed" or state["version"] != info["version"] or any(layout.install.glob(".agent-work-kit-txn*")):
         raise AssertionError("public entry recovery did not restore the installed resources")
@@ -88,7 +88,8 @@ def main():
             else:
                 entry = downloaders["install-agent-work-kit-from-github-release.command"]
                 command = ["/bin/bash", str(entry)]
-            command += ["--host", info["host"], "--non-interactive", "--global-instructions", "yes", "--base-dir", str(base_dir),
+            response_language = "English (US)"
+            command += ["--response-language", response_language, "--host", info["host"], "--non-interactive", "--global-instructions", "yes", "--base-dir", str(base_dir),
                         "--instructions-dir", str(global_dir)]
             entry_command = command[:4] if args.platform == "windows-x64-msvc" else command[:2]
             help_result = subprocess.run(entry_command + ["--help"], cwd=home, env=environment,
@@ -115,7 +116,7 @@ def main():
                 raise AssertionError(f"Downloader installed the wrong state: {state!r}")
             layout.global_dir = global_dir
             layout.global_file = global_dir / ("AGENTS.md" if info["host"] == "codex" else "CLAUDE.md")
-            entries = assert_installation(layout, info, global_instructions=True)
+            entries = assert_installation(layout, info, global_instructions=True, response_language=response_language)
             assert_installed_resolution(entries, home)
             suffix = ".exe" if sys.platform == "win32" else ""
             cli_bin = layout.install / "bin"
@@ -123,8 +124,8 @@ def main():
                 raise AssertionError("Downloader installed the wrong CLI set")
             instruction_name = "AGENTS.md" if info["host"] == "codex" else "CLAUDE.md"
             repository = Path(__file__).resolve().parents[3]
-            if (global_dir / instruction_name).read_bytes() != (repository / "instructions/global-instructions.md").read_bytes():
-                raise AssertionError("Downloader did not install Global Instructions at the requested path")
+            assert_rendered_global((repository / "instructions/global-instructions.md").read_bytes(),
+                                   (global_dir / instruction_name).read_bytes(), response_language)
             before_state = state_path.read_bytes()
             before_agents = (global_dir / instruction_name).read_bytes()
             for options, expected in ((["--host", info["host"], "--non-interactive", "--dry-run",
@@ -158,7 +159,7 @@ def main():
                     raise AssertionError(f"Downloader update did not fetch both release assets: {result!r}")
                 return result
 
-            exercise_public_crash(invoke_update, layout, info)
+            exercise_public_crash(invoke_update, layout, info, response_language)
             print(f"Public Downloader interruption recovery passed: {args.platform}", flush=True)
             if list(scratch.glob("agent-work-kit-release*")):
                 raise AssertionError("public crash recovery retained downloader scratch files")
