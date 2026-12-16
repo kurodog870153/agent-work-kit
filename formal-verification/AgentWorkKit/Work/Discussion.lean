@@ -1,5 +1,6 @@
 module
 
+public import AgentWorkKit.Global.Clarification
 public import AgentWorkKit.Work.Records
 
 @[expose] public section
@@ -23,9 +24,8 @@ structure Question where
   answer : Option Answer
 
 def validQuestionShape (nonblank : String → Prop) (question : Question) : Prop :=
-  nonblank question.id ∧ nonblank question.text ∧ question.options.Nodup ∧
-  (∀ id ∈ question.options, nonblank id ∧ nonblank (question.optionText id)) ∧
-  ∀ id, question.recommendation = some id → id ∈ question.options
+  Global.Clarification.validQuestionShape nonblank
+    ⟨question.id, question.text, question.options, question.optionText, question.recommendation⟩
 
 def Answer.Valid (nonblank : String → Prop) (options requests : List String)
     (answer : Answer) : Prop :=

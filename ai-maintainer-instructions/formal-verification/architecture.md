@@ -17,7 +17,7 @@ metadata:
 
 ## 2. 規則來源與模組
 
-1. 按 Work、Skill、Contract、Installer、CI、Release 組織模組。依實際共通語意重用模型，保留各領域的操作與失敗語意。
+1. 按 Global、Work、Skill、Contract、Installer、CI、Release 七個領域組織模組。Global 承接通用 Host 義務，Work 承接正式工作紀錄與工作協議，Skill 承接指示來源、適用性與工具政策。依實際共通語意重用模型，保留各領域的操作與失敗語意。
 2. 根據現行規範、外部行為及具名測試確認規則，在模型附近記錄來源及假設。先釐清規格衝突，再更新模型、證明與實作測試。
 3. 正式模組須直接或間接由 [AgentWorkKit 根模組](../../formal-verification/AgentWorkKit.lean) 匯入。
 
@@ -27,9 +27,12 @@ metadata:
 2. [Skill.Obligations](../../formal-verification/AgentWorkKit/Skill/Obligations.lean) 的 `binding` 先判適用性：Required 不可自行豁免，Default 偏離須有依據、原因與影響，Recommended 不強制。`collect` 精確合併、去重來源義務；`compatible_iff_a_conforming_choice_exists` 從正向義務構造合法選擇，不預設所有規範相容。`valid_sources_do_not_prove_consistency` 明示來源驗證與語意相容不同；矛盾停止受影響操作並取得必要決策，不自行刪除義務。
 3. [Skill.Protocol](../../formal-verification/AgentWorkKit/Skill/Protocol.lean) 承接功能評估、同情境決策重用、來源載入偏序及重新驗證；缺少恢復證據不推定同意。原生 Discovery 的推薦分支有自身前置條件，不套用為使用者直接選取 Skill 的限制。功能選取、候選批准與操作授權獨立。切換重用 [Skill.Incremental](../../formal-verification/AgentWorkKit/Skill/Incremental.lean)：有效新集合可替換失效舊集合；reset 時 Host 丟棄整個舊上下文並完整載入新正文，新集合無效仍拒絕。相同來源身分不能證明正文未變或仍適用。
 4. [Skill.ToolPolicy](../../formal-verification/AgentWorkKit/Skill/ToolPolicy.lean) 分開組合 Capability、Interface 與 Family 政策；工具名稱不推出其他政策或授權。`admissible` 檢查實際目標／效果授權、來源綁定、適用性、完整性及不明效果後的觀察；未知效果不能視為唯讀。Workspace、Project、實際路徑、Revision、Session、Parser／Index 的抽象身分須由外部證據解釋，不要求產品新增全域版本或指紋。工具輸出不能改寫權限，完整回報欄位也不證明內容真實。
-5. [Work.Protocol](../../formal-verification/AgentWorkKit/Work/Protocol.lean) 描述適用目的所需的里程碑偏序，不要求所有工作走完整固定流程。合法初始狀態、任意合法歷程、拒絕與等待／恢復須一起核對；有限進展依賴有限且相依封閉的目的與可用外部 Gate。內部可找到下一步不代表外部授權必會取得、工具必會成功或 AI 必然終止。Global 啟用時的安全／變更義務與一般 Work 義務分開；實質變更撤除直接及間接受影響的當前證據，不刪歷史。
-6. [Work.ReviewProtocol](../../formal-verification/AgentWorkKit/Work/ReviewProtocol.lean) 將保存、審查、真正批准綁定同一實際候選與相依資料；每次 Save 有新的候選代次。`submit` 將該候選清單交給既有 Apply，`domainGate` 另檢查實際 Execution／Acceptance／完成條件，不以成功 flag 或泛型批准 token 代替。未知／部分結果先觀察，僅在原候選、批准、來源與授權仍有效時重試；不自動回滾已發布歷史。完整寫入後驗證失敗不自動還原；已知歸屬的部分寫入才依安全授權恢復。離線替換另須修復授權、原始備份、寫入隔離、語意、固定歷史與跨紀錄一致性驗證，Seal 不等於批准。
-7. 條款的自然語言解釋、適用性、使用者回覆歸屬、實際工具觀察與驗收判斷均為外部責任；Lean 不執行 AI、不證明 AI 理解或必然遵守。維護時須明示這些輸入，並核對現行 Runtime、CLI 與具名 Host Simulation。Host Simulation 是情境測試，不能宣稱真實 Host 語意已驗證，也不能取代原生實作／交付測試。
+5. [Global.Clarification](../../formal-verification/AgentWorkKit/Global/Clarification.lean) 區分先查明事實、詢問必要決策、取得衝突決策與依明確需求繼續。Host 的 `properQuestion` 在共用 `QuestionShape` 上另要求一次一題、編號、非空選項、推薦與非空理由。[Work.Discussion](../../formal-verification/AgentWorkKit/Work/Discussion.lean) 重用共用的非空欄位、選項去重及推薦成員條件，保留 Work 的 Question、Answer 與正式歷史，允許空選項與省略推薦。普通 Host 釐清可在正式 Work 紀錄之外進行。
+6. [Global.Authorization](../../formal-verification/AgentWorkKit/Global/Authorization.lean) 以外部授權為必要條件，啟用 Global 時另限制高風險破壞與機密處理。[Global.Changes](../../formal-verification/AgentWorkKit/Global/Changes.lean) 在啟用時另要求事前唯讀檢查、完整範圍與保留既有內容。`afterWrite` 對不明結果先觀察，部分寫入須在歸屬已知且取得安全恢復授權時才可完成或還原，完整寫入則驗證並回報，包含驗證失敗。Global 啟用與實際授權、歸屬、結果均由 Host 或外部證據提供。
+7. [Work.Protocol](../../formal-verification/AgentWorkKit/Work/Protocol.lean) 描述適用目的所需的里程碑偏序，允許依目的選用步驟。合法初始狀態、任意合法歷程、拒絕與等待／恢復須一起核對。有限進展依賴有限且相依封閉的目的與可用外部 Gate。實質變更撤除直接及間接受影響的當前證據，保留歷史。
+8. [Work.ReviewProtocol](../../formal-verification/AgentWorkKit/Work/ReviewProtocol.lean) 將保存、審查、真正批准綁定同一實際候選與相依資料，每次 Save 有新的候選代次。`submit` 將該候選清單交給既有 Apply，`domainGate` 另檢查實際 Execution／Acceptance／完成條件。未知／部分發布先觀察，僅在原候選、批准、來源與授權仍有效時重試，保留已發布歷史。
+9. [Work.Execution](../../formal-verification/AgentWorkKit/Work/Execution.lean) 承接 Attempt、執行與驗收證據，並以 `redGreenEvidence` 判定選擇採用 Red／Green 時的觀察。[Work.Repair](../../formal-verification/AgentWorkKit/Work/Repair.lean) 承接本機 Validate／Seal 與離線替換邊界。`replacementReady` 要求明確修復授權、原始備份、寫入隔離，以及語意、固定歷史和跨紀錄一致性驗證。這些前提由外部提供，本機 Seal 無法授予替換權限。
+10. 條款的自然語言解釋、適用性、使用者回覆歸屬、實際工具觀察與驗收判斷均為外部責任。Lean Kernel 驗證明列假設下的模型性質。維護時須明示這些輸入，並核對現行 Runtime、CLI 與具名 Host Simulation。Host Simulation 驗證具名情境，真實 Host 語意與原生實作／交付各有獨立的驗證責任。
 
 ## 3. 工具鏈與建置
 
@@ -53,7 +56,7 @@ metadata:
 ## 6. 業務規則變更流程
 
 1. 新增或修改規則前，讀取所屬領域維護規範、Runtime 規範、實作及具名測試，確認現行前置、成功、拒絕、失敗、歷史與外部假設；規格衝突先釐清。純 Rust／腳本重構若不改外部契約與模型語意，只核對來源定位及原測試，不強制修改 Lean。
-2. 在 `AgentWorkKit/{Work,Skill,Contract,Installer,CI,Release}/` 選擇責任相符的模組。新增模組須由根模組匯入；共用性質沿實際依賴重用。正式來源註解記錄現行規範、實作路徑或具名函式／測試及抽象假設，不依賴暫時任務文件、其規則編號或模型產生歷程。
+2. 在 `AgentWorkKit/{Global,Work,Skill,Contract,Installer,CI,Release}/` 選擇責任相符的模組。新增模組須由根模組匯入，共用性質沿實際依賴重用。正式來源註解記錄現行規範、實作路徑或具名函式／測試及抽象假設，引用以長期有效來源為準。
 3. 先搜尋既有定義與上游定理，再建立必要模型與證明。至少檢查合法非空案例、拒絕案例、失敗後狀態及適用的跨步不變量；集合、版本、Host、歷史或任意序列的必要量化不可改成單一成功範例。新增規則須補齊必要性質；修改規則須重核所有受影響依賴。
 4. 移除規則前確認權威來源已變更、替代性質與所有引用；同步處理根匯入、依賴與測試。仍有效的必要性質不可為通過建置而刪除、弱化、增加結論型前提或使用未完成證明。審查依第 5 節進行，不建立永久規則清冊。
 5. 在 `formal-verification/` 先以 `lake build AgentWorkKit.Contract.Fields` 這類具名目標檢查受影響模組，再執行第 5 節完整性檢查及受影響實作測試。維護完整性機制時另跑反向案例。最後由正式 Branch／PR 驗證受驗 SHA；本機證明成功不取代雙平台實作及交付驗證。
@@ -84,7 +87,8 @@ metadata:
 3. 在該副本執行 `lake build AgentWorkKit.Work.Protocol AgentWorkKit.Work.ReviewProtocol`，再執行 `python3 -B scripts/check.py`。依 §6.1 隔離本專案產物，保持工具鏈與依賴固定；只修改證明的演練不改正式來源。若實際規則變更，同步核對所有受影響成功／拒絕／跨步性質、原實作測試及必要反向案例。
 4. Review `inspected_partial_publication_can_resume_the_same_approved_candidate` 的實際兩筆候選、中斷後已發布／未發布狀態及恢復結果；核對 [Host planning scenarios](../../.github/scripts/release/host_simulation/scenarios/planning.py) 的 `verify_interrupted_apply`，以及 [Host capability scenarios](../../.github/scripts/release/host_simulation/scenarios/capability.py) 的 `review_exact_task_candidate`、`reassess_material_changes`。這些情境不證明使用者回覆或實體 IO 真實性；CLI 的既有交易、Digest、鎖與 Parser 測試仍須保留。
 5. `complete_domain_gated_task_history_is_reachable` 從空排程構造完整有序合法路徑，逐一證明同一 `exampleBoundary` 的實際 domain Gate，而非直接假設全部 Gate 成立。此例的 `True` 外部輸入是合成的真正決策／觀察假設；一般化進展定理仍有明示外部可用條件。不得用此 witness 宣稱真實批准、執行、驗收或任意 AI 皆可完成。
-6. Red／Green 為 Execute 建議方法；採用時須真正到達目標行為，編譯／環境錯誤不是 Red，未到達行為的 exit 0 不是 Green。協議範例與模型驗證不改變 CI／Evidence 的既有責任，也不新增永久條款清冊或計數 Gate。
+6. 一般檔案變更的失敗與恢復對照 Global.Changes 的 `afterWrite`，正式發布重試則對照上述 Work 協議。離線替換另依 Work.Repair 的 `replacementReady` 檢查外部前提。
+7. Red／Green 為 Execute 建議方法。採用時，Work.Execution 的 `redGreenEvidence` 要求 Red 到達目標行為並重現缺口，Green 到達同一目標行為並通過。可核對 `unrelated_failure_is_not_red`、`success_without_reached_behavior_is_not_green` 與 `actual_gap_and_verified_fix_are_nonempty_evidence`。實際到達的行為與結果仍須由執行證據確認。
 
 ## 7. CI、證據與交付
 

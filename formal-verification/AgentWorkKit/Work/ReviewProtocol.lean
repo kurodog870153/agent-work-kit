@@ -1,7 +1,6 @@
 module
 
 public import AgentWorkKit.Work.Protocol
-public import AgentWorkKit.Work.Repair
 
 @[expose] public section
 namespace AgentWorkKit.Work.ReviewProtocol
@@ -266,43 +265,6 @@ theorem execution_success_is_not_task_acceptance_or_completion :
     Execution.canStart ⟨True, True⟩ task True [] ∧
       ¬ Execution.canComplete task 1 True [] := by
   simp [Execution.canStart, Execution.canComplete, Execution.prerequisitesAccepted]
-
--- skills/work/instructions/execute/instructions.md recommends Red/Green,
--- but only imposes these evidence
--- conditions WHEN that method is used. A compiler/setup failure is not Red;
--- a successful exit with no reached behavior is not Green.
-inductive TestResult where
-  | passed | targetGap | compilationFailure | setupFailure | skipped | unknown
-  deriving DecidableEq, Repr
-
-structure TestObservation where
-  behaviorReached : Bool
-  result : TestResult
-  deriving DecidableEq, Repr
-
-def redGreenEvidence (red green : TestObservation) : Bool :=
-  red.behaviorReached && decide (red.result = .targetGap) &&
-    green.behaviorReached && decide (green.result = .passed)
-
-theorem unrelated_failure_is_not_red (green : TestObservation) :
-    redGreenEvidence ⟨false, .compilationFailure⟩ green = false ∧
-    redGreenEvidence ⟨false, .setupFailure⟩ green = false := ⟨rfl, rfl⟩
-
-theorem success_without_reached_behavior_is_not_green (red : TestObservation) :
-    redGreenEvidence red ⟨false, .passed⟩ = false := by simp [redGreenEvidence]
-
-theorem actual_gap_and_verified_fix_are_nonempty_evidence :
-    redGreenEvidence ⟨true, .targetGap⟩ ⟨true, .passed⟩ = true := rfl
-
--- Repair isolation and original backups are Host obligations. Seal checks a
--- local record, not cross-record truth or permission to replace original data.
-def replacementReady (explicitAuthorization originalBackup isolatedWriters verifiedMeaning
-    verifiedPinnedHistory verifiedCrossRecordConsistency : Prop) : Prop :=
-  explicitAuthorization ∧ originalBackup ∧ isolatedWriters ∧ verifiedMeaning ∧
-    verifiedPinnedHistory ∧ verifiedCrossRecordConsistency
-
-theorem local_seal_cannot_authorize_replacing_originals (backup isolation meaning history consistent : Prop) :
-    ¬ replacementReady False backup isolation meaning history consistent := by simp [replacementReady]
 
 def exampleContent : Planning.Review (List (Apply.Candidate Nat)) Nat :=
   ⟨"reviewed-preview", [⟨⟨.task, "deliverable"⟩, 0, 7⟩,
