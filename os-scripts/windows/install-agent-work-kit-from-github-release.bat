@@ -138,11 +138,21 @@ function Clear-ReleaseStaleScratch {
 }
 $showProgress = -not ($nonInteractive -or $env:CI -or $env:GITHUB_ACTIONS -or
     [Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or [Console]::IsErrorRedirected)
+function Write-ReleaseProgress([long] $Received, [long] $Total) {
+    if ($Total -gt 0) {
+        $percent = [int] [Math]::Floor(100.0 * $Received / $Total)
+        $filled = [int] [Math]::Floor($percent / 5)
+        $line = '[{0}{1}] {2,3}% received' -f ('#' * $filled), (' ' * (20 - $filled)), $percent
+    } else {
+        $line = "$Received bytes received"
+    }
+    [Console]::Error.Write("`r$line")
+}
 function Get-ReleaseAsset {
     param([string] $Name)
     $path = Join-Path $scratch $Name
-    $activity = 'Downloading Release ZIP'
     $assetProgress = $showProgress -and $Name -ceq $archiveName
+    $progressWritten = $false
     $clock = [Diagnostics.Stopwatch]::StartNew()
     [Console]::Error.WriteLine("Downloading $Name...")
     try {
@@ -182,17 +192,17 @@ function Get-ReleaseAsset {
                         $outputStream.Write($buffer, 0, $count)
                         $received += $count
                         if ($assetProgress -and $clock.ElapsedMilliseconds -ge $nextUpdate) {
-                            if ($total -gt 0) {
-                                $percent = [int] [Math]::Floor(100.0 * $received / $total)
-                                Write-Progress -Activity $activity -Status "$percent% received" -PercentComplete $percent
-                            } else {
-                                Write-Progress -Activity $activity -Status "$received bytes received"
-                            }
+                            Write-ReleaseProgress $received $total
+                            $progressWritten = $true
                             $nextUpdate = $clock.ElapsedMilliseconds + 200
                         }
                     }
                     if ($total -ge 0 -and $received -ne $total) { throw 'incomplete transfer' }
                 } finally { $outputStream.Dispose() }
+                if ($assetProgress) {
+                    Write-ReleaseProgress $received $total
+                    $progressWritten = $true
+                }
                 return $path
             } finally { $response.Close() }
         }
@@ -200,7 +210,7 @@ function Get-ReleaseAsset {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
         throw "download failed: $Name. $_"
     } finally {
-        if ($assetProgress) { Write-Progress -Activity $activity -Completed }
+        if ($progressWritten) { [Console]::Error.WriteLine() }
     }
 }
 try {

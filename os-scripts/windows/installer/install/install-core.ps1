@@ -121,16 +121,6 @@ function Invoke-InstallerCore {
     }
     $previousState = Read-InstallerState -Path (Join-Path $installDir 'install-state.json')
     if (-not (Test-InstallerStateTarget $previousState)) { $previousState = $null }
-    if ($null -eq $responseLanguage) {
-        $defaultLanguage = if ($null -ne $previousState) { $previousState.response_language } else { 'auto' }
-        $responseLanguage = $defaultLanguage
-        if (-not $cli.NonInteractive) {
-            $answer = Read-Host "Response language [$defaultLanguage]"
-            if ($null -eq $answer) { throw 'installation cancelled' }
-            $normalized = ConvertTo-InstallerResponseLanguage $answer
-            if ($normalized) { $responseLanguage = $normalized }
-        }
-    }
     $previousGlobalDir = ''
     $previousGlobalSha = ''
     if ($null -ne $previousState -and $null -ne $previousState.global_instructions_dir) {
@@ -142,9 +132,19 @@ function Invoke-InstallerCore {
     $globalEnabled = ($null -eq $previousState) -or ($previousGlobalDir -ne '')
     if ($null -ne $cli.GlobalInstructions) { $globalEnabled = [bool] $cli.GlobalInstructions }
     elseif (-not $cli.NonInteractive) {
-        $choice = Read-InstallerChoice -Prompt 'Install Global Instructions? (y/n)' -Default $(if ($globalEnabled) { 'y' } else { 'n' })
+        $choice = Read-InstallerChoice -Prompt 'Include Global Instructions in this installation? (y/n)' -Default $(if ($globalEnabled) { 'y' } else { 'n' })
         if ($choice -notin @('y', 'n')) { throw 'invalid Global Instructions choice' }
         $globalEnabled = $choice -eq 'y'
+    }
+    if ($null -eq $responseLanguage) {
+        $defaultLanguage = if ($null -ne $previousState) { $previousState.response_language } else { 'auto' }
+        $responseLanguage = $defaultLanguage
+        if ($globalEnabled -and -not $cli.NonInteractive) {
+            $answer = Read-Host "Response language [$defaultLanguage]"
+            if ($null -eq $answer) { throw 'installation cancelled' }
+            $normalized = ConvertTo-InstallerResponseLanguage $answer
+            if ($normalized) { $responseLanguage = $normalized }
+        }
     }
     $globalDir = ''
     if ($globalEnabled) {
@@ -199,21 +199,7 @@ function Invoke-InstallerCore {
 
     Write-InstallerLog 'locations selected'
 
-    # --- Binaries ---
-    if (-not $cli.DryRun) {
-        if ($Mode -eq 'source') {
-            Push-Location (Join-Path $Root 'cli')
-            try {
-                & cargo build --release --locked -p work-cli -p skill-cli
-                if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
-            } finally { Pop-Location }
-        }
-        foreach ($binary in @($workBinary, $skillBinary)) {
-            if (-not (Test-Path -LiteralPath $binary -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $binary -Force))) { throw "release binary is missing: $binary" }
-            & $binary --help *> $null
-            if ($LASTEXITCODE -ne 0) { throw "release binary failed its startup check: $binary" }
-        }
-    }
+    # --- Installed binaries in use ---
     foreach ($binary in 'work', 'skill') {
         while (Test-InstallerBinaryInUse -Binary (Join-Path $installDir "bin/$binary.exe")) {
             if ($cli.NonInteractive) { throw "installed $binary binary is in use; close it and retry" }
@@ -234,7 +220,23 @@ function Invoke-InstallerCore {
     }
     Write-Output "Global Instructions: $(if ($script:InstallerGlobalTarget) { $script:InstallerGlobalTarget } else { 'disabled' }) ($globalAction)"
     if ($cli.DryRun) { Write-Output 'Dry run: no installation target changed.'; return }
-    if (-not $cli.NonInteractive -and (Read-InstallerChoice -Prompt 'Proceed with installation? (y/n)' -Default 'n') -ne 'y') { throw 'installation cancelled' }
+    if (-not $cli.NonInteractive -and (Read-InstallerChoice -Prompt 'Apply all planned installation changes? (y/n)' -Default 'n') -ne 'y') { throw 'installation cancelled' }
+
+    # --- Prepare and check release binaries ---
+    if (-not $cli.DryRun) {
+        if ($Mode -eq 'source') {
+            Push-Location (Join-Path $Root 'cli')
+            try {
+                & cargo build --release --locked -p work-cli -p skill-cli
+                if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
+            } finally { Pop-Location }
+        }
+        foreach ($binary in @($workBinary, $skillBinary)) {
+            if (-not (Test-Path -LiteralPath $binary -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $binary -Force))) { throw "release binary is missing: $binary" }
+            & $binary --help *> $null
+            if ($LASTEXITCODE -ne 0) { throw "release binary failed its startup check: $binary" }
+        }
+    }
 
     # --- Transaction: Prepare, Apply, Verify, Commit ---
     $script:InstallerCreatedDirs = @()

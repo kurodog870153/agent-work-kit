@@ -171,7 +171,7 @@ macOS Terminal：
 | 回覆語言 | 預設 `auto`，由 Host 判斷 | 沿用 State 的偏好 |
 | Global Instructions | 預設啟用 | 沿用 State 的設定 |
 
-1. Source、Package 和 Downloader 都支援 `--response-language <language>`，例如 `--response-language "繁體中文"`。明確指定時優先使用該值。同一 Host、同一基底的合法 State 可提供設定，即使既有資源已異動。互動模式可修改，留空接受預設。Dry Run 會顯示所選語言。
+1. Source、Package 和 Downloader 都支援 `--response-language <language>`，例如 `--response-language "繁體中文"`。明確指定時優先使用該值。同一 Host、同一基底的合法 State 可提供設定，即使既有資源已異動。互動安裝先決定是否納入 Global Instructions，啟用且未指定語言時才詢問回覆語言。留空會接受預設。Dry Run 會顯示所選語言。
 2. Work、Tooling 與已啟用的 Global Instructions 共用同組安裝的語言偏好。實際回覆語言由 Host 依適用規範判斷。
 3. 使用 `--global-instructions yes|no` 可指定是否啟用。停用、拒絕取代或改位置時會保留舊文件。舊文件及 Host 已載入的指令仍可能影響回覆。
 
