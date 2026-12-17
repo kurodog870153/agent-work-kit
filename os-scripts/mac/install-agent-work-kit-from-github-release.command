@@ -114,6 +114,8 @@ download() {
     if [[ "$name" == "$archive" && "$non_interactive" != 1 &&
           -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" && -t 0 && -t 1 && -t 2 &&
           "${TERM:-}" != dumb ]]; then
+        # Keep curl's progress bar compact so it is less likely to wrap.
+        local -x COLUMNS=27
         progress=(--progress-bar)
     fi
     release_log "downloading $name from fixed Release $release_tag"

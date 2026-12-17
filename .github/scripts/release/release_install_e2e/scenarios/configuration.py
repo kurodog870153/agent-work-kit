@@ -10,14 +10,18 @@ from ..verification import assert_cli_help, assert_failed, assert_installation, 
 
 
 def verify_initial_response_language(script, root, host, platform, info, expected_skills, run_installer):
-    for case, answer, language in (("default", "", "auto"), ("explicit", "English (UK)", "English (UK)")):
+    for case, answers, enabled, language in (
+        ("disabled", "n\ny\n", False, "auto"),
+        ("default", "y\n\ny\n", True, "auto"),
+        ("explicit", "y\nEnglish (UK)\ny\n", True, "English (UK)"),
+    ):
         home = root / f"interactive first install {case}"
         home.mkdir()
         layout = HostLayout(home, host, platform)
-        options = ["--base-dir", str(home), "--global-instructions", "no"]
-        result = run_installer(script, home, options, answers=f"{answer}\ny\n")
+        options = ["--base-dir", str(home), "--instructions-dir", str(layout.global_dir)]
+        result = run_installer(script, home, options, answers=answers)
         assert_success(result)
-        assert_installation(layout, info, expected_skills, global_instructions=False, response_language=language)
+        assert_installation(layout, info, expected_skills, global_instructions=enabled, response_language=language)
 
     print("[PASS] First interactive response language", flush=True)
 

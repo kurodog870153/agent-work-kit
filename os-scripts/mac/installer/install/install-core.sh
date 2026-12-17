@@ -152,22 +152,6 @@ for managed in "$installer_install_dir" "$installer_host_skills_dir/work" "$inst
         { installer_fail "unsafe installation target: $managed"; exit 1; }
 done
 installer_read_previous_settings
-if [[ -z "$response_language" ]]; then
-    default_language="${installer_state_response_language:-auto}"
-    response_language="$default_language"
-    if [[ "$installer_cli_non_interactive" != 1 ]]; then
-        IFS= read -r -p "Response language [$default_language] " answer ||
-            { installer_fail 'installation cancelled'; exit 1; }
-        decoded="$(installer_state_language "$answer")" ||
-            { installer_fail 'invalid response language'; exit 1; }
-        response_language="${decoded%%$'\t'*}"
-        response_language="${response_language:-$default_language}"
-    fi
-    decoded="$(installer_state_language "$response_language")" ||
-        { installer_fail 'invalid response language'; exit 1; }
-    response_language_json="${decoded#*$'\t'}"
-fi
-
 previous_global_dir=''
 previous_global_sha=''
 if [[ -n "$installer_state_host" ]]; then
@@ -184,9 +168,24 @@ if [[ -n "$installer_cli_global_instructions" ]]; then
     [[ "$installer_cli_global_instructions" == yes ]] && global_enabled=1 || global_enabled=0
 elif [[ "$installer_cli_non_interactive" != 1 ]]; then
     default_choice=y; [[ "$global_enabled" == 1 ]] || default_choice=n
-    choice="$(installer_prompt 'Install Global Instructions? (y/n)' "$default_choice")" || exit 1
+    choice="$(installer_prompt 'Include Global Instructions in this installation? (y/n)' "$default_choice")" || exit 1
     [[ "$choice" == y || "$choice" == n ]] || { installer_fail 'invalid Global Instructions choice'; exit 1; }
     [[ "$choice" == y ]] && global_enabled=1 || global_enabled=0
+fi
+if [[ -z "$response_language" ]]; then
+    default_language="${installer_state_response_language:-auto}"
+    response_language="$default_language"
+    if [[ "$global_enabled" == 1 && "$installer_cli_non_interactive" != 1 ]]; then
+        IFS= read -r -p "Response language [$default_language] " answer ||
+            { installer_fail 'installation cancelled'; exit 1; }
+        decoded="$(installer_state_language "$answer")" ||
+            { installer_fail 'invalid response language'; exit 1; }
+        response_language="${decoded%%$'\t'*}"
+        response_language="${response_language:-$default_language}"
+    fi
+    decoded="$(installer_state_language "$response_language")" ||
+        { installer_fail 'invalid response language'; exit 1; }
+    response_language_json="${decoded#*$'\t'}"
 fi
 installer_global_dir=''
 installer_global_target=''
@@ -235,17 +234,7 @@ if [[ "$global_enabled" == 1 && "$installer_global_action" == skip ]]; then
     installer_global_target=''
 fi
 
-# --- Binaries ------------------------------------------------------------------------------------------------
-if [[ "$installer_cli_dry_run" != 1 ]]; then
-    if [[ "$installer_mode" == source ]]; then
-        (cd -- "$installer_root/cli" && cargo build --release --locked -p work-cli -p skill-cli) || { installer_fail 'Rust build failed'; exit 1; }
-    fi
-    for binary in "$installer_work_binary" "$installer_skill_binary"; do
-        [[ -f "$binary" && ! -L "$binary" && -x "$binary" ]] && "$binary" --help >/dev/null 2>&1 ||
-            { installer_fail "release binary is missing or failed its startup check: $binary"; exit 1; }
-    done
-    installer_log 'binary smoke tests passed'
-fi
+# --- Installed binaries in use ---
 for binary in work skill; do
     while installer_binary_in_use "$installer_install_dir/bin/$binary"; do
         [[ "$installer_cli_non_interactive" != 1 ]] || { installer_fail "installed $binary binary is in use; close it and retry"; exit 1; }
@@ -265,8 +254,20 @@ fi
 printf 'Global Instructions: %s (%s)\n' "${installer_global_target:-disabled}" "$installer_global_action"
 if [[ "$installer_cli_dry_run" == 1 ]]; then printf 'Dry run: no installation target changed.\n'; exit 0; fi
 if [[ "$installer_cli_non_interactive" != 1 ]]; then
-    choice="$(installer_prompt 'Proceed with installation? (y/n)' n)" || exit 1
+    choice="$(installer_prompt 'Apply all planned installation changes? (y/n)' n)" || exit 1
     [[ "$choice" == y ]] || { installer_fail 'installation cancelled'; exit 1; }
+fi
+
+# --- Prepare and check release binaries ---
+if [[ "$installer_cli_dry_run" != 1 ]]; then
+    if [[ "$installer_mode" == source ]]; then
+        (cd -- "$installer_root/cli" && cargo build --release --locked -p work-cli -p skill-cli) || { installer_fail 'Rust build failed'; exit 1; }
+    fi
+    for binary in "$installer_work_binary" "$installer_skill_binary"; do
+        [[ -f "$binary" && ! -L "$binary" && -x "$binary" ]] && "$binary" --help >/dev/null 2>&1 ||
+            { installer_fail "release binary is missing or failed its startup check: $binary"; exit 1; }
+    done
+    installer_log 'binary smoke tests passed'
 fi
 
 # --- Transaction: Prepare, Apply, Verify, Commit -------------------------------------------------------------

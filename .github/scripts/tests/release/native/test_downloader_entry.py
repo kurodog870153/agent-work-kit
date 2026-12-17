@@ -161,6 +161,15 @@ class DownloaderTests(unittest.TestCase):
         finally:
             gate.set()
         self.assertEqual(0, code, data)
+        if self.windows:
+            if length_known:
+                completed = b"[####################] 100% received"
+            else:
+                completed = f"{(self.assets / self.archive).stat().st_size} bytes received".encode()
+            self.assertIn(completed, data)
+            self.assertLess(data.index(completed), data.index(b"Verifying "))
+        elif length_known:
+            self.assertRegex(data, rb"(?<!#)#{20} 100\.0%\r?\nVerifying ")
         self.assertTrue((self.root / "argv.txt").is_file(), data)
         self.assertFalse(list(self.scratch.iterdir()), data)
 
@@ -179,7 +188,7 @@ class DownloaderTests(unittest.TestCase):
                 gate = self.gate_archive(length_known=True)
 
                 def observe(data):
-                    self.assertNotRegex(data, rb"Downloading Release ZIP|% received|bytes received|-=[oO]=-|#+\s+\d+\.\d%")
+                    self.assertNotRegex(data, rb"% received|bytes received|-=[oO]=-|#+\s+\d+\.\d%")
                     if self.server.archive_half_sent.is_set() and b"Downloading agent-work-kit-" in data:
                         gate.set()
 

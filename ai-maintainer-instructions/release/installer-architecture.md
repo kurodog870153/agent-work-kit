@@ -77,7 +77,7 @@ flowchart TD
 ### 3.1 回覆語言
 
 1. Source、Package 與 Downloader 共用 `--response-language <language>`。Installer 是同組有效安裝語言偏好的唯一寫入者。
-2. 明確指定的合法值優先。省略時沿用同組 State 的語言偏好，取不到合法設定時使用 `auto`。互動模式可修改偏好，留空接受顯示的預設值。
+2. 明確指定的合法值優先。省略時沿用同組 State 的語言偏好，取不到合法設定時使用 `auto`。互動模式先決定是否納入 Global Instructions，啟用且未明確指定語言時才詢問語言，留空接受顯示的預設值。
 3. 語言值須為合法 Unicode，去除外側空白後以 UTF-8 計 1 至 256 Bytes。`auto` 接受 ASCII 大小寫變體，正式值一律使用小寫。非法編碼、控制字元、Unicode 行段分隔字元及明確指定的空白值均須拒絕。
 
 ### 3.2 Global Instructions
