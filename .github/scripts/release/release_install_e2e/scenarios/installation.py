@@ -40,7 +40,7 @@ def exercise_cli_entries(entries, root, run_installer):
             raise AssertionError("read-only CLI actions wrote installation data")
 
 
-def install_package(script, root, host, platform, info, common, run_installer):
+def install_package(script, root, host, platform, info, expected_skills, common, run_installer):
     mismatch = root / "wrong Host selection"
     mismatch.mkdir()
     wrong = HostLayout(mismatch, "claude" if host == "codex" else "codex", platform)
@@ -49,9 +49,6 @@ def install_package(script, root, host, platform, info, common, run_installer):
     home = root / "first install"
     home.mkdir()
     layout = HostLayout(home, host, platform)
-    assert_success(run_installer(script, home, [*common, "--dry-run"]))
-    if any((home / name).exists() for name in (".agents", ".codex", ".claude")):
-        raise AssertionError("dry run changed the installation target")
     # Third-party Skill symlinks remain outside our managed source boundary.
     foreign = root / "unrelated-skill"
     foreign.mkdir(exist_ok=True)
@@ -63,10 +60,22 @@ def install_package(script, root, host, platform, info, common, run_installer):
     else:
         os.symlink(foreign, foreign_link, target_is_directory=True)
     assert_success(run_installer(script, home, common))
-    entries = assert_installation(layout, info, global_instructions=False)
+    entries = assert_installation(layout, info, expected_skills, global_instructions=False)
     if foreign_link.resolve() != foreign.resolve():
         raise AssertionError("installer modified unrelated Skill")
     assert_validated_root(entries["work"], layout.home)
+    for parent in (layout.install.parent, layout.install):
+        pending = parent / ".agent-work-kit-txn"
+        pending.mkdir()
+        try:
+            read_installed_entry(layout.discovery, "work")
+        except AssertionError as error:
+            if str(error) != "installation has a pending transaction":
+                raise
+        else:
+            raise AssertionError(f"pending transaction was accepted: {pending}")
+        finally:
+            pending.rmdir()
     # Tampered entry paths must fail closed, even when correct binaries still exist.
     entry = layout.discovery / "work/SKILL.md"
     original = entry.read_bytes()
@@ -81,12 +90,15 @@ def install_package(script, root, host, platform, info, common, run_installer):
             pass
         else:
             raise AssertionError("tampered entry path was accepted")
-        assert_failed(run_installer(script, home, common))
+        assert_success(run_installer(script, home, common))
+        assert_installation(layout, info, expected_skills, global_instructions=False)
+        if entry.read_bytes() != original:
+            raise AssertionError("reinstallation did not repair the tampered entry")
     finally:
         entry.write_bytes(original)
     first = layout.snapshot()
     assert_success(run_installer(script, home, [*common, "--base-dir", str(home)]))
-    assert_installation(layout, info, global_instructions=False)
+    assert_installation(layout, info, expected_skills, global_instructions=False)
     if layout.snapshot() != first:
         raise AssertionError("reinstalling changed the installed resources")
     return layout

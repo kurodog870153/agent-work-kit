@@ -54,16 +54,23 @@ function New-InstallerGlobalBytes {
 function Copy-InstallerPayload {
     param([string] $Root, [string] $WorkBinary, [string] $SkillBinary, [byte[]] $GlobalBytes, [string] $GlobalAction)
     $staged = Join-Path $script:InstallerTx 'staged'
+    $payload = Join-Path $staged 'root'
+    foreach ($directory in 'root/skills', 'root/bin', 'host-work', 'host-tooling') {
+        [IO.Directory]::CreateDirectory((Join-Path $staged $directory)) | Out-Null
+    }
     foreach ($name in 'work', 'tooling', 'shared') {
-        Copy-Item -LiteralPath (Join-Path $Root "skills/$name") -Destination (Join-Path $staged $name) -Recurse -ErrorAction Stop
+        Copy-Item -LiteralPath (Join-Path $Root "skills/$name") -Destination (Join-Path $payload "skills/$name") -Recurse -ErrorAction Stop
     }
     foreach ($name in 'work', 'tooling') {
-        Write-InstallerSkillEntry -Root $Root -Name $name -Destination (Join-Path $staged "host-$name")
-        Remove-Item -LiteralPath (Join-Path $staged "$name/SKILL.md") -ErrorAction Stop
+        Write-InstallerSkillEntry -Root $Root -Name $name -Destination (Join-Path $staged "host-$name/SKILL.md")
+        Remove-Item -LiteralPath (Join-Path $payload "skills/$name/SKILL.md") -ErrorAction Stop
     }
-    New-Item -ItemType Directory -Path (Join-Path $staged 'bin') -ErrorAction Stop | Out-Null
-    Copy-Item -LiteralPath $WorkBinary -Destination (Join-Path $staged 'bin/work.exe') -ErrorAction Stop
-    Copy-Item -LiteralPath $SkillBinary -Destination (Join-Path $staged 'bin/skill.exe') -ErrorAction Stop
+    Copy-Item -LiteralPath $WorkBinary -Destination (Join-Path $payload 'bin/work.exe') -ErrorAction Stop
+    Copy-Item -LiteralPath $SkillBinary -Destination (Join-Path $payload 'bin/skill.exe') -ErrorAction Stop
+    if ((Get-InstallerFileSha256 $WorkBinary) -cne (Get-InstallerFileSha256 (Join-Path $payload 'bin/work.exe')) -or
+        (Get-InstallerFileSha256 $SkillBinary) -cne (Get-InstallerFileSha256 (Join-Path $payload 'bin/skill.exe'))) {
+        throw 'prepared CLI binaries differ from their source'
+    }
     if ($GlobalAction -in @('install', 'replace')) { [IO.File]::WriteAllBytes((Join-Path $staged 'global'), $GlobalBytes) }
 }
 
@@ -71,7 +78,11 @@ function Copy-InstallerPayload {
 function Get-InstallerNewManifest {
     param([string] $GlobalDir, [string] $GlobalTarget, [string] $GlobalSourceSha)
     $staged = Join-Path $script:InstallerTx 'staged'
-    $entries = @(Get-InstallerActualManifest -InstallDir $staged -Staged)
+    $stagedGlobal = Join-Path $staged 'global'
+    if ((Test-InstallerExists $stagedGlobal) -and (Get-InstallerFileSha256 $stagedGlobal) -cne $GlobalSourceSha) {
+        throw 'prepared Global Instructions differ from the expected content'
+    }
+    $entries = @(Get-InstallerActualManifest -InstallDir (Join-Path $staged 'root') -StagedHostEntries $staged)
     if ($entries.Count -eq 0 -or $null -eq $entries[0]) { throw 'no installation resources were prepared' }
     if (-not [string]::IsNullOrEmpty($GlobalDir)) { $entries += "$GlobalSourceSha  global/$([IO.Path]::GetFileName($GlobalTarget))" }
     return $entries

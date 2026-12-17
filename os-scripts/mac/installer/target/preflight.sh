@@ -50,6 +50,27 @@ installer_path_overlaps() {
     [[ "$1" == "$2" || "$1" == "$2"/* || "$2" == "$1"/* ]]
 }
 
+# Walk the existing source's ancestors by identity so aliases on a
+# case-insensitive volume cannot hide a source inside a managed directory.
+installer_directory_contains() {
+    local root="$1" probe="$2"
+    while [[ "$probe" != / ]]; do
+        [[ "$root" != "$probe" && ! "$root" -ef "$probe" ]] || return 0
+        probe="${probe%/*}"
+        [[ -n "$probe" ]] || probe=/
+    done
+    return 1
+}
+
+installer_global_target_separate() {
+    local target="$1" managed
+    for managed in "$installer_tx" "$installer_install_dir" "$installer_host_skills_dir/work" "$installer_host_skills_dir/tooling"; do
+        if installer_path_overlaps "$target" "$managed" || installer_directory_contains "$managed" "${target%/*}"; then
+            return 1
+        fi
+    done
+}
+
 # A source tree holds only regular, non-linked Markdown or YAML files below real directories.
 installer_source_tree_safe() {
     local source="$1" entry
@@ -73,29 +94,21 @@ installer_sources_safe() {
         { installer_fail 'Shared source is missing or unsafe'; return 1; }
 }
 
-# One root owns all managed files; Host Skills may contain arbitrary unrelated Skills.
-installer_inspect_targets() {
-    local install="$1" name entry
-    installer_target_kind=unsafe
-    installer_target_reason=''
+# Validate each owned root without traversing unrelated Host Skills.
+installer_owned_directory_safe() {
+    local root="$1" parent_device device invalid
+    installer_directory_path_safe "$root" || return 1
+    [[ -e "$root" ]] || return 0
+    parent_device="$(stat -f %d "${root%/*}")" || return 1
+    invalid="$(find -x "$root" ! -type f ! -type d -print -quit)" || return 1
+    [[ -z "$invalid" ]] || return 1
+    device="$(find -x "$root" -type d -exec stat -f %d {} + | LC_ALL=C sort -u)" || return 1
+    [[ "$device" == "$parent_device" ]]
+}
+
+installer_read_previous_settings() {
     installer_state_clear
-    if [[ -e "$install/install-state.json" || -L "$install/install-state.json" ]]; then
-        installer_state_read "$install/install-state.json" || { installer_target_reason='install-state.json is invalid'; return; }
-        installer_state_matches_target ||
-            { installer_target_reason='install state belongs to another Host or installation directory'; return; }
-        installer_manifest_matches "$install" "${installer_state_files[@]}" ||
-            { installer_target_reason='installed content differs from the recorded installation'; return; }
-        installer_target_kind=managed
-        return
+    if ! installer_state_read "$installer_install_dir/install-state.json" || ! installer_state_matches_target; then
+        installer_state_clear
     fi
-    if [[ -d "$install" && -n "$(find "$install" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-        installer_target_reason="existing content without a valid install state: $install"
-        return
-    fi
-    for name in work tooling; do
-        entry="$installer_host_skills_dir/$name"
-        [[ ! -e "$entry" && ! -L "$entry" ]] ||
-            { installer_target_reason="Host discovery entry is occupied: $entry"; return; }
-    done
-    installer_target_kind=new
 }

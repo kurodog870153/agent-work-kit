@@ -87,27 +87,42 @@ function Invoke-InstallerCore {
     if (-not (Test-InstallerDirectoryPathSafe -Path $installDir)) { throw 'unsafe installation directory' }
     if (-not (Test-InstallerDirectoryPathSafe -Path $hostSkillsDir)) { throw 'unsafe Host Skills directory' }
     if (Test-InstallerPathOverlap $installDir $hostSkillsDir) { throw 'installation directory must not overlap the Host Skills directory' }
+    $sourceDirectory = [IO.Path]::GetFullPath($Root)
+    $workingDirectory = (Get-Location).ProviderPath
+    foreach ($managed in $installDir, (Join-Path $hostSkillsDir 'work'), (Join-Path $hostSkillsDir 'tooling')) {
+        $prefix = $managed.TrimEnd('\', '/') + '\'
+        foreach ($directory in $sourceDirectory, $workingDirectory) {
+            if (($directory.TrimEnd('\', '/') + '\').StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "installation target contains the source or working directory: $managed"
+            }
+        }
+    }
     $skillsDir = Join-Path $installDir 'skills'
     $script:InstallerInstallDir = $installDir
     $script:InstallerHostSkillsDir = $hostSkillsDir
     $script:InstallerSelectedHost = $selectedHost
     $script:InstallerSkillsDir = $skillsDir
     $script:InstallerBaseDir = $baseDir
-    $script:InstallerTx = Join-Path $installDir '.agent-work-kit-txn'
+    $script:InstallerTx = Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn'
+    $legacyTx = Join-Path $installDir '.agent-work-kit-txn'
     $script:InstallerCreatedDirs = @()
+    $script:InstallerRecordCreated = $false
     $script:InstallerGlobalTarget = ''
 
     # --- Recovery and target inspection ---
+    if (Test-InstallerExists $legacyTx) { throw "unsupported legacy installation transaction; preserved for review: $legacyTx" }
     if (Test-InstallerExists $script:InstallerTx) {
         if ($cli.DryRun) { throw 'dry run cannot resolve a pending installation transaction' }
         Restore-InstallerInterrupted
+        if (Test-InstallerExists $script:InstallerTx) { throw 'installation transaction still awaits cleanup' }
     }
-    $inspection = Get-InstallerTargetInspection -InstallDir $installDir -HostSkillsDir $hostSkillsDir
-    if ($inspection.Kind -eq 'unsafe') {
-        throw "targets cannot be installed: $($inspection.Reason). Existing content is preserved and not taken over; inspect it yourself or choose other directories."
+    foreach ($managed in $installDir, (Join-Path $hostSkillsDir 'work'), (Join-Path $hostSkillsDir 'tooling')) {
+        Get-InstallerOwnedTree $managed | Out-Null
     }
+    $previousState = Read-InstallerState -Path (Join-Path $installDir 'install-state.json')
+    if (-not (Test-InstallerStateTarget $previousState)) { $previousState = $null }
     if ($null -eq $responseLanguage) {
-        $defaultLanguage = if ($inspection.Kind -eq 'managed') { $inspection.State.response_language } else { 'auto' }
+        $defaultLanguage = if ($null -ne $previousState) { $previousState.response_language } else { 'auto' }
         $responseLanguage = $defaultLanguage
         if (-not $cli.NonInteractive) {
             $answer = Read-Host "Response language [$defaultLanguage]"
@@ -118,13 +133,13 @@ function Invoke-InstallerCore {
     }
     $previousGlobalDir = ''
     $previousGlobalSha = ''
-    if ($inspection.Kind -eq 'managed' -and $null -ne $inspection.State.global_instructions_dir) {
-        $previousGlobalDir = [string] $inspection.State.global_instructions_dir
-        foreach ($entry in $inspection.State.files) { if ($entry.path.StartsWith('global/', [StringComparison]::Ordinal)) { $previousGlobalSha = $entry.sha256 } }
+    if ($null -ne $previousState -and $null -ne $previousState.global_instructions_dir) {
+        $previousGlobalDir = [string] $previousState.global_instructions_dir
+        foreach ($entry in $previousState.files) { if ($entry.path.StartsWith('global/', [StringComparison]::Ordinal)) { $previousGlobalSha = $entry.sha256 } }
     }
 
     # --- Global Instructions ---
-    $globalEnabled = ($inspection.Kind -eq 'new') -or ($previousGlobalDir -ne '')
+    $globalEnabled = ($null -eq $previousState) -or ($previousGlobalDir -ne '')
     if ($null -ne $cli.GlobalInstructions) { $globalEnabled = [bool] $cli.GlobalInstructions }
     elseif (-not $cli.NonInteractive) {
         $choice = Read-InstallerChoice -Prompt 'Install Global Instructions? (y/n)' -Default $(if ($globalEnabled) { 'y' } else { 'n' })
@@ -148,10 +163,11 @@ function Invoke-InstallerCore {
         try { $globalDir = [IO.Path]::GetFullPath($globalInput).TrimEnd('\', '/') } catch { throw "invalid --instructions-dir path <$globalInput>: $_" }
         if (-not (Test-InstallerDirectoryPathSafe -Path $globalDir)) { throw 'unsafe Global Instructions directory' }
         $script:InstallerGlobalTarget = Join-Path $globalDir $globalFilename
-        if ((Test-InstallerPathOverlap $script:InstallerGlobalTarget $skillsDir) -or (Test-InstallerPathOverlap $script:InstallerGlobalTarget $installDir) -or
+        if ((Test-InstallerPathOverlap $script:InstallerGlobalTarget $script:InstallerTx) -or
+            (Test-InstallerPathOverlap $script:InstallerGlobalTarget $installDir) -or
             (Test-InstallerPathOverlap $script:InstallerGlobalTarget (Join-Path $hostSkillsDir 'work')) -or
             (Test-InstallerPathOverlap $script:InstallerGlobalTarget (Join-Path $hostSkillsDir 'tooling'))) {
-            throw 'Global Instructions must be outside the Skills and CLI directories'
+            throw 'Global Instructions must be outside the managed and transaction directories'
         }
         if (-not (Test-InstallerPathEqual $globalDir $previousGlobalDir)) { $previousGlobalSha = '' }
     }
@@ -167,13 +183,18 @@ function Invoke-InstallerCore {
         $plan = Get-InstallerGlobalPlan -DesiredSha $desiredGlobalSha -Target $script:InstallerGlobalTarget -Enabled $globalEnabled `
             -NonInteractive $cli.NonInteractive -PreviousSha $previousGlobalSha
     } catch {
-        throw "Global Instructions target differs, is unsafe, or needs interactive confirmation (use --global-instructions no to skip it): $($_.Exception.Message)"
+        throw "Global Instructions target is unsafe or could not be read: $($_.Exception.Message)"
     }
     $globalAction = $plan.Action
     if ($globalAction -eq 'confirm') {
         Write-Output "Global $globalFilename differs (current SHA-256 $($plan.TargetSha256), new $($plan.SourceSha256))."
         if ((Read-InstallerChoice -Prompt "Replace Global ${globalFilename}? (y/n)" -Default 'n') -eq 'y') { $globalAction = 'replace' }
-        else { $globalAction = 'skip'; $globalDir = ''; $script:InstallerGlobalTarget = '' }
+        else { $globalAction = 'skip' }
+    }
+    if ($globalEnabled -and $globalAction -eq 'skip') {
+        Write-Output "Global Instructions differ; leaving $script:InstallerGlobalTarget unchanged."
+        $globalDir = ''
+        $script:InstallerGlobalTarget = ''
     }
 
     Write-InstallerLog 'locations selected'
@@ -201,11 +222,11 @@ function Invoke-InstallerCore {
     }
 
     # --- Plan and confirmation ---
-    Write-Output "Host: $selectedHost; version: $version; Rust workspace: $rustVersion; action: $($inspection.Kind)"
-    Write-Output "Install: $installDir"
-    Write-Output "Skills: $skillsDir\{work,tooling,shared}"
-    Write-Output "Host discovery: $hostSkillsDir\{work,tooling}"
-    Write-Output "CLI: $installDir\bin\{work,skill}"
+    Write-Output "Host: $selectedHost; version: $version; Rust workspace: $rustVersion"
+    Write-Output 'Installation replaces these directories entirely, including custom files:'
+    Write-Output "  $installDir"
+    Write-Output "  $(Join-Path $hostSkillsDir 'work')"
+    Write-Output "  $(Join-Path $hostSkillsDir 'tooling')"
     Write-Output "Response language: $responseLanguage"
     if (($previousGlobalDir -and -not (Test-InstallerPathEqual $globalDir $previousGlobalDir)) -or
         ($globalEnabled -and $globalAction -eq 'skip')) {
@@ -219,14 +240,10 @@ function Invoke-InstallerCore {
     $script:InstallerCreatedDirs = @()
     $started = $false
     try {
-        New-InstallerDirectories -Path $installDir
+        New-InstallerDirectories -Path (Split-Path -Parent $installDir)
         Start-InstallerTx
         $started = $true
-        New-InstallerDirectories -Path $skillsDir
-        New-InstallerDirectories -Path (Join-Path $hostSkillsDir 'work')
-        New-InstallerDirectories -Path (Join-Path $hostSkillsDir 'tooling')
-        if ($globalDir -ne '') { New-InstallerDirectories -Path $globalDir }
-        Add-InstallerTxCreated -Directories $script:InstallerCreatedDirs -Reset
+        $script:InstallerRecordCreated = $true
         Invoke-InstallerInject 'prepare'
         Copy-InstallerPayload -Root $Root -WorkBinary $workBinary -SkillBinary $skillBinary -GlobalBytes $globalBytes -GlobalAction $globalAction
         $entries = Get-InstallerNewManifest -GlobalDir $globalDir -GlobalTarget $script:InstallerGlobalTarget -GlobalSourceSha $plan.SourceSha256
@@ -234,9 +251,11 @@ function Invoke-InstallerCore {
         Write-InstallerState -Path $statePath -InstallerHost $selectedHost -Version $version -RustVersion $rustVersion `
             -BaseDir $baseDir -GlobalDir $globalDir -ResponseLanguage $responseLanguage -Files $entries
         if (-not (Test-InstallerStateTarget (Read-InstallerState -Path $statePath))) { throw 'prepared install state is invalid' }
-        $components = @('work', 'tooling', 'shared', 'bin', 'host-work', 'host-tooling')
+        New-InstallerDirectories -Path $hostSkillsDir
+        if ($globalDir -ne '') { New-InstallerDirectories -Path $globalDir }
+        $components = @('root', 'host-work', 'host-tooling')
         if ($globalAction -in @('install', 'replace')) { $components += 'global' }
-        Write-InstallerTxPlan -Names ($components + 'state')
+        Write-InstallerTxPlan -Names $components
         foreach ($component in $components) { Invoke-InstallerTxApply -Name $component }
         Write-InstallerLog 'prepared and applied'
         Invoke-InstallerInject 'verify'

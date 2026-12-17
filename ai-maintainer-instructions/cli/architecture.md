@@ -278,7 +278,7 @@ flowchart LR
 4. Workspace 的完整編譯、Discovery、Execution、Doc 及跨平台 Evidence 契約由 [Actions 驗證規範](../github/actions/validation.md) 定義；本節只定義測試責任，不重複 CI 編排。
 5. 測試承接遵循 [驗證責任與測試承接](../formal-verification/architecture.md#8-驗證責任與測試承接)；本節 Owner 邊界、公開 Parser／Serde／Schema、資料歷史及原生 IO 各有獨立保護責任。
 
-6. 維護者依實際差異驗證新增或變更的行為及 Bug Fix，補足自動化測試缺口或指出可承接的具名案例與斷言。回歸案例須能偵測原始缺陷。純重構核對受影響行為的既有覆蓋，並保留原生與整合層的獨有保護。此責任適用於本專案維護，與 Work 啟用無關。
+6. 維護者新增或變更 CLI 測試前，核對受影響契約、Owner、既有案例及其實際 Assertion，優先補強適用的既有案例；只有新增錯誤偵測責任才增加獨立測試或跨層執行。依實際差異驗證行為及 Bug Fix，補足缺口或指出可承接的具名案例與斷言。回歸案例須能偵測原始缺陷。純重構核對既有覆蓋，並保留原生與整合層的獨有保護。此責任適用於本專案維護，與 Work 啟用無關。
 
 ## 7. 形式化規格維護
 

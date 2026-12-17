@@ -2,10 +2,12 @@
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -118,6 +120,93 @@ class DownloaderTests(unittest.TestCase):
                                  expect_pause=True, before_enter=cleaned, timeout=90)
         self.assertEqual(1, code)
         self.assertIn(b"nested verification error", data)
+        self.assertIn(b"Downloading " + self.archive.encode(), data)
+        self.assertNotRegex(data, rb"% received|bytes received|-=[oO]=-|#+\s+\d+\.\d%")
+
+    def slow_package(self):
+        self.package()
+        archive = self.assets / self.archive
+        with zipfile.ZipFile(archive, "a") as package:
+            info = zipfile.ZipInfo("slow-transfer.bin")
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | 0o644) << 16
+            package.writestr(info, bytes(768 * 1024))
+        write_checksum(self.assets, self.archive)
+
+    def gate_archive(self, length_known):
+        self.server.archive_length_known = length_known
+        self.server.archive_half_sent = threading.Event()
+        self.server.archive_gate = threading.Event()
+        return self.server.archive_gate
+
+    def check_terminal_progress(self, length_known):
+        self.slow_package()
+        gate = self.gate_archive(length_known)
+        env = interactive_environment(self.environment)
+        env["TERM"] = "xterm"
+        if length_known:
+            marker = rb"\b[1-9]\d?% received" if self.windows else rb"#+\s+[1-9]\d?\.\d%"
+        else:
+            marker = rb"[1-9]\d* bytes received" if self.windows else rb"-=[oO]=-"
+
+        def observe(data):
+            if not gate.is_set() and re.search(marker, data):
+                if not length_known:
+                    self.assertNotRegex(data, rb"\d(?:\.\d+)?%")
+                gate.set()
+
+        try:
+            code, data = run_console(self.downloader, ("--host", "codex"), env,
+                                     expect_pause=True, terminal_output=True, observe=observe)
+        finally:
+            gate.set()
+        self.assertEqual(0, code, data)
+        self.assertTrue((self.root / "argv.txt").is_file(), data)
+        self.assertFalse(list(self.scratch.iterdir()), data)
+
+    def test_known_length_shows_progress_during_transfer(self):
+        self.check_terminal_progress(True)
+
+    def test_unknown_length_shows_activity_without_percentage(self):
+        self.check_terminal_progress(False)
+
+    def test_ci_and_noninteractive_console_use_phase_messages(self):
+        self.slow_package()
+        for flag, variables in ((None, {"CI": "true"}), (None, {"GITHUB_ACTIONS": "true"}),
+                                ("--non-interactive", {})):
+            with self.subTest(flag=flag, variables=variables):
+                env = {**interactive_environment(self.environment), "TERM": "xterm", **variables}
+                gate = self.gate_archive(length_known=True)
+
+                def observe(data):
+                    self.assertNotRegex(data, rb"Downloading Release ZIP|% received|bytes received|-=[oO]=-|#+\s+\d+\.\d%")
+                    if self.server.archive_half_sent.is_set() and b"Downloading agent-work-kit-" in data:
+                        gate.set()
+
+                options = ("--host", "codex", flag) if flag else ("--host", "codex")
+                try:
+                    code, data = run_console(self.downloader, options, env, expect_pause=False,
+                                             terminal_output=True, observe=observe)
+                finally:
+                    gate.set()
+                self.assertEqual(0, code, data)
+
+    def test_redirected_streams_use_phase_messages(self):
+        self.package()
+        result = self.run_downloader(environment=interactive_environment(self.environment))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(b"Downloading " + self.archive.encode() + b"...", result.stderr)
+        self.assertIn(b"Verifying " + self.archive.encode() + b"...", result.stderr)
+        self.assertIn(b"Starting Package installer...", result.stderr)
+        self.assertNotIn(b"\r", result.stderr.replace(b"\r\n", b"\n"))
+        self.assertNotIn(b"Press Enter", result.stdout + result.stderr)
+
+    def test_ci_without_host_exits_without_reading_console(self):
+        env = {**interactive_environment(self.environment), "CI": "true"}
+        code, data = run_console(self.downloader, (), env, expect_pause=False)
+        self.assertEqual(2, code, data)
+        self.assertIn(b"--host is required", data)
+        self.assertEqual(0, self.server.requests)
 
     def test_help_does_not_download(self):
         self.assertEqual(0, self.run_downloader("--help").returncode)
@@ -161,6 +250,24 @@ class DownloaderTests(unittest.TestCase):
         self.assertEqual(1, self.server.requests)
         self.assertFalse((self.root / "argv.txt").exists())
 
+    def test_asset_redirect_preserves_transport_policy(self):
+        self.package()
+        original = f"/{TAG}/{self.archive}"
+        redirected = f"/{TAG}/redirected.zip"
+        (self.assets / self.archive).rename(self.assets / "redirected.zip")
+        self.server.redirects[original] = "redirected.zip"
+        self.assertEqual(0, self.run_downloader().returncode)
+        self.assertEqual(3, self.server.requests)
+
+        argv = self.root / "argv.txt"
+        argv.unlink()
+        self.server.redirects[original] = redirected
+        self.server.redirects[redirected] = (self.assets / "redirected.zip").as_uri()
+        result = self.run_downloader()
+        self.assertEqual(1, result.returncode)
+        self.assertIn(b"download failed", result.stderr)
+        self.assertFalse(argv.exists())
+
     def test_package_release_tag_mismatch(self):
         self.package({self.entry: WINDOWS_PACKAGE if self.windows else b"exit 0\n",
                       "release-info.json": b'{"tag":"v999.0.0"}'})
@@ -170,7 +277,10 @@ class DownloaderTests(unittest.TestCase):
     def test_interrupted_transfer(self):
         self.package()
         self.server.interrupt_archive = True
-        self.assertNotEqual(0, self.run_downloader().returncode)
+        result = self.run_downloader()
+        self.assertEqual(1, result.returncode)
+        self.assertIn(b"download failed", result.stderr)
+        self.assertFalse((self.root / "argv.txt").exists())
         self.assertEqual(2, self.server.requests)
 
     def test_abandoned_owned_scratch_is_removed(self):
@@ -183,20 +293,20 @@ class DownloaderTests(unittest.TestCase):
         self.assertEqual(0, self.run_downloader().returncode)
         self.assertFalse(stale.exists())
 
-    def test_old_scratch_and_old_owner_are_not_claimed(self):
-        legacy = self.scratch / ("work-release-123456789" if self.windows else "work-release.ABCDEFGH")
-        legacy.mkdir()
-        (legacy / ".work-release-owner").write_text("work-release-v1|99999999" if self.windows
-            else "work-release-v1 99999999\n", encoding="ascii")
+    def test_unrelated_scratch_and_unrecognized_owner_are_not_claimed(self):
+        unrelated = self.scratch / "unrelated-download"
+        unrelated.mkdir()
+        marker = unrelated / "keep.txt"
+        marker.write_bytes(b"keep")
         wrong_owner = self.scratch / ("agent-work-kit-release-123456789" if self.windows
                                       else "agent-work-kit-release.ABCDEFGH")
         wrong_owner.mkdir()
-        (wrong_owner / ".agent-work-kit-release-owner").write_text("work-release-v1|99999999" if self.windows
-            else "work-release-v1 99999999\n", encoding="ascii")
+        owner = wrong_owner / ".agent-work-kit-release-owner"
+        owner.write_bytes(b"unrecognized owner\n")
         self.package()
         self.assertEqual(0, self.run_downloader(retained=(wrong_owner,)).returncode)
-        self.assertTrue(legacy.is_dir())
-        self.assertTrue(wrong_owner.is_dir())
+        self.assertEqual(b"keep", marker.read_bytes())
+        self.assertEqual(b"unrecognized owner\n", owner.read_bytes())
 
     def test_unsafe_zip_member(self):
         self.package({"../outside": b"escape"})

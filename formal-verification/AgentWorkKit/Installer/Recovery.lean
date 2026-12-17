@@ -10,7 +10,7 @@ open Identity Transaction
 
 -- os-scripts/{mac,windows}/installer/transaction/transaction:
 -- durable decision in installer_tx_recover/Restore-InstallerInterrupted;
--- external-file restore checks preserve unknown modification; no-plan/legacy
+-- external-file restore checks preserve unknown modification; current no-plan
 -- transaction safety checks and per-participant failure/crash cases.
 -- Safe is native evidence about plan format/target, physical files, backups
 -- and ownership. It is not a premise asserting successful recovery. Each
@@ -58,7 +58,7 @@ theorem owned_external_file_can_be_restored (old staged : Option Nat) :
   simp [restoreExternal]
 
 def externalFile (c : Component) : Bool :=
-  c == .hostWork || c == .hostTooling || c == .global
+  c == .global
 
 def protectedProgress (old staged current : Snapshot) (progress : Component → Bool)
     (c : Component) : Bool :=

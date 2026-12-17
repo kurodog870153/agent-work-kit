@@ -61,7 +61,8 @@ for ((index=0; index<$#; index++)); do
     fi
 done
 if [[ -z "$selected_host" ]]; then
-    [[ "$non_interactive" != 1 ]] || { printf 'Error: --host is required in non-interactive mode.\n' >&2; exit 2; }
+    [[ "$non_interactive" != 1 && -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" && -t 0 ]] ||
+        { printf 'Error: --host is required in non-interactive mode.\n' >&2; exit 2; }
     read -r -p 'Select Host: 1) Codex, 2) Claude Code [] ' answer || exit 1
     case "$answer" in
         1) selected_host=codex ;;
@@ -108,8 +109,15 @@ printf 'agent-work-kit-release-v1 %s\n' "$" > "$scratch/.agent-work-kit-release-
 
 download() {
     local name="$1" url="$release_base/$1"
+    local -a progress=(--silent --show-error)
+    printf 'Downloading %s...\n' "$name" >&2
+    if [[ "$name" == "$archive" && "$non_interactive" != 1 &&
+          -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" && -t 0 && -t 1 && -t 2 &&
+          "${TERM:-}" != dumb ]]; then
+        progress=(--progress-bar)
+    fi
     release_log "downloading $name from fixed Release $release_tag"
-    if /usr/bin/curl --fail --location --silent --show-error \
+    if /usr/bin/curl --fail --location "${progress[@]}" \
         --proto "$curl_protocol" --proto-redir "$curl_protocol" \
         --connect-timeout 10 --max-time 120 --output "$scratch/$name" "$url"; then
         release_log "downloaded $name"
@@ -122,6 +130,7 @@ download() {
 
 download "$checksum" || exit 1
 download "$archive" || exit 1
+printf 'Verifying %s...\n' "$archive" >&2
 expected=''
 while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" =~ ^([0-9a-f]{64})\ \ ([A-Za-z0-9._-]+)$ ]]; then
@@ -172,5 +181,6 @@ IFS=$'\t' read -r package_tag package_host package_target <<< "$package_identity
     printf 'Error: Package Release identity does not match Downloader.\n' >&2; exit 1;
 }
 release_log 'starting verified Package installer'
+printf 'Starting Package installer...\n' >&2
 AGENT_WORK_KIT_INSTALLER_NESTED=1 /bin/bash "$entry" "${forward_args[@]}"
 exit $?

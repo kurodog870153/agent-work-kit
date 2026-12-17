@@ -174,11 +174,10 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 ### 3.1 啟用與探索
 
-1. Host 透過 Skill Discovery 啟用 Skill，直接使用生成的實體入口所提供的絕對路徑，不自行推導安裝位置或依賴 CWD／PATH。
-2. 首次信任及使用 Bootstrap 前須確認合法來源及必要檔案，不依賴尚未解析的 CLI。
-3. 讀取 Shared Bootstrap、適用 Modules 與自身 Root，再依需求逐層探索直接子節點 Metadata。
-4. 僅沿適用分支探索，不全樹掃描、建立持久化 Metadata Index 或預載未選取正文；維護、完整性審查與必要測試除外。
-5. Host 選取適用的葉節點或上層節點，展開完整祖先鏈與適用 Reference，不必重複選取已涵蓋的祖先。
+1. **找到入口。** Host 透過 Skill Discovery 啟用 Skill，使用生成的 `SKILL.md` 提供的絕對路徑。入口是安裝位置的來源。
+2. **確認來源。** 首次讀取 Bootstrap 前，Host 先確認來源合法、必要檔案齊備，且安裝符合第 6 節的使用條件。此時尚未解析的 CLI 不參與這項檢查。
+3. **讀取共用與領域指令。** Host 讀取 Shared Bootstrap、適用的 Module 和該 Skill 的 Root，再按需求由 Root 逐層查看直接子節點的 Metadata。
+4. **載入選取的分支。** Host 可選取上層節點或葉節點。載入完整祖先鏈與適用的 Reference，已包含的祖先只需載入一次。全樹掃描、持久化 Metadata 索引與預載未選取正文，只適用於維護、完整性審查或必要測試。
 
 #### 功能感知與使用確認
 
@@ -342,12 +341,18 @@ Tooling 為獨立 Runtime Skill，可單獨啟用，不另設 Tooling Rust 領�
 
 ## 6. Runtime 部署
 
-1. 同一安裝交易包含 Work、Tooling Skill、Shared、Work CLI、Skill CLI，以及每次安裝的兩個實體 Host 入口。Runtime 資源統一位於 `install_dir/skills`、`install_dir/bin`；Shared 不成為獨立 Host Skill。
-2. Markdown Skill 與 CLI 位於同一 `install_dir` 的不同子目錄，不在 Skill 專屬 scripts／binary 目錄安裝 CLI；不安裝 Contract Skill 或 Tooling Binary。
-3. 安裝基底下對應 Host 探索目錄中的 Work／Tooling 各只包含 Installer 生成的實體 `SKILL.md`；Skill CLI 只以 `install_dir/skills` 作為管理來源，第三方 Host Skills 不屬於本套件來源邊界。Host 只使用同一有效安裝的資源，不混用版本、Host 或來源，不猜測替代 binary。缺失、無效或來源不明時依第 3.4 節停止相依操作。
-4. 各 Skill 可獨立使用 Shared 及所需 CLI，不依賴其他 Skill 或 Global Instructions 啟用；完整安裝不代表全部正文預載。
+Installer 在同一交易部署 Host 入口、Runtime 資源與安裝狀態。Host 從探索目錄找到入口，並依入口上的絕對路徑使用同一組安裝。
 
-部署及一致性管理遵循 [Installer 架構](../release/installer-architecture.md)。
+| 位置 | 部署內容與用途 |
+| --- | --- |
+| Host 探索目錄的 `work/`、`tooling/` | 各有一個由 Installer 生成的實體 `SKILL.md`。第三方 Skill 由 Host 依各自來源處理。 |
+| `install_dir/skills` | Work、Tooling 與 Shared 的 Markdown 資源。這是 Skill CLI 的 `--install` 來源。 |
+| `install_dir/bin` | Work CLI 與 Skill CLI。 |
+| `install_dir/install-state.json` | 入口指向的同組安裝狀態。 |
+
+1. Work 與 Tooling 各自透過自己的入口啟用，各自使用 Shared 和所需 CLI。兩者都可以在另一個 Skill 或 Global Instructions 未啟用時運作。Shared 沒有獨立 Host 入口。正文依第 3 節按需載入。
+2. Host 只使用入口所指的同組資源。來源缺失、無效或不明，或安裝仍有待處理交易時，依第 3.4 節停止相依操作。Host 不得混用其他版本、Host 或安裝來源，也不得自行尋找替代 binary。
+3. 安裝路徑的推導、State 的有效性及待處理交易的判定依 [Installer 架構](../release/installer-architecture.md)。部署資源只包含表列的兩支 CLI，且兩支 CLI 均置於安裝根目錄的 `bin/`。
 
 ## 7. 維護與驗證
 
@@ -373,10 +378,11 @@ Tooling 為獨立 Runtime Skill，可單獨啟用，不另設 Tooling Rust 領�
 
 ### 7.1 Host 模擬的分層
 
-1. Binary Host Simulation 使用真實 CLI 程序驗證公開契約、按需載入、Skill 與來源隔離、授權與批准，以及正式 Work 操作。暫存情境涵蓋 stdin 與檔案傳輸、實體路徑、目錄隔離，以及資料清理與保留。完整業務規則與 Schema 的測試由 Rust 各層承接。
-2. Installed Host Smoke 驗證各實體 Host 的 SKILL.md、同組 Shared／Root／CLI／State 路徑、非安裝 CWD、獨立 Work／Tooling Discovery／Resolve 及代表性正式讀寫。只有 Actions 規範的 Producer／ZIP／Installed Binary 身分鏈成立，才可用 Smoke 取代完整 Installed Simulation；身分未成立不得精簡。
+1. Binary Host Simulation 使用真實 CLI 程序驗證公開契約、按需載入、Skill 與來源隔離、授權與批准，以及正式 Work 操作。暫存情境涵蓋 stdin 與檔案傳輸、實體路徑、目錄隔離，以及資料清理與保留。完整業務規則與 Schema 的測試由 [CLI 架構 §6](../cli/architecture.md#6-模組與測試) 的 Rust 各 Owner 承接；Host Simulation 僅驗證自身跨元件、Host 與公開操作的獨有情境，不重跑完整 CLI 規則矩陣。
+2. Installed Host Smoke 驗證各實體 Host 的 SKILL.md、同組 Shared／Root／CLI／State 路徑、非安裝 CWD、獨立 Work／Tooling Discovery／Resolve 及代表性正式讀寫；安裝、交易及復原測試由 [Installer 架構 §6](../release/installer-architecture.md#6-安裝驗證) 承接，不在 Host Simulation 重跑。只有 Actions 規範的 Producer／ZIP／Installed Binary 身分鏈成立，才可用 Smoke 取代完整 Installed Simulation；身分未成立不得精簡。
 3. 具名情境必須在實際執行處定義前置、模擬輸入與決策、實際 CLI、Assertion 及結果。必要情境取自受驗版本的現行執行定義，不固定歷史案例編號／數量、不讓 Evidence 自述清單自證。沒有 CLI 的禁止操作情境須實際斷言無操作／無寫入。
 4. 腳本的固定決策僅為可重現模擬，不是真實 AI 語意判斷；不因此新增 Runtime 語意引擎、Workflow、Registry 或持久化選取權威。CI 執行次數、Artifact 及 Gate 由 Actions 規範定義。
+5. 新增或整併具名 Host 情境前，核對現行規範、既有情境及實際 CLI／無操作 Assertion，優先補強已有情境；只對獨有操作邊界或 Host 差異增設案例。清理退役契約的情境、Helper 與證據引用，不保留歷史編號或無現行價值的相容性測試，依第 7 節有效承接條件保留必要保護。
 
 ## 8. 形式化規格維護
 

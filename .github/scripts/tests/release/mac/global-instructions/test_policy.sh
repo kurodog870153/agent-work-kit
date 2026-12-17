@@ -7,7 +7,6 @@ source "$repo_root/os-scripts/mac/installer/install/resources.sh"
 scratch="$(mktemp -d "$repo_root/.installer-test-global.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 fail() { printf '[FAIL] Global Instructions policy: %s\n' "$*" >&2; exit 1; }
-assert_action() { [[ "$installer_global_action" == "$1" ]] || fail "expected action $1; actual $installer_global_action"; }
 expect_action() {
     local case_name="$1" expected="$2" status=0
     shift 2
@@ -29,15 +28,18 @@ printf 'old\n' > "$target"
 expect_action 'interactive conflict' confirm "$source_sha" "$target" 1 0 ''
 previous="$(installer_sha256 "$target")" || fail 'previous target checksum: expected exit 0'
 expect_action 'replace owned target' replace "$source_sha" "$target" 1 1 "$previous"
-status=0
-installer_global_plan "$source_sha" "$target" 1 1 '' >"$scratch/policy.log" 2>&1 || status=$?
-diagnostic="$(cat "$scratch/policy.log")"
-[[ "$status" == 1 && -z "$diagnostic" &&
-   "$installer_global_source_sha" == "$source_sha" && "$installer_global_target_sha" == "$previous" &&
-   "$source_sha" != "$previous" ]] || fail "noninteractive conflict: expected rejection after reading both files, exit 1; actual exit $status; output: $diagnostic"
-assert_action skip
+expect_action 'noninteractive conflict' skip "$source_sha" "$target" 1 1 ''
+[[ "$installer_global_source_sha" == "$source_sha" && "$installer_global_target_sha" == "$previous" &&
+   "$source_sha" != "$previous" ]] || fail 'noninteractive conflict must retain both digests'
 [[ "$(cat -- "$target")" == old ]] || fail 'target changed'
-expect_action 'interactive control after rejection' confirm "$source_sha" "$target" 1 0 ''
+expect_action 'interactive control after skip' confirm "$source_sha" "$target" 1 0 ''
+mkdir -- "$scratch/directory"
+ln -s -- "$scratch/missing-file" "$scratch/dangling"
+for unsafe in "$scratch/directory" "$scratch/dangling"; do
+    if installer_global_plan "$source_sha" "$unsafe" 1 1 ''; then
+        fail "noninteractive policy accepted unsafe target: $unsafe"
+    fi
+done
 # Exercise a real failure path with an injected planner status and output.
 status=0
 (

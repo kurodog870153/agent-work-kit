@@ -77,7 +77,7 @@ for ($index = 0; $index -lt $cli.Count; $index++) {
     $index++
 }
 if ($null -eq $selectedHost) {
-    if ($nonInteractive) {
+    if ($nonInteractive -or $env:CI -or $env:GITHUB_ACTIONS -or [Console]::IsInputRedirected) {
         [Console]::Error.WriteLine('Error: --host is required in non-interactive mode.')
         exit 2
     }
@@ -136,15 +136,71 @@ function Clear-ReleaseStaleScratch {
         } catch { Write-Warning "Downloader temporary directory awaits cleanup: $($folder.FullName). $_" }
     }
 }
+$showProgress = -not ($nonInteractive -or $env:CI -or $env:GITHUB_ACTIONS -or
+    [Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or [Console]::IsErrorRedirected)
 function Get-ReleaseAsset {
     param([string] $Name)
     $path = Join-Path $scratch $Name
+    $activity = 'Downloading Release ZIP'
+    $assetProgress = $showProgress -and $Name -ceq $archiveName
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    [Console]::Error.WriteLine("Downloading $Name...")
     try {
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$Name" -OutFile $path -TimeoutSec 120 -MaximumRedirection 3 -ErrorAction Stop | Out-Null
-        return $path
+        $uri = [Uri] "$base/$Name"
+        $scheme = $uri.Scheme
+        for ($redirects = 0; ; $redirects++) {
+            $remaining = 120000 - [int] $clock.ElapsedMilliseconds
+            if ($remaining -le 0) { throw 'transfer timed out' }
+            $request = [Net.HttpWebRequest] [Net.WebRequest]::Create($uri)
+            $request.AllowAutoRedirect = $false
+            $request.Timeout = $remaining
+            $request.ReadWriteTimeout = $remaining
+            $response = $request.GetResponse()
+            try {
+                $code = [int] $response.StatusCode
+                if ($code -in @(301, 302, 303, 307, 308)) {
+                    $location = $response.Headers['Location']
+                    if ($redirects -ge 3 -or -not $location) { throw 'invalid or excessive redirects' }
+                    $uri = [Uri]::new($uri, $location)
+                    if ($uri.Scheme -cne $scheme) { throw 'redirect changed the download protocol' }
+                    continue
+                }
+                if ($code -ne 200) { throw "unexpected HTTP status $code" }
+                $total = $response.ContentLength
+                $inputStream = $response.GetResponseStream()
+                $outputStream = [IO.File]::Create($path)
+                try {
+                    $buffer = New-Object byte[] 65536
+                    $received = 0L
+                    $nextUpdate = 0L
+                    while ($true) {
+                        $remaining = 120000 - [int] $clock.ElapsedMilliseconds
+                        if ($remaining -le 0) { throw 'transfer timed out' }
+                        if ($inputStream.CanTimeout) { $inputStream.ReadTimeout = $remaining }
+                        $count = $inputStream.Read($buffer, 0, $buffer.Length)
+                        if ($count -eq 0) { break }
+                        $outputStream.Write($buffer, 0, $count)
+                        $received += $count
+                        if ($assetProgress -and $clock.ElapsedMilliseconds -ge $nextUpdate) {
+                            if ($total -gt 0) {
+                                $percent = [int] [Math]::Floor(100.0 * $received / $total)
+                                Write-Progress -Activity $activity -Status "$percent% received" -PercentComplete $percent
+                            } else {
+                                Write-Progress -Activity $activity -Status "$received bytes received"
+                            }
+                            $nextUpdate = $clock.ElapsedMilliseconds + 200
+                        }
+                    }
+                    if ($total -ge 0 -and $received -ne $total) { throw 'incomplete transfer' }
+                } finally { $outputStream.Dispose() }
+                return $path
+            } finally { $response.Close() }
+        }
     } catch {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
         throw "download failed: $Name. $_"
+    } finally {
+        if ($assetProgress) { Write-Progress -Activity $activity -Completed }
     }
 }
 try {
@@ -155,6 +211,7 @@ try {
     $ownerHandle = [IO.File]::Open($ownerPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     $checksumPath = Get-ReleaseAsset -Name 'SHA256SUMS.txt'
     $archivePath = Get-ReleaseAsset -Name $archiveName
+    [Console]::Error.WriteLine("Verifying $archiveName...")
     $expected = $null
     foreach ($line in [IO.File]::ReadAllLines($checksumPath, [Text.Encoding]::ASCII)) {
         if ($line -cnotmatch '^([0-9a-f]{64})  ([A-Za-z0-9._-]+)$') { throw 'invalid outer checksum file' }
@@ -197,6 +254,7 @@ try {
         $packageInfo.target -cne 'x86_64-pc-windows-msvc') {
         throw 'Package Release identity does not match Downloader'
     }
+    [Console]::Error.WriteLine('Starting Package installer...')
     $env:AGENT_WORK_KIT_INSTALLER_NESTED = '1'
     & $entryPath @cli
     exit $LASTEXITCODE

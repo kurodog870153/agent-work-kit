@@ -94,13 +94,16 @@ try {
             $caseName = 'verify installed resources'
             $statePath = Join-Path $installDir 'install-state.json'
             $cliBin = Join-Path $installDir 'bin'
-            if (-not (Test-Path -LiteralPath $statePath) -or
-                -not (Test-Path -LiteralPath (Join-Path $skillsParent 'shared/bootstrap.md')) -or
-                (Test-Path -LiteralPath (Join-Path $skillsParent 'contract')) -or
-                -not (Test-Path -LiteralPath (Join-Path $cliBin 'work.exe')) -or
-                -not (Test-Path -LiteralPath (Join-Path $cliBin 'skill.exe')) -or
-                (Test-Path -LiteralPath (Join-Path $cliBin 'tooling.exe'))) {
-                Fail-Entry $installerHost $caseName 'required installed resources missing or obsolete resources present' $result
+            if (-not (Test-Path -LiteralPath $statePath -PathType Leaf) -or
+                ((Get-ChildItem -LiteralPath $skillsParent -Force).Name | Sort-Object) -join '|' -cne 'shared|tooling|work' -or
+                ((Get-ChildItem -LiteralPath $cliBin -Force).Name | Sort-Object) -join '|' -cne 'skill.exe|work.exe') {
+                Fail-Entry $installerHost $caseName 'unexpected installed Skill roots or CLI set' $result
+            }
+            foreach ($file in 'skills/shared/bootstrap.md', 'skills/work/instructions/instructions.md',
+                     'skills/tooling/instructions/instructions.md', 'bin/work.exe', 'bin/skill.exe') {
+                if (-not (Test-Path -LiteralPath (Join-Path $installDir $file) -PathType Leaf)) {
+                    Fail-Entry $installerHost $caseName "missing installed resource: $file" $result
+                }
             }
             $caseName = 'verify installed State'
             $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json

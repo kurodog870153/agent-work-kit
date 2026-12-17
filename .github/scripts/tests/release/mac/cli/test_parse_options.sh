@@ -34,9 +34,6 @@ expect_invalid 'missing value for --instructions-dir' --instructions-dir --dry-r
 expect_invalid 'missing value for --base-dir' --base-dir
 expect_invalid 'missing value for --base-dir' --base-dir ''
 expect_invalid 'duplicate option --base-dir' --base-dir a --base-dir b
-expect_invalid 'unknown option --install-dir' --install-dir legacy
-expect_invalid 'unknown option --skills-dir' --skills-dir legacy
-expect_invalid 'unknown option --global-agent' --global-agent --no-global-agent
 expect_invalid 'duplicate option --global-instructions' --global-instructions yes --global-instructions no
 expect_invalid 'missing value for --instructions-dir' --instructions-dir
 expect_invalid 'invalid Host' --host other

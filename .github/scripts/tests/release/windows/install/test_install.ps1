@@ -146,8 +146,33 @@ try {
             ((Get-Item -LiteralPath $entryDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
             @(Get-ChildItem -LiteralPath $entryDir -Force).Count -ne 1) { Fail 'invalid physical Host entry' }
     }
-    foreach ($path in @('t\.agents\agent-work-kit\skills\work\SKILL.md', 't\.agents\agent-work-kit\skills\tooling\SKILL.md', 't\.agents\agent-work-kit\skills\contract', 't\.agents\agent-work-kit\skills\shared\SKILL.md', 't\.agents\agent-work-kit\skills\work\scripts', 't\.agents\agent-work-kit\.agent-work-kit-txn')) {
-        if (Test-Path -LiteralPath (Join-Path $scratch $path)) { Fail "unexpected $path" }
+    $sourceSkills = Join-Path $root 'skills'
+    $installedSkills = Join-Path $installDir 'skills'
+    $expectedSkills = @(
+        foreach ($name in 'work', 'tooling', 'shared') {
+            $name
+            Get-ChildItem -LiteralPath (Join-Path $sourceSkills $name) -Recurse -Force | ForEach-Object {
+                $relative = $_.FullName.Substring($sourceSkills.Length + 1).Replace('\', '/')
+                if ($relative -cnotin 'work/SKILL.md', 'tooling/SKILL.md') { $relative }
+            }
+        }
+    )
+    $actualSkills = @(Get-ChildItem -LiteralPath $installedSkills -Recurse -Force | ForEach-Object {
+        $relative = $_.FullName.Substring($installedSkills.Length + 1).Replace('\', '/')
+        $source = Get-Item -LiteralPath (Join-Path $sourceSkills $relative) -Force -ErrorAction SilentlyContinue
+        if ($null -eq $source -or $_.PSIsContainer -ne $source.PSIsContainer -or
+            ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (-not $_.PSIsContainer -and (Get-TestFileSha256 $_.FullName) -cne (Get-TestFileSha256 $source.FullName))) {
+            Fail "unexpected or different Skill resource: $relative"
+        }
+        $relative
+    })
+    if (($expectedSkills | Sort-Object) -join '|' -cne (($actualSkills | Sort-Object) -join '|')) {
+        Fail 'installed Skills differ from source resources'
+    }
+    if (((Get-ChildItem -LiteralPath $installDir -Force).Name | Sort-Object) -join '|' -cne 'bin|install-state.json|skills' -or
+        ((Get-ChildItem -LiteralPath (Join-Path $installDir 'bin') -Force).Name | Sort-Object) -join '|' -cne 'skill.exe|work.exe') {
+        Fail 'unexpected installation or CLI resource'
     }
     # Prove the snapshot actually covers all three installed roots before using it
     # as evidence for rollback, tamper protection, or crash recovery.
@@ -168,9 +193,55 @@ try {
     if ($result.Code -ne 0 -or $result.Output -notmatch 'unchanged') { Fail "reinstall: $($result.Output)" }
     Pass 'Reinstallation'
 
+    $before = Get-Snapshot
+    $openBinary = [IO.File]::OpenRead((Join-Path $installDir 'bin/work.exe'))
+    try {
+        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Binary in use' 'installed work binary is in use'
+    } finally { $openBinary.Dispose() }
+    if ((Get-Snapshot) -cne $before) { Fail 'binary in use changed the installation' }
+    Pass 'Binary in use'
+
+    $before = Get-Snapshot
+    $parent = [IO.DirectoryInfo]::new((Split-Path -Parent $installDir))
+    $accessSection = [Security.AccessControl.AccessControlSections]::Access
+    $restrictedAccess = $parent.GetAccessControl($accessSection)
+    $sidType = [Security.Principal.SecurityIdentifier]
+    $originalRules = @($restrictedAccess.GetAccessRules($true, $true, $sidType))
+    $originalProtection = $restrictedAccess.AreAccessRulesProtected
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($user, 'CreateDirectories', 'Deny')
+    $restrictedAccess.AddAccessRule($rule)
+    try {
+        $parent.SetAccessControl($restrictedAccess)
+        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Unwritable transaction parent' 'denied'
+    } finally {
+        # Remove only the explicit test rule, preserving the inherited DACL.
+        $currentAccess = $parent.GetAccessControl($accessSection)
+        $currentAccess.RemoveAccessRuleSpecific($rule)
+        $parent.SetAccessControl($currentAccess)
+    }
+    $restoredAccess = $parent.GetAccessControl($accessSection)
+    $restoredRules = @($restoredAccess.GetAccessRules($true, $true, $sidType))
+    $ruleChanges = Compare-Object -ReferenceObject $originalRules -DifferenceObject $restoredRules -Property @(
+        'IdentityReference', 'AccessControlType', 'FileSystemRights', 'IsInherited', 'InheritanceFlags', 'PropagationFlags'
+    )
+    if ($ruleChanges -or $restoredAccess.AreAccessRulesProtected -ne $originalProtection) {
+        Fail "unwritable transaction parent did not restore access rules or inheritance: $($ruleChanges | Format-List | Out-String)"
+    }
+    if ((Get-Snapshot) -cne $before) { Fail 'unwritable transaction parent changed the installation' }
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    if ($result.Code -ne 0) { Fail "reinstall after restoring transaction parent access: $($result.Output)" }
+    Pass 'Unwritable transaction parent'
+    $before = Get-Snapshot
+    Push-Location (Join-Path $skills 'work')
+    try {
+        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Overlapping working directory' 'installation target contains the source or working directory'
+    } finally { Pop-Location }
+    if ((Get-Snapshot) -ne $before) { Fail 'overlapping working directory changed the installation' }
+
 
     & {
-        # State reader contract; the actual installer must also safely reject the old schema.
+        # State reader contract; the actual installer must also safely reject an invalid State schema.
         . (Join-Path $repoRoot 'os-scripts/windows/installer/state/state.ps1')
         . (Join-Path $repoRoot 'os-scripts/windows/installer/target/preflight.ps1')
         $statePath = Join-Path $installDir 'install-state.json'
@@ -206,14 +277,11 @@ try {
             if ((Read-InstallerState -Path $fixturePath).response_language -cne $decodedLanguage) { Fail 'normalized response language did not round-trip' }
         }
         $invalid = [ordered]@{
-            legacySeven = $fixture.Replace(',"response_language":"auto"', '')
             nullLanguage = $fixture.Replace('"response_language":"auto"', '"response_language":null')
             controlLanguage = $fixture.Replace('"auto"', '"\u0085English"')
             paddedLanguage = $fixture.Replace('"response_language":"auto"', '"response_language":" auto"')
             nonCanonicalAuto = $fixture.Replace('"response_language":"auto"', '"response_language":"AUTO"')
             unpairedSurrogate = $fixture.Replace('"response_language":"auto"', '"response_language":"\ud800"')
-            legacyBase = $fixture.Replace('"base_dir"', '"install_dir"')
-            bothBases = $fixture.Replace('"base_dir":', '"install_dir":"C:\\state","base_dir":')
             relativeBase = $fixture.Replace('"C:\\state"', '"state"')
             illegalBase = $fixture.Replace('"C:\\state"', '"C:\\bad?name"')
             deviceBase = $fixture.Replace('"C:\\state"', '"C:\\NUL"')
@@ -237,7 +305,7 @@ try {
         }
         foreach ($case in $invalid.GetEnumerator()) {
             [IO.File]::WriteAllText($fixturePath, $case.Value, $utf8)
-            $grammarRejected = $case.Key -in @('legacyBase', 'bothBases', 'duplicateRoot', 'duplicateField', 'unknownField', 'unknownFileField', 'caseCollision', 'invalidJson', 'unpairedSurrogate')
+            $grammarRejected = $case.Key -in @('duplicateRoot', 'duplicateField', 'unknownField', 'unknownFileField', 'caseCollision', 'invalidJson', 'unpairedSurrogate')
             $grammarValid = Test-InstallerStateJson ([IO.File]::ReadAllText($fixturePath, $utf8))
             if ($grammarRejected -eq $grammarValid) { Fail "State reader validation: $($case.Key); unexpected JSON grammar result: $grammarValid" }
             if ($null -ne (Read-InstallerState -Path $fixturePath)) { Fail "State reader validation: $($case.Key); expected rejected; actual accepted" }
@@ -251,31 +319,44 @@ try {
         $result = Run ($codex + @('--instructions-dir', $globalDir))
         if ($result.Code -ne 0) { Fail "compact State reinstall: $($result.Output)" }
         if ([IO.File]::ReadAllText($statePath) -cne $originalState) { Fail 'State output is not stable' }
-        $parsedState.files = @(foreach ($entry in $parsedState.files) { "$($entry.sha256)  $($entry.path)" })
+        $parsedState.files = @('invalid record')
         [IO.File]::WriteAllText($statePath, (ConvertTo-Json -InputObject $parsedState -Depth 4), $utf8)
-        $before = Get-Snapshot
-        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Legacy State' 'install-state.json is invalid'
-        if ((Get-Snapshot) -cne $before) { Fail 'legacy State was modified' }
-        [IO.File]::WriteAllText($statePath, $originalState, $utf8)
+        if ($null -ne (Read-InstallerState -Path $statePath)) { Fail 'invalid Manifest accepted by State reader' }
+        $result = Run ($codex + @('--instructions-dir', $globalDir))
+        if ($result.Code -ne 0 -or [IO.File]::ReadAllText($statePath) -cne $originalState) { Fail 'invalid State repair failed' }
         Pass 'State serialization'
 
-        # An older transaction is rejected even when it stopped before recording a plan.
+        # Unsupported journals are preserved; only current transactions can recover.
         $legacyTx = Join-Path $installDir '.agent-work-kit-txn'
         New-Item -ItemType Directory -Path $legacyTx | Out-Null
         $legacyFormat = Join-Path $legacyTx 'format'
-        [IO.File]::WriteAllText($legacyFormat, 'base-directory-v1', $utf8)
+        [IO.File]::WriteAllText($legacyFormat, 'unrecognized journal', $utf8)
         $before = Get-Snapshot
-        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Legacy transaction' 'unsafe or unsupported installation transaction'
-        if ((Get-Snapshot) -cne $before) { Fail 'legacy transaction was modified' }
+        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Unsupported transaction' 'unsupported legacy installation transaction; preserved for review'
+        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir, '--dry-run'))) 'Unsupported transaction dry run' 'unsupported legacy installation transaction; preserved for review'
+        if ((Get-Snapshot) -cne $before) { Fail 'unsupported transaction was modified' }
+        $currentTx = Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn'
+        New-Item -ItemType Directory -Path $currentTx | Out-Null
+        [IO.File]::WriteAllText((Join-Path $currentTx 'format'), 'host-directory-v3', $utf8)
+        $before = Get-Snapshot
+        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Both pending locations' 'unsupported legacy installation transaction; preserved for review'
+        if ((Get-Snapshot) -cne $before) { Fail 'pending transactions changed during rejection' }
         Remove-Item -LiteralPath $legacyFormat
         Remove-Item -LiteralPath $legacyTx
+        $before = Get-Snapshot
+        Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir, '--dry-run'))) 'Pending current dry run' 'dry run cannot resolve a pending installation transaction'
+        if ((Get-Snapshot) -cne $before) { Fail 'pending current transaction changed during dry run' }
+        $result = Run ($codex + @('--instructions-dir', $globalDir))
+        if ($result.Code -ne 0 -or (Test-Path -LiteralPath $currentTx)) { Fail "current recovery failed: $($result.Output)" }
+        Pass 'Unsupported transaction preserved and current transaction recovered'
+
     }
 
     $before = Get-Snapshot
-    foreach ($stage in 'prepare', 'apply-work-moved', 'apply-work', 'apply-shared', 'apply-bin', 'apply-host-work-moved', 'apply-host-work', 'apply-host-tooling', 'verify', 'commit') {
+    foreach ($stage in 'prepare', 'apply-root-moved', 'apply-root', 'apply-host-work-moved', 'apply-host-work', 'apply-host-tooling-moved', 'apply-host-tooling', 'verify', 'commit') {
         $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_FAILURE = $stage }
         Assert-Rejected $result "Rollback $stage" "injected failure at $stage"
-        if ((Get-Snapshot) -ne $before -or (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn'))) { Fail "failure at $stage did not restore" }
+        if ((Get-Snapshot) -ne $before -or (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn'))) { Fail "failure at $stage did not restore" }
     }
     # apply-global is only reached when Global Instructions change: our own previous copy is replaceable.
     $globalSource = Join-Path $root 'instructions/global-instructions.md'
@@ -284,7 +365,7 @@ try {
     $beforeGlobal = Get-Snapshot
     $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_FAILURE = 'apply-global' }
     Assert-Rejected $result 'Rollback apply-global' 'injected failure at apply-global'
-    if ((Get-Snapshot) -ne $beforeGlobal -or (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn'))) { Fail 'failure at apply-global did not restore' }
+    if ((Get-Snapshot) -ne $beforeGlobal -or (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn'))) { Fail 'failure at apply-global did not restore' }
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0) { Fail "replace own Global Instructions: $($result.Output)" }
     if ((Get-TestRenderedGlobalSha256 $globalSource) -ne (Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md'))) { Fail 'Global Instructions not replaced' }
@@ -293,12 +374,12 @@ try {
     if ($result.Code -ne 0) { Fail "restore Global Instructions: $($result.Output)" }
     Pass 'Transaction rollback'
     $crashBefore = Get-Snapshot
-    foreach ($stage in 'apply-work', 'apply-bin', 'apply-host-work', 'apply-host-tooling', 'verify', 'commit', 'after-commit') {
+    foreach ($stage in 'apply-root-moved', 'apply-root', 'apply-host-work-moved', 'apply-host-work', 'apply-host-tooling-moved', 'apply-host-tooling', 'verify', 'commit') {
         $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = $stage }
-        if ($result.Code -ne 97) { Fail "crash injection $stage ($($result.Code))" }
+        if ($result.Code -ne 97) { Fail "crash injection $stage ($($result.Code)): $($result.Output)" }
         $result = Run ($codex + @('--instructions-dir', $globalDir))
         if ($result.Code -ne 0) { Fail "recovery after ${stage}: $($result.Output)" }
-        if (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn')) { Fail "transaction left after $stage" }
+        if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn')) { Fail "transaction left after $stage" }
         if ((Get-Snapshot) -cne $crashBefore) { Fail "recovery bytes changed after $stage" }
     }
 
@@ -310,10 +391,20 @@ try {
     [IO.File]::AppendAllText($globalFile, 'external edit')
     $tampered = Get-Snapshot
     Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Committed Global verification' 'committed Global Instructions differ'
-    if ((Get-Snapshot) -cne $tampered -or -not (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn/committed'))) {
+    if ((Get-Snapshot) -cne $tampered -or -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn/committed'))) {
         Fail 'committed Global rejection changed content or cleared transaction'
     }
     [IO.File]::WriteAllBytes($globalFile, $originalInstalledGlobal)
+    $committedRoot = Join-Path $skills 'work/instructions/instructions.md'
+    $originalCommittedRoot = [IO.File]::ReadAllBytes($committedRoot)
+    [IO.File]::AppendAllText($committedRoot, "`nexternal edit`n")
+    $tampered = Get-Snapshot
+    Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Committed Work verification' 'committed resources differ from the transaction State'
+    $stagedState = Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn/staged/state'
+    if ((Get-Snapshot) -cne $tampered -or -not (Test-Path -LiteralPath $stagedState)) {
+        Fail 'committed Work rejection changed content or published State'
+    }
+    [IO.File]::WriteAllBytes($committedRoot, $originalCommittedRoot)
     $result = Run ($codex + @('--instructions-dir', $globalDir))
     if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail 'committed Global verification recovery did not restore the baseline' }
     Pass 'Committed Global verification'
@@ -338,14 +429,14 @@ try {
     [IO.File]::WriteAllBytes($globalSource, $crashNewSource)
     $result = Run $update @{ INSTALLER_TEST_CRASH = 'verify' }
     if ($result.Code -ne 97) { Fail "changed-source pre-verify interruption: expected 97, actual $($result.Code): $($result.Output)" }
-    if (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn/committed')) { Fail 'changed-source pre-verify interruption was already committed' }
+    if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn/committed')) { Fail 'changed-source pre-verify interruption was already committed' }
     if ((Get-TestFileSha256 (Join-Path $globalDir 'AGENTS.md')) -cne
         (Get-TestRenderedGlobalSha256 $globalSource $newLanguage)) { Fail 'changed-source pre-verify interruption did not apply new bytes' }
     # Stop the next installation before Prepare writes anything, so a fresh
     # installation cannot conceal whether recovery restored the old or new bytes.
     $result = Run $update @{ INSTALLER_TEST_FAILURE = 'prepare' }
     Assert-Rejected $result 'Changed-source pre-verify recovery' 'injected failure at prepare'
-    if ((Get-Snapshot) -cne $crashBefore -or (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn'))) {
+    if ((Get-Snapshot) -cne $crashBefore -or (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn'))) {
         Fail 'changed-source pre-verify recovery did not restore the exact old state'
     }
     Pass 'Changed-source pre-verify crash recovery'
@@ -358,7 +449,18 @@ try {
     if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail 'restore source after committed crash' }
     Pass 'Transaction crash recovery'
 
-    # Reject legacy links and missing or modified physical entries, preserving foreign content.
+    foreach ($stage in 'apply-state-moved', 'apply-state', 'cleanup') {
+        $result = Run ($codex + @('--instructions-dir', $globalDir)) @{ INSTALLER_TEST_CRASH = $stage }
+        $marker = Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn/committed'
+        if ($result.Code -ne 97 -or -not (Test-Path -LiteralPath $marker)) {
+            Fail "committed interruption at $stage did not leave a recoverable journal"
+        }
+        $result = Run ($codex + @('--instructions-dir', $globalDir))
+        if ($result.Code -ne 0 -or (Get-Snapshot) -cne $crashBefore) { Fail "complete committed interruption at $stage" }
+    }
+    Pass 'State publication and cleanup crash recovery'
+
+    # Unsafe links remain protected; missing and modified physical entries are repaired.
     $workEntry = Join-Path $hostEntries 'work'
     $entryFile = Join-Path $workEntry 'SKILL.md'
     $entryBytes = [IO.File]::ReadAllBytes($entryFile)
@@ -367,38 +469,58 @@ try {
     [IO.File]::WriteAllText((Join-Path $foreign 'keep.txt'), 'keep')
     Remove-Item -LiteralPath $workEntry -Recurse -Force
     New-Item -ItemType Junction -Path $workEntry -Target $foreign | Out-Null
-    Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Legacy discovery entry' 'installed content differs from the recorded installation'
-    if ((Get-Item -LiteralPath $workEntry -Force).LinkType -cne 'Junction' -or [IO.File]::ReadAllText((Join-Path $foreign 'keep.txt')) -cne 'keep') { Fail 'legacy entry or target changed' }
+    Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Unsafe discovery junction' 'unsafe installation target'
+    if ((Get-Item -LiteralPath $workEntry -Force).LinkType -cne 'Junction' -or [IO.File]::ReadAllText((Join-Path $foreign 'keep.txt')) -cne 'keep') { Fail 'unsafe discovery junction or target changed' }
     [IO.Directory]::Delete($workEntry)
-    Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Missing discovery entry' 'installed content differs from the recorded installation'
-    New-Item -ItemType Directory -Path $workEntry | Out-Null
-    [IO.File]::WriteAllBytes($entryFile, $entryBytes)
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    if ($result.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($entryFile)) -cne [Convert]::ToBase64String($entryBytes)) { Fail 'missing entry repair' }
     [IO.File]::AppendAllText($entryFile, 'tampered')
-    $before = Get-Snapshot
-    Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Modified discovery entry' 'installed content differs from the recorded installation'
-    if ((Get-Snapshot) -ne $before) { Fail 'modified entry changed' }
-    [IO.File]::WriteAllBytes($entryFile, $entryBytes)
-    Pass 'Host entry protection'
+    $result = Run ($codex + @('--instructions-dir', $globalDir, '--response-language', 'French'))
+    if ($result.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($entryFile)) -cne [Convert]::ToBase64String($entryBytes)) { Fail 'modified entry repair' }
+    [IO.File]::AppendAllText($entryFile, 'tampered again')
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    $settings = [IO.File]::ReadAllText((Join-Path $installDir 'install-state.json')) | ConvertFrom-Json
+    if ($result.Code -ne 0 -or $settings.response_language -cne 'French') { Fail 'modified entry prevented State inheritance' }
+    if ((Run ($codex + @('--instructions-dir', $globalDir, '--response-language', 'auto'))).Code -ne 0) {
+        Fail 'restore explicit language preference'
+    }
+    Pass 'Host entry repair and protection'
 
-    # Unknown content is never taken over.
-    Remove-TestHostEntries
-    Remove-Item -LiteralPath (Join-Path $scratch 't'), $globalDir -Recurse -Force
-    New-Item -ItemType Directory -Path (Join-Path $skills 'work') | Out-Null
-    [IO.File]::WriteAllText((Join-Path $skills 'work\notes.txt'), 'mine')
+    $rawState = Join-Path $installDir 'install-state.json'
+    Remove-Item -LiteralPath $rawState
+    $customPaths = @((Join-Path $skills 'work/empty'), (Join-Path $hostEntries 'work/empty'), (Join-Path $hostEntries 'tooling/empty'))
+    $thirdParty = Join-Path $hostEntries 'third-party'
+    New-Item -ItemType Directory -Path ($customPaths + $thirdParty) | Out-Null
+    $notes = Join-Path $skills 'work/notes.txt'
+    [IO.File]::WriteAllText($notes, 'mine')
+    [IO.File]::WriteAllText((Join-Path $thirdParty 'keep.txt'), 'keep')
+    $noGlobal = $codex + @('--global-instructions', 'no')
     $before = Get-Snapshot
-    Assert-Rejected (Run ($codex + @('--global-instructions', 'no'))) 'Unknown Work content' 'existing content without a valid install state'
-    if ((Get-Snapshot) -ne $before) { Fail 'unknown content changed' }
-    Pass 'Foreign content protection'
+    Assert-Rejected (Run $noGlobal @{ INSTALLER_TEST_FAILURE = 'verify' }) 'Rollback without State' 'injected failure at verify'
+    if ((Get-Snapshot) -cne $before) { Fail 'rollback without State changed the installation' }
+    [IO.File]::WriteAllText($rawState, 'invalid state')
+    $before = Get-Snapshot
+    Assert-Rejected (Run $noGlobal @{ INSTALLER_TEST_FAILURE = 'commit' }) 'Rollback invalid State' 'injected failure at commit'
+    if ((Get-Snapshot) -cne $before) { Fail 'rollback with invalid State changed the installation' }
+    if ((Run $noGlobal).Code -ne 0 -or @(($customPaths + $notes) | Where-Object { Test-Path -LiteralPath $_ }).Count -ne 0 -or
+        [IO.File]::ReadAllText((Join-Path $thirdParty 'keep.txt')) -cne 'keep') { Fail 'wrong directory replacement scope' }
+    Pass 'Directory replacement and raw rollback'
+    Remove-Item -LiteralPath $globalDir -Recurse -Force
     Remove-Item -LiteralPath (Join-Path $scratch 't') -Recurse -Force
     New-Item -ItemType Directory -Path $globalDir | Out-Null
     [IO.File]::WriteAllText((Join-Path $globalDir 'AGENTS.md'), "user`n")
-    Assert-Rejected (Run ($codex + @('--instructions-dir', $globalDir))) 'Differing Global Instructions' 'Global Instructions target differs, is unsafe, or needs interactive confirmation'
-    if ([IO.File]::ReadAllText((Join-Path $globalDir 'AGENTS.md')) -ne "user`n" -or (Test-Path -LiteralPath (Join-Path $skills 'work'))) { Fail 'Global Instructions run changed state' }
-    if ((Run ($codex + @('--global-instructions', 'no'))).Code -ne 0) { Fail 'install without Global Instructions' }
+    $result = Run ($codex + @('--instructions-dir', $globalDir))
+    if ($result.Code -ne 0 -or -not $result.Output.Contains('Global Instructions differ; leaving ')) { Fail "Global Instructions were not skipped: $($result.Output)" }
+    if ([IO.File]::ReadAllText((Join-Path $globalDir 'AGENTS.md')) -ne "user`n" -or
+        -not (Test-Path -LiteralPath (Join-Path $skills 'work/instructions/instructions.md') -PathType Leaf)) { Fail 'Global Instructions skip changed target or omitted Work' }
+    $retainedState = [IO.File]::ReadAllText((Join-Path $installDir 'install-state.json')) | ConvertFrom-Json
+    if ($null -ne $retainedState.global_instructions_dir -or @($retainedState.files | Where-Object path -clike 'global/*').Count -ne 0) {
+        Fail 'State claims the retained Global Instructions'
+    }
     Add-Content -LiteralPath (Join-Path $hostEntries 'work\SKILL.md') -Value 'x'
-    $before = Get-Snapshot
-    Assert-Rejected (Run ($codex + @('--global-instructions', 'no'))) 'Modified installation' 'installed content differs from the recorded installation'
-    if ((Get-Snapshot) -ne $before) { Fail 'modified installation changed' }
+    if ((Run $noGlobal).Code -ne 0 -or [IO.File]::ReadAllText((Join-Path $globalDir 'AGENTS.md')) -cne "user`n") {
+        Fail 'modified installation repair or Global Instructions preservation failed'
+    }
     Pass 'Global Instructions protection'
     Remove-TestHostEntries
     Remove-Item -LiteralPath (Join-Path $scratch 't') -Recurse -Force
@@ -455,7 +577,7 @@ try {
             if ((Get-TestFileSha256 $crossGlobalTarget) -cne (Get-TestRenderedGlobalSha256 $globalSource)) {
                 Fail 'cross-drive Global replacement did not publish the new source'
             }
-            if (Test-Path -LiteralPath (Join-Path $installDir '.agent-work-kit-txn')) { Fail 'cross-drive Recovery left a transaction' }
+            if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn')) { Fail 'cross-drive Recovery left a transaction' }
             if (Test-Path -LiteralPath ($crossGlobalTarget + '.agent-work-kit-tmp')) { Fail 'cross-drive Global temporary file remains' }
             [IO.File]::WriteAllBytes($globalSource, $originalGlobal)
             Pass 'Cross-volume recovery'

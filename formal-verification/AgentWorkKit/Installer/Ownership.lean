@@ -8,30 +8,24 @@ namespace AgentWorkKit.Installer.Ownership
 
 -- os-scripts/{mac,windows}/installer/target/preflight and global-instructions/policy;
 -- install-agent-work-kit-from-github-release entries (owned scratch cleanup).
--- Safety/ownership classifications are observations of native readers, never
--- inferred merely from an occupied path or the existence of install-state.json.
+-- Native readers establish physical safety separately from State validity.
 inductive Target where
-  | vacant | validManaged | unknown | legacy | invalidState | tampered | unsafeTarget
+  | vacant | occupied | unsafeTarget
   deriving DecidableEq, Repr
 
 def admissible : Target → Bool
-  | .vacant | .validManaged => true
-  | _ => false
+  | .vacant | .occupied => true
+  | .unsafeTarget => false
 
 def takeOver {Payload : Type} (kind : Target) (before desired : Payload) : Bool × Payload :=
   if admissible kind then (true, desired) else (false, before)
 
-theorem invalid_target_is_preserved {Payload : Type} (k : Target) (a b : Payload)
-    (invalid : admissible k = false) : takeOver k a b = (false, a) := by
-  simp [takeOver, invalid]
-
-theorem only_vacant_or_verified_managed_can_be_taken (k : Target)
-    (accepted : admissible k = true) : k = .vacant ∨ k = .validManaged := by
-  cases k <;> simp_all [admissible]
+theorem unsafe_target_is_preserved {Payload : Type} (a b : Payload) :
+    takeOver .unsafeTarget a b = (false, a) := rfl
 
 theorem legal_first_install_and_reinstall_exist :
     takeOver .vacant (none : Option Nat) (some 1) = (true, some 1) ∧
-    takeOver .validManaged (some 1) (some 1) = (true, some 1) := by decide
+    takeOver .occupied (some 2) (some 1) = (true, some 1) := by decide
 
 inductive GlobalTarget where
   | absent | identical | ownedDifferent | unknownDifferent | unsafeTarget
@@ -47,14 +41,14 @@ def globalPlan (enabled interactive : Bool) (target : GlobalTarget) : Action :=
     | .absent => .install
     | .identical => .unchanged
     | .ownedDifferent => .replace
-    | .unknownDifferent => if interactive then .confirm else .reject
+    | .unknownDifferent => if interactive then .confirm else .skip
     | .unsafeTarget => .reject
 
 def confirm (action : Action) (approved : Bool) : Action :=
   if action = .confirm then if approved then .replace else .skip else action
 
-def enabledChoice (first : Bool) (previous : Bool) (overrideChoice : Option Bool) : Bool :=
-  overrideChoice.getD (first || previous)
+def enabledChoice (previous overrideChoice : Option Bool) : Bool :=
+  overrideChoice.getD (previous.getD true)
 
 theorem disabled_global_does_not_inspect_target (i : Bool) (t : GlobalTarget) :
     globalPlan false i t = .skip := rfl
@@ -67,8 +61,8 @@ theorem identical_global_is_unchanged (i : Bool) :
 theorem known_owned_global_can_be_replaced (i : Bool) :
     globalPlan true i .ownedDifferent = .replace := rfl
 
-theorem unknown_global_cannot_be_taken_noninteractively :
-    globalPlan true false .unknownDifferent = .reject := rfl
+theorem unknown_global_is_skipped_noninteractively :
+    globalPlan true false .unknownDifferent = .skip := rfl
 
 theorem unknown_global_needs_confirmation :
     globalPlan true true .unknownDifferent = .confirm := rfl
@@ -80,13 +74,13 @@ theorem approved_confirmation_allows_replacement : confirm .confirm true = .repl
 theorem unsafe_global_always_rejected (i : Bool) :
     globalPlan true i .unsafeTarget = .reject := rfl
 
-theorem first_install_enables_global_by_default : enabledChoice true false none = true := rfl
+theorem missing_valid_settings_enable_global_by_default : enabledChoice none none = true := rfl
 
 theorem reinstall_inherits_valid_host_setting (previous : Bool) :
-    enabledChoice false previous none = previous := rfl
+    enabledChoice (some previous) none = previous := rfl
 
-theorem explicit_global_choice_has_priority (first previous choice : Bool) :
-    enabledChoice first previous (some choice) = choice := rfl
+theorem explicit_global_choice_has_priority (previous : Option Bool) (choice : Bool) :
+    enabledChoice previous (some choice) = choice := rfl
 
 structure Scratch where
   currentFormat : Bool

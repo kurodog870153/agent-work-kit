@@ -4,6 +4,14 @@
 
 ## 1. 下載
 
+### 使用下載器
+
+從所選的 [GitHub Release](https://github.com/kurodog870153/agent-work-kit/releases) 下載 Windows 的 `install-agent-work-kit-from-github-release.bat` 或 macOS 的 `install-agent-work-kit-from-github-release.command`。從終端執行後，下載器會取得該版本與所選 Host 的 ZIP，檢查 SHA-256 及 ZIP 內容，再交給套件安裝器。
+
+互動終端預設顯示 ZIP 下載進度。取得檔案總大小時會顯示百分比，大小未知時則顯示傳輸活動。CI、`--non-interactive` 或輸出重新導向時，只顯示下載、驗證及啟動安裝器的階段訊息。非互動執行須指定 `--host codex` 或 `--host claude`。
+
+### 手動下載 ZIP
+
 從同一個 [GitHub Release](https://github.com/kurodog870153/agent-work-kit/releases) 下載 `SHA256SUMS.txt` 及適用平台的 ZIP：
 
 1. Codex Windows x64：`agent-work-kit-v<版本>-codex-windows-x64-msvc.zip`
@@ -15,7 +23,7 @@
 
 ## 2. 驗證 ZIP
 
-先切換到下載目錄，再將所屬平台的整段命令貼上執行；不必修改版本字串。
+手動下載 ZIP 後，先切換到下載目錄，再將所屬平台的整段命令貼上執行。版本由清單辨識。
 
 命令會從 `SHA256SUMS.txt` 找出所選 Host 與平台的 ZIP 項目，再比對 SHA-256。先將下列 `<host>` 換成 `codex` 或 `claude`。
 
@@ -126,19 +134,16 @@ macOS Terminal：
 3. `--global-instructions yes|no`：啟用或停用 Global Instructions。
 4. `--base-dir <path>`：指定基底目錄，預設為使用者 Home。Codex 固定附加 `.agents/agent-work-kit`，Claude Code 固定附加 `.claude/agent-work-kit`。路徑含空白時須加引號。
 5. `--instructions-dir <path>`：指定 Global Instructions 所在目錄；路徑含空白時須加引號。
-6. `--non-interactive`：不讀取互動輸入；需要確認時會拒絕安裝並保留原目標。
+6. `--non-interactive`：依指定參數與預設設定執行，不讀取互動輸入。Global Instructions 若需要另行授權，會保留原檔並繼續安裝其餘資源。
 7. `--dry-run`：列出預計動作，不修改正式安裝目標。
 8. `--verbose`：顯示較詳細的診斷資訊。
 9. `--response-language <language>` 設定回覆語言偏好。語言名稱含空白時須加引號。
 
 ### 3.5 安裝時的確認
 
-安裝器會依目標目錄的狀態處理：
-
-1. 目標目錄不存在或為空時，視為首次安裝；沒有 `install-state.json` 是正常情況。
-2. 目標已有內容，但 `install-state.json` 缺少、損毀或不符合目前規格時，安裝器保留原內容並拒絕接管；本安裝器不解析舊版安裝，也不提供升級、遷移或專用清理。
-3. 啟用 Global Instructions 時，若目標已有不同內容且無法確認由同組安裝管理，安裝器會在互動模式詢問是否取代。拒絕取代時保留原檔案。
-4. 使用 `--non-interactive` 時，安裝器不會詢問；遇到 Global Instructions 差異等必須確認的情況，會拒絕安裝並保留原目標。
+1. 選定 Host 與安裝基底後，互動安裝會列出三個將完整取代的目錄，供使用者確認一次。若不繼續，本次安裝不會開始。若上一次有可安全復原的中斷交易，安裝器會在詢問本次設定前先復原。
+2. Global Instructions 有獨立授權。目標已有不同內容，且無同組安裝的管理證據時，互動模式會詢問是否取代。未取得授權時，保留原檔並繼續安裝其餘資源。
+3. 非互動模式依參數與預設設定執行。Dry Run 只列出計畫。偵測到待處理交易時，Dry Run 會回報並退出，不執行復原。
 
 ### 3.6 安裝狀態與重新安裝
 
@@ -156,16 +161,17 @@ macOS Terminal：
 #### 重新安裝
 
 1. 使用原本的 Host。若曾指定 `--base-dir <path>`，請再次提供**相同的基底目錄**。
-2. 安裝器會驗證狀態檔、受管理檔案與 Skill 入口。發現缺失、修改、未知內容或不安全連結時，安裝器會停止並保留現有內容。舊版安裝狀態與舊版未完成交易的處理方式見 [安全警告與錯誤處理](#37-安全警告與錯誤處理)。
+2. 安裝器會完整取代所選 Host 下的 `agent-work-kit/`、`skills/work/` 與 `skills/tooling/`，包含其中的自訂與額外檔案。請將需要保留的自訂內容放在這三個目錄之外。其他 Host 和第三方 Skill 會保留。
+3. 既有資源有異動，或缺少有效的 State，仍可重新安裝。安裝器會先檢查路徑與權限，再驗證重新部署的資源。
 
 #### 語言與 Global Instructions
 
-| 設定 | 首次安裝 | 重新安裝 |
+| 設定 | 無合法同組 State | 有合法同組 State |
 | --- | --- | --- |
-| 回覆語言 | 預設 `auto`，由 Host 判斷 | 沿用同組有效安裝的偏好 |
-| Global Instructions | 預設啟用 | 沿用同組有效安裝的設定 |
+| 回覆語言 | 預設 `auto`，由 Host 判斷 | 沿用 State 的偏好 |
+| Global Instructions | 預設啟用 | 沿用 State 的設定 |
 
-1. Source、Package 和 Downloader 都支援 `--response-language <language>`，例如 `--response-language "繁體中文"`。明確指定時優先使用該值。互動模式可修改，留空接受預設。Dry Run 會顯示所選語言。
+1. Source、Package 和 Downloader 都支援 `--response-language <language>`，例如 `--response-language "繁體中文"`。明確指定時優先使用該值。同一 Host、同一基底的合法 State 可提供設定，即使既有資源已異動。互動模式可修改，留空接受預設。Dry Run 會顯示所選語言。
 2. Work、Tooling 與已啟用的 Global Instructions 共用同組安裝的語言偏好。實際回覆語言由 Host 依適用規範判斷。
 3. 使用 `--global-instructions yes|no` 可指定是否啟用。停用、拒絕取代或改位置時會保留舊文件。舊文件及 Host 已載入的指令仍可能影響回覆。
 
@@ -173,17 +179,6 @@ macOS Terminal：
 
 這些 binary 未經 Apple 或 Microsoft 平台簽章，作業系統可能顯示安全警告。確認下載來源、Checksum 與 Attestation 後，再依平台提供的正常操作方式允許執行。
 
-若驗證回報 checksum、manifest 或平台錯誤，請重新下載同一 Release 的正確 ZIP 與 `SHA256SUMS.txt`。因未知內容、無有效安裝狀態、已占用的 Work／Tooling 探索入口或不安全連結被拒絕時，保留原資料並由使用者自行處理；不覆蓋任何第三方 Skill。安裝鎖以實際作業系統使用者為範圍，同一使用者並行安裝會安全拒絕；不同使用者可同時安裝至各自獨立的位置。不支援不同使用者共用同一實體安裝根目錄、Host 探索目錄或 Global Instructions 目標，請勿將自訂目錄設為共用安裝位置。目標不可寫入時安裝安全中止，不自動提權或修改系統安全設定。舊版參數 `--install-dir`、`--skills-dir`、舊版安裝狀態及舊版交易均不相容，不自動遷移或刪除。先停止相依 Host 操作、備份並確認既有資源歸屬；若仍有舊版未完成交易，使用相應舊版安全復原。確認舊版兩個入口與實體安裝根目錄確屬本套件後，由使用者手動處理或移至安全備份位置，再執行新安裝。不得刪除不明入口、連結指向的其他資源、第三方 Skill 或使用者資料。非互動模式不會跳過必要確認。復原失敗時保留安裝器指出的現有目錄與錯誤訊息。
-
-
-Host 的原生 Skill 探索設定不由 Installer 修改；若自行變更 Host 探索目錄，須由使用者自行配置，檔案已安裝不代表真實 Host 一定已探索成功。
-
-### 3.8 安裝中斷
-
-1. 保留安裝目錄、狀態檔、安裝器指出的交易資料及錯誤訊息。
-2. 重新執行相同的安裝命令，使用原本的安裝位置與選項，不加上 `--dry-run`，因為預覽不會處理待復原的交易。
-3. 確認安裝器回報的結果；只有通過驗證的內容才視為安裝完成。若無法辨識檔案、發現外部修改或復原失敗，停止操作並保留現場與錯誤訊息，不要自行刪除安裝目錄或交易資料。
-
-### 互動式安裝結束
-
-Windows 與 macOS 的 Source、Package、Downloader 在互動式安裝成功、失敗、取消或 Dry Run 後，保留最後訊息並等待 Enter 後退出；不需區分雙擊或終端機執行。使用 `--non-interactive`、CI 或沒有可用互動輸入時不等待。退出碼仍反映原始執行結果。
+1. 若下載驗證回報 Checksum、Manifest 或平台錯誤，請重新下載同一 Release 的正確 ZIP 與 `SHA256SUMS.txt`。
+2. 路徑型態不符、含不安全連結、權限不足或 binary 正在使用時，安裝器會停止並指出原因。安裝鎖以實際作業系統使用者為範圍。不同使用者請各自使用獨立的安裝根目錄、Host 入口與 Global Instructions 目標。
+3. 若安裝中斷，請以同一 Host 和基底目錄重新執行安裝器。安裝器只復原現行位置及格式的安全交易。若發現舊位置的交易資料、無法辨識或安全復原的交易，會拒絕安裝並保留原始資料；請保留診斷訊息所指出的交易資料，先由使用者確認並處理。一般無待處理交易的舊版安裝仍可直接覆寫。

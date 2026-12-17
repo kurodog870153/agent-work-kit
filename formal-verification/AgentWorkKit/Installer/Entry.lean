@@ -143,6 +143,13 @@ theorem unresolved_authorization_cannot_begin (a : Admission)
     (bad : a.globalAction = .reject ∨ a.globalAction = .confirm) : admissionAllowed a = false := by
   rcases bad with h | h <;> simp [admissionAllowed, h]
 
+theorem unknown_global_does_not_block_an_admissible_install (a : Admission)
+    (ready : coreReady a.kind a.core = true) (target : Ownership.admissible a.target = true)
+    (options : a.optionsValid = true) (recovery : a.recoveryHandled = true)
+    (global : a.globalAction = Ownership.globalPlan true false .unknownDifferent) :
+    admissionAllowed a = true := by
+  simp [admissionAllowed, ready, target, options, recovery, global, Ownership.globalPlan]
+
 theorem pending_unhandled_recovery_cannot_begin (a : Admission)
     (bad : a.recoveryHandled = false) : admissionAllowed a = false := by simp [admissionAllowed, bad]
 
@@ -154,24 +161,38 @@ inductive Decision where
   | help | reject | preview | recoverThenInspect | inspect
   deriving DecidableEq, Repr
 
-def choose (validOptions pending : Bool) (action : Action) : Decision :=
+def choose (validOptions currentPending legacyPending : Bool) (action : Action) : Decision :=
   if !validOptions then .reject else
     match action with
     | .help => .help
-    | .dryRun => if pending then .reject else .preview
-    | .install => if pending then .recoverThenInspect else .inspect
+    | .dryRun => if currentPending || legacyPending then .reject else .preview
+    | .install =>
+      if legacyPending then .reject
+      else if currentPending then .recoverThenInspect else .inspect
 
-def readonly {State : Type} (state : State) (valid pending : Bool) (action : Action) :
-    State × Decision := (state, choose valid pending action)
+def readonly {State : Type} (state : State) (valid current legacy : Bool) (action : Action) :
+    State × Decision := (state, choose valid current legacy action)
 
-theorem help_does_not_recover (p : Bool) : choose true p .help = .help := rfl
+theorem help_does_not_recover (current legacy : Bool) : choose true current legacy .help = .help := rfl
 
-theorem pending_dry_run_rejects : choose true true .dryRun = .reject := rfl
+theorem pending_dry_run_rejects (current legacy : Bool) (pending : current || legacy) :
+    choose true current legacy .dryRun = .reject := by
+  simp [choose, pending]
 
-theorem invalid_options_reject (p : Bool) (a : Action) : choose false p a = .reject := rfl
+theorem two_pending_transactions_reject : choose true true true .install = .reject := rfl
+
+theorem current_pending_transaction_recovers_first :
+    choose true true false .install = .recoverThenInspect := rfl
+
+theorem legacy_pending_transaction_rejects (current : Bool) :
+    choose true current true .install = .reject := by cases current <;> rfl
+
+theorem invalid_options_reject (current legacy : Bool) (a : Action) :
+    choose false current legacy a = .reject := rfl
 
 theorem readonly_preserves_formal_targets {State : Type} (s : State)
-    (v p : Bool) (a : Action) : (readonly s v p a).1 = s := rfl
+    (valid current legacy : Bool) (a : Action) :
+    (readonly s valid current legacy a).1 = s := rfl
 
 inductive Effect where
   | download | delegatePackage

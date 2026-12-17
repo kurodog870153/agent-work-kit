@@ -12,11 +12,20 @@ open Identity
 
 -- os-scripts/{mac,windows}/installer/install/install-core and transaction/transaction; Native failure/crash
 -- stage loops, changed-source after-commit witness, E2E recovery scenarios.
--- A token represents one participant's complete content (including its file
--- manifest). Per-file observation is supplied separately to State.Consistent.
+-- A token represents one resource's content. One directory participant can
+-- replace several resource tokens. State.Consistent separately checks its
+-- actual per-file observation.
 -- Prepare may create empty directories/scratch; actual means formal CONTENT,
 -- not directory metadata. No cross-device rename or universal IO success assumed.
 abbrev Snapshot := Component → Option Nat
+
+def replaceParticipant (part : Participant) (actual desired : Snapshot) : Snapshot :=
+  fun c => if participantOf c = part then desired c else actual c
+
+theorem replacement_preserves_other_participants (part : Participant)
+    (actual desired : Snapshot) (c : Component) (unrelated : participantOf c ≠ part) :
+    replaceParticipant part actual desired c = actual c := by
+  simp [replaceParticipant, unrelated]
 
 inductive Phase where
   | initial | preflight | prepared | applying | verified | committed | published
@@ -54,17 +63,17 @@ inductive Step (g : Bool) (desired : Snapshot) (record : State.Record)
   | prepare (s : Machine) (lock : locked = true) (run : s.outcome = .running)
       (phase : s.phase = .preflight) :
       Step g desired record observe classify locked s {s with phase := .prepared, journal := true}
-  | apply (s : Machine) (c : Component) (lock : locked = true)
+  | apply (s : Machine) (c : Participant) (lock : locked = true)
       (run : s.outcome = .running) (phase : s.phase = .prepared ∨ s.phase = .applying)
-      (participant : c ∈ required g) (saved : s.journal = true) :
+      (participant : c ∈ participants g) (saved : s.journal = true) :
       Step g desired record observe classify locked s
-        {s with phase := .applying, actual := Function.update s.actual c (desired c)}
-  | displace (s : Machine) (c : Component) (lock : locked = true)
+        {s with phase := .applying, actual := replaceParticipant c s.actual desired}
+  | displace (s : Machine) (c : Participant) (lock : locked = true)
       (run : s.outcome = .running) (phase : s.phase = .prepared ∨ s.phase = .applying)
-      (internal : c ∈ [Component.work, .tooling, .shared, .workCli, .skillCli])
+      (directory : c ∈ [Participant.root, .hostWork, .hostTooling])
       (saved : s.journal = true) :
       Step g desired record observe classify locked s
-        {s with phase := .applying, actual := Function.update s.actual c none}
+        {s with phase := .applying, actual := replaceParticipant c s.actual (fun _ => none)}
   | verify (s : Machine) (lock : locked = true) (run : s.outcome = .running)
       (phase : s.phase = .applying) (actual : agrees g s.actual desired)
       (present : ∀ c ∈ required g, desired c ≠ none)
@@ -237,18 +246,18 @@ theorem cleanup_warning_is_not_yet_usable (g : Bool) (old desired : Snapshot) (r
 
 -- Construct a full participant-by-participant legal history; witnesses do
 -- not assume the commit/success conclusion, or collapse the phases together.
-def applyParts (desired : Snapshot) (s : Machine) : List Component → Machine
+def applyParts (desired : Snapshot) (s : Machine) : List Participant → Machine
   | [] => s
   | c :: rest => applyParts desired
-      {s with phase := .applying, actual := Function.update s.actual c (desired c)} rest
+      {s with phase := .applying, actual := replaceParticipant c s.actual desired} rest
 
-theorem apply_parts_preserves_running (desired : Snapshot) (s : Machine) (parts : List Component) :
+theorem apply_parts_preserves_running (desired : Snapshot) (s : Machine) (parts : List Participant) :
     (applyParts desired s parts).outcome = s.outcome := by
   induction parts generalizing s with
   | nil => rfl
   | cons part rest ih => exact ih _
 
-theorem apply_parts_preserves_journal (desired : Snapshot) (s : Machine) (parts : List Component) :
+theorem apply_parts_preserves_journal (desired : Snapshot) (s : Machine) (parts : List Participant) :
     (applyParts desired s parts).journal = s.journal := by
   induction parts generalizing s with
   | nil => rfl
@@ -256,8 +265,8 @@ theorem apply_parts_preserves_journal (desired : Snapshot) (s : Machine) (parts 
 
 theorem apply_parts_history (g : Bool) (desired : Snapshot) (r : State.Record)
     (observe : Snapshot → State.Observation) (classify : Nat → Component)
-    (parts : List Component) (s : Machine)
-    (allowed : ∀ c ∈ parts, c ∈ required g) (run : s.outcome = .running)
+    (parts : List Participant) (s : Machine)
+    (allowed : ∀ c ∈ parts, c ∈ participants g) (run : s.outcome = .running)
     (phase : s.phase = .prepared ∨ s.phase = .applying) (saved : s.journal = true) :
     Relation.ReflTransGen (Step g desired r observe classify true) s (applyParts desired s parts) := by
   induction parts generalizing s with
@@ -267,12 +276,12 @@ theorem apply_parts_history (g : Bool) (desired : Snapshot) (r : State.Record)
       (ih _ (fun c hc => allowed c (List.mem_cons_of_mem part hc)) run (Or.inr rfl) saved)
 
 theorem applying_all_required_matches_desired (g : Bool) (desired : Snapshot) (s : Machine) :
-    agrees g (applyParts desired s (required g)).actual desired := by
+    agrees g (applyParts desired s (participants g)).actual desired := by
   intro c hc
-  cases g <;> cases c <;> simp_all [required, applyParts]
+  cases g <;> cases c <;> simp_all [required, participants, applyParts, replaceParticipant, participantOf]
 
 theorem applying_required_enters_apply_phase (g : Bool) (desired : Snapshot) (s : Machine) :
-    (applyParts desired s (required g)).phase = .applying := by
+    (applyParts desired s (participants g)).phase = .applying := by
   cases g <;> rfl
 
 theorem legal_first_install_and_reinstall_paths (g : Bool) (old desired : Snapshot)
@@ -283,26 +292,26 @@ theorem legal_first_install_and_reinstall_paths (g : Bool) (old desired : Snapsh
     (configuration : r.globalEnabled = g)
     (publication : State.Consistent r
       (observe (applyParts desired
-        {initial old authority with phase := .prepared, journal := true} (required g)).actual)
+        {initial old authority with phase := .prepared, journal := true} (participants g)).actual)
       classify) :
     ∃ final, Relation.ReflTransGen (Step g desired r observe classify true)
       (initial old authority) final ∧ final.outcome = .success ∧
       agrees g final.actual desired ∧ final.authority = some r := by
   let pf : Machine := {initial old authority with phase := .preflight}
   let prepared : Machine := {pf with phase := .prepared, journal := true}
-  let applied := applyParts desired prepared (required g)
+  let applied := applyParts desired prepared (participants g)
   let verified : Machine := {applied with phase := .verified, verified := true}
   let committed : Machine := {verified with phase := .committed, committed := true}
   let published : Machine :=
     {committed with phase := .published, published := true, authority := some r}
   let final : Machine := {published with journal := false, outcome := .success}
-  have run : applied.outcome = .running := apply_parts_preserves_running desired prepared (required g)
+  have run : applied.outcome = .running := apply_parts_preserves_running desired prepared (participants g)
   have phase : applied.phase = .applying := applying_required_enters_apply_phase g desired prepared
   have actual : agrees g applied.actual desired := applying_all_required_matches_desired g desired prepared
   have preflight : Step g desired r observe classify true (initial old authority) pf :=
     .preflight _ rfl rfl rfl admission authorized
   have prepare : Step g desired r observe classify true pf prepared := .prepare _ rfl rfl rfl
-  have applyAll := apply_parts_history g desired r observe classify (required g) prepared
+  have applyAll := apply_parts_history g desired r observe classify (participants g) prepared
     (fun _ h => h) rfl (Or.inl rfl) rfl
   have verify : Step g desired r observe classify true applied verified :=
     .verify _ rfl run phase actual present configuration true rfl

@@ -5,7 +5,8 @@ import json
 import subprocess
 import re
 import string
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from zipfile import ZipFile
 
 from host_simulation.cli import typed_value
 from host_simulation.installed_entry import STATE_KEYS, physical, read_installed_entry
@@ -41,8 +42,62 @@ def assert_rendered_global(template, installed, response_language):
         raise AssertionError("installed Global Instructions differ from expected rendering")
 
 
-def assert_installation(layout, info, global_instructions, response_language="auto", retained_global=None):
-    """Exact State, resource set, physical discovery entries and runnable binaries."""
+SKILL_ROOTS = ("work", "tooling", "shared")
+ENTRY_TEMPLATES = {PurePosixPath(name, "SKILL.md") for name in ("work", "tooling")}
+
+
+def expected_skill_tree(skills):
+    """Capture files and physical directories from the entry's own source tree."""
+    directories = set()
+    files = {}
+    for name in SKILL_ROOTS:
+        root = skills / name
+        if not physical(root, directory=True):
+            raise AssertionError(f"unsafe Skill source directory: {root}")
+        for path in (root, *root.rglob("*")):
+            relative = PurePosixPath(path.relative_to(skills).as_posix())
+            if physical(path, directory=True):
+                directories.add(relative)
+            elif physical(path):
+                files[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+            else:
+                raise AssertionError(f"unsafe Skill source resource: {path}")
+    return skill_expectation(directories, files)
+
+
+def expected_zip_skills(archive):
+    """Use the verified transfer archive's members without extracting it again."""
+    directories = set()
+    files = {}
+    with ZipFile(archive) as package:
+        for member in package.infolist():
+            path = PurePosixPath(member.filename)
+            if len(path.parts) < 2 or path.parts[0] != "skills" or path.parts[1] not in SKILL_ROOTS:
+                continue
+            relative = PurePosixPath(*path.parts[1:])
+            directories.update(parent for parent in relative.parents if parent.parts)
+            if member.is_dir():
+                directories.add(relative)
+            else:
+                files[relative] = hashlib.sha256(package.read(member)).hexdigest()
+    return skill_expectation(directories, files)
+
+
+def skill_expectation(directories, files):
+    if not ENTRY_TEMPLATES <= files.keys() or PurePosixPath("shared/SKILL.md") in files:
+        raise AssertionError("invalid source Skill entry templates or Shared role")
+    return frozenset(directories), frozenset(
+        (path, digest) for path, digest in files.items() if path not in ENTRY_TEMPLATES
+    )
+
+
+def assert_cli_help(*binaries):
+    for binary in binaries:
+        subprocess.run([str(binary), "--help"], check=True, capture_output=True, timeout=30)
+
+
+def assert_installation(layout, info, expected_skills, global_instructions, response_language="auto", retained_global=None):
+    """Exact State, source-derived resources and physical discovery entries."""
     raw_state = layout.state.read_bytes().decode("utf-8")
     state = json.loads(raw_state)
     if (set(state) != set(STATE_KEYS) or state["host"] != layout.host or state["version"] != info["version"] or
@@ -51,24 +106,32 @@ def assert_installation(layout, info, global_instructions, response_language="au
             Path(state["base_dir"]) != layout.base_dir or
             state["global_instructions_dir"] != (str(layout.global_dir) if global_instructions else None)):
         raise AssertionError(f"unexpected installation state: {state!r}")
-    for required in ("work/instructions/instructions.md", "tooling/instructions/instructions.md", "shared/bootstrap.md"):
-        if not (layout.skills / required).is_file():
-            raise AssertionError(f"installation omitted {required}")
-    if {p.name for p in layout.skills.iterdir()} != {"work", "tooling", "shared"}:
-        raise AssertionError("unexpected managed Skills entries")
     if {p.name for p in layout.install.iterdir()} != {"skills", "bin", "install-state.json"}:
-        raise AssertionError("unexpected installation root entries (or README installed)")
+        raise AssertionError("unexpected installation root entries")
+    if not all(physical(path, directory=True) for path in (layout.install, layout.skills, layout.work.parent)):
+        raise AssertionError("unsafe installation resource directory")
     entries = {name: read_installed_entry(layout.discovery, name) for name in ("work", "tooling")}
     for paths in entries.values():
         if paths["state"] != layout.state:
             raise AssertionError("entry belongs to another installation")
     manifest = []
+    skill_dirs, skill_files = set(), set()
     for part in ("skills", "bin"):
         for path in (layout.install / part).rglob("*"):
+            relative = path.relative_to(layout.install / part)
+            skill_path = PurePosixPath(relative.as_posix())
             if physical(path):
-                manifest.append({"path": path.relative_to(layout.install).as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
-            elif not physical(path, directory=True):
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                manifest.append({"path": f"{part}/{relative.as_posix()}", "sha256": digest})
+                if part == "skills":
+                    skill_files.add((skill_path, digest))
+            elif physical(path, directory=True):
+                if part == "skills":
+                    skill_dirs.add(skill_path)
+            else:
                 raise AssertionError(f"unsafe managed resource: {path}")
+    if (skill_dirs, skill_files) != expected_skills:
+        raise AssertionError("installed Skills differ from source resources")
     for name in ("work", "tooling"):
         path = layout.discovery / name / "SKILL.md"
         manifest.append({"path": f"host-skills/{name}/SKILL.md", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
@@ -82,14 +145,9 @@ def assert_installation(layout, info, global_instructions, response_language="au
             any(list(file) != ["path", "sha256"] for file in state["files"]) or
             normalized != json.dumps(state, ensure_ascii=False, indent=2) + "\n"):
         raise AssertionError("State JSON serialization is not canonical Pretty JSON")
-    for obsolete in ("work/SKILL.md", "tooling/SKILL.md", "shared/SKILL.md", "work/scripts", "tooling/scripts", "contract"):
-        if (layout.skills / obsolete).exists():
-            raise AssertionError(f"obsolete resource installed: {obsolete}")
-    if {p.name for p in (layout.install / "bin").iterdir()} != {layout.work.name, layout.skill.name}:
+    if {p.name for p in layout.work.parent.iterdir()} != {layout.work.name, layout.skill.name}:
         raise AssertionError("CLI directory must hold exactly Work and Skill binaries")
-    for binary in (layout.work, layout.skill):
-        subprocess.run([str(binary), "--help"], check=True, capture_output=True, timeout=30)
-    if any(layout.install.glob(".agent-work-kit-txn*")):
+    if layout.has_pending_transaction():
         raise AssertionError("a successful installation retained its transaction")
     if retained_global is not None:
         if global_instructions or layout.global_file.read_bytes() != retained_global:

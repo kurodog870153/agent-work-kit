@@ -26,7 +26,7 @@ def admission (target : Ownership.Target) : Entry.Admission :=
   ⟨.source, ⟨true, true, false, false⟩, target, .skip, true, true⟩
 
 theorem safe_source_and_package_admission_exist :
-    Entry.admissionAllowed (admission .vacant) = true ∧ Entry.admissionAllowed (admission .validManaged) = true ∧
+    Entry.admissionAllowed (admission .vacant) = true ∧ Entry.admissionAllowed (admission .occupied) = true ∧
     Entry.admissionAllowed ⟨.package, ⟨true, true, true, true⟩, .vacant, .install, true, true⟩ = true := by
   decide
 
@@ -43,10 +43,10 @@ theorem desired_has_all_required_payloads :
 theorem fully_applied_observation_is_consistent (old : Snapshot) (a : Option State.Record) :
     State.Consistent State.witnessRecord
       (observe (applyParts desired {initial old a with phase := .prepared, journal := true}
-        (required false)).actual) State.witnessComponent := by
+        (participants false)).actual) State.witnessComponent := by
   refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, rfl⟩ <;>
     simp [State.witnessRecord, State.witnessObservation, State.complete, State.witnessComponent,
-      required, observe, applyParts, desired]
+      required, participants, observe, applyParts, replaceParticipant, participantOf, desired]
 
 theorem first_install_is_reachable :
     ∃ final, Relation.ReflTransGen
@@ -64,7 +64,18 @@ theorem reinstall_is_reachable :
       (initial desired (some State.witnessRecord)) final ∧ final.outcome = .success ∧
       agrees false final.actual desired ∧ final.authority = some State.witnessRecord := by
   exact legal_first_install_and_reinstall_paths false desired desired (some State.witnessRecord)
-    State.witnessRecord observe State.witnessComponent (admission .validManaged)
+    State.witnessRecord observe State.witnessComponent (admission .occupied)
+    (by decide) desired_has_all_required_payloads rfl
+    (fully_applied_observation_is_consistent _ _)
+
+theorem replacing_occupied_directories_without_state_is_reachable :
+    let old : Snapshot := fun _ => some 2
+    ∃ final, Relation.ReflTransGen
+      (Step false desired State.witnessRecord observe State.witnessComponent true)
+      (initial old none) final ∧ final.outcome = .success ∧
+      agrees false final.actual desired ∧ final.authority = some State.witnessRecord := by
+  exact legal_first_install_and_reinstall_paths false (fun _ => some 2) desired none
+    State.witnessRecord observe State.witnessComponent (admission .occupied)
     (by decide) desired_has_all_required_payloads rfl
     (fully_applied_observation_is_consistent _ _)
 
@@ -84,18 +95,18 @@ theorem partial_write_failure_and_interruption_are_reachable :
   let pf : Machine := {start with phase := .preflight}
   let prepared : Machine := {pf with phase := .prepared, journal := true}
   let moved : Machine :=
-    {prepared with phase := .applying, actual := Function.update prepared.actual .work none}
+    {prepared with phase := .applying, actual := replaceParticipant .root prepared.actual (fun _ => none)}
   let failed : Machine := {moved with outcome := .failed}
   let interrupted : Machine := {moved with outcome := .interrupted}
   have h1 : Step false desired State.witnessRecord observe State.witnessComponent true start pf :=
-    .preflight _ rfl rfl rfl (admission .validManaged) (by decide)
+    .preflight _ rfl rfl rfl (admission .occupied) (by decide)
   have h2 : Step false desired State.witnessRecord observe State.witnessComponent true pf prepared :=
     .prepare _ rfl rfl rfl
   have h3 : Step false desired State.witnessRecord observe State.witnessComponent true prepared moved :=
-    .displace _ .work rfl rfl (Or.inl rfl) (by decide) rfl
+    .displace _ .root rfl rfl (Or.inl rfl) (by decide) rfl
   have path := (Relation.ReflTransGen.single h1).trans
     ((Relation.ReflTransGen.single h2).trans (Relation.ReflTransGen.single h3))
   exact ⟨failed, interrupted, path.tail (.fail _ rfl rfl), path.tail (.interrupt _ rfl rfl),
-    by simp [failed, moved], rfl, rfl, by simp [interrupted, moved], rfl, rfl⟩
+    by simp [failed, moved, replaceParticipant, participantOf], rfl, rfl, by simp [interrupted, moved, replaceParticipant, participantOf], rfl, rfl⟩
 
 end AgentWorkKit.Installer.Witnesses

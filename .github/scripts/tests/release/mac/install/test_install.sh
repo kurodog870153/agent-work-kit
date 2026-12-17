@@ -70,10 +70,16 @@ snapshot() (
     : > "$base/snapshot.hashes" || return $?
     for directory in t g; do
         [[ -d "$directory" ]] || continue
-        find "$directory" -type f -print0 > "$base/snapshot.files" || return $?
+        find "$directory" -print0 > "$base/snapshot.files" || return $?
         # Do not rely on find -exec's handling of a failed checksum command.
         while IFS= read -r -d '' file; do
-            shasum -a 256 -- "$file" >> "$base/snapshot.hashes" || return $?
+            if [[ -L "$file" || ( ! -f "$file" && ! -d "$file" ) ]]; then
+                printf 'unsafe %s\n' "$file" >> "$base/snapshot.hashes" || return $?
+            elif [[ -d "$file" ]]; then
+                printf 'directory %s\n' "$file" >> "$base/snapshot.hashes" || return $?
+            else
+                shasum -a 256 -- "$file" >> "$base/snapshot.hashes" || return $?
+            fi
         done < "$base/snapshot.files" || return $?
     done
     LC_ALL=C sort "$base/snapshot.hashes" || return $?
@@ -98,6 +104,10 @@ probe_before="$snapshot_value"
 printf 'changed\n' > "$probe/t/file with space" || fail 'Snapshot regression: modify fixture'
 capture_snapshot 'modified content' "$probe"
 [[ "$snapshot_value" != "$probe_before" ]] || fail 'Snapshot regression: modification not detected'
+probe_before="$snapshot_value"
+mkdir -- "$probe/t/empty" || fail 'Snapshot regression: create empty directory'
+capture_snapshot 'empty directory added' "$probe"
+[[ "$snapshot_value" != "$probe_before" ]] || fail 'Snapshot regression: empty directory not detected'
 # Fail in a later tree after the installation files have already been read.
 mkdir -p "$probe/g" || fail 'Snapshot regression: create optional directory'
 printf 'global\n' > "$probe/g/global" || fail 'Snapshot regression: write optional file'
@@ -152,14 +162,81 @@ for path in "$hostentries/work/SKILL.md" "$hostentries/tooling/SKILL.md" "$skill
 done
 for name in work tooling; do
     [[ -d "$hostentries/$name" && ! -L "$hostentries/$name" && -f "$hostentries/$name/SKILL.md" && ! -L "$hostentries/$name/SKILL.md" ]] || fail 'physical Host entry missing'
-    [[ ! -e "$skills/$name/SKILL.md" ]] || fail 'Runtime entry template installed'
+    entry_items=("$hostentries/$name"/* "$hostentries/$name"/.[!.]* "$hostentries/$name"/..?*)
+    for item in "${entry_items[@]}"; do
+        [[ ! -e "$item" && ! -L "$item" || "$item" == "$hostentries/$name/SKILL.md" ]] || fail 'unexpected Host entry contents'
+    done
 done
-[[ ! -e "$skills/contract" && ! -e "$skills/shared/SKILL.md" && ! -e "$skills/work/scripts" ]] || fail 'obsolete resources installed'
-[[ ! -e "$install/.agent-work-kit-txn" ]] || fail 'transaction left behind'
+# Compare the physical tree and bytes to the fixture inputs.
+(
+    cd -- "$root/skills" || exit 1
+    find work tooling shared ! -path 'work/SKILL.md' ! -path 'tooling/SKILL.md' -print0
+) > "$scratch/source-skills" || fail 'enumerate source Skills'
+(
+    cd -- "$skills" || exit 1
+    find . -mindepth 1 -print0
+) > "$scratch/installed-skills" || fail 'enumerate installed Skills'
+while IFS= read -r -d '' relative; do
+    if [[ -d "$root/skills/$relative" ]]; then
+        [[ -d "$skills/$relative" && ! -L "$skills/$relative" ]] || fail "missing physical Skill directory: $relative"
+    else
+        [[ -f "$skills/$relative" && ! -L "$skills/$relative" ]] &&
+            cmp -s "$root/skills/$relative" "$skills/$relative" || fail "different Skill resource: $relative"
+    fi
+done < "$scratch/source-skills"
+while IFS= read -r -d '' path; do
+    relative="${path#./}"
+    case "$relative" in
+        work|work/*|tooling|tooling/*|shared|shared/*) ;;
+        *) fail "unexpected Skill resource: $relative" ;;
+    esac
+    case "$relative" in
+        work/SKILL.md|tooling/SKILL.md|shared/SKILL.md) fail "unexpected Skill entry: $relative" ;;
+    esac
+    [[ -e "$root/skills/$relative" ]] || fail "unexpected Skill resource: $relative"
+done < "$scratch/installed-skills"
+for path in "$install"/* "$install"/.[!.]* "$install"/..?* "$install/bin"/* "$install/bin"/.[!.]* "$install/bin"/..?*; do
+    [[ -e "$path" || -L "$path" ]] || continue
+    case "$path" in
+        "$skills"|"$install/bin"|"$install/install-state.json"|"$install/bin/work"|"$install/bin/skill") ;;
+        *) fail "unexpected installation resource: $path" ;;
+    esac
+done
+[[ ! -e "$base/.agents/.agent-work-kit-txn" ]] || fail 'transaction left behind'
 pass 'First installation'
 run --instructions-dir "$globaldir" || fail 'reinstall'
 grep -q 'unchanged' "$scratch/out" || fail 'reinstall should keep Global Instructions'
 pass 'Reinstallation'
+
+capture_snapshot 'Before binary in use' "$scratch"; before="$snapshot_value"
+(
+    exec 9<"$install/bin/work" || fail 'open installed Work binary'
+    PATH="${PATH#"$scratch/shims:"}" reject_install 'Binary in use' 'installed work binary is in use' --instructions-dir "$globaldir"
+) || fail 'open installed binary was not protected'
+assert_snapshot 'Binary in use' "$before"
+pass 'Binary in use'
+
+capture_snapshot 'Before unwritable transaction parent' "$scratch"; before="$snapshot_value"
+parent="${install%/*}"
+mode="$(stat -f %Lp "$parent")" || fail 'read transaction parent mode'
+(
+    trap 'chmod "$mode" "$parent"' EXIT
+    chmod a-w "$parent" || exit 1
+    reject_install 'Unwritable transaction parent' 'could not start the installation transaction' --instructions-dir "$globaldir"
+) || fail 'unwritable transaction parent was not protected'
+restored_mode="$(stat -f %Lp "$parent")" || fail 'read restored transaction parent mode'
+[[ "$restored_mode" == "$mode" ]] || fail 'unwritable transaction parent did not restore the original mode'
+assert_snapshot 'Unwritable transaction parent' "$before"
+run --instructions-dir "$globaldir" || fail 'reinstall after restoring transaction parent access'
+pass 'Unwritable transaction parent'
+
+capture_snapshot 'Before overlapping working directory' "$scratch"
+before="$snapshot_value"
+(
+    cd -- "$skills/work" || fail 'enter managed working directory'
+    reject_install 'Overlapping working directory' 'installation target contains the source or working directory' --instructions-dir "$globaldir"
+) || fail 'overlapping working directory was not rejected'
+assert_snapshot 'Overlapping working directory' "$before"
 
 
 # State reader contract: reordered keys/records, escaped keys, and malformed or ambiguous JSON.
@@ -208,12 +285,9 @@ for language in "$ascii_limit" "$bmp_limit" "$non_bmp_limit"; do
 done
 pass 'Response language UTF-8 byte limits'
 
-reject_state legacy-seven "${fixture/,\"response_language\":\"auto\"/}" 'invalid state structure'
 reject_state language-null "${fixture/\"response_language\":\"auto\"/\"response_language\":null}" 'invalid state response language'
 reject_state language-blank "${fixture/\"response_language\":\"auto\"/\"response_language\":\" \"}" 'invalid state response language'
 reject_state language-not-normalized "${fixture/\"response_language\":\"auto\"/\"response_language\":\"AUTO\"}" 'invalid state response language'
-reject_state legacy-base "${fixture/\"base_dir\"/\"install_dir\"}" 'invalid state structure'
-reject_state both-bases "$(printf '%s' "$fixture" | sed 's@"base_dir":@"install_dir":"/tmp/state","base_dir":@')" 'invalid state structure'
 reject_state relative-base "${fixture/\/tmp\/state/state}" 'silent'
 reject_state non-normalized-base "$(printf '%s' "$fixture" | sed 's@/tmp/state@/tmp/state/../other@')" 'silent'
 reject_state duplicate-root "$(printf '%s' "$fixture" | sed 's/"host":"codex"/"host":"codex","\\u0068ost":"codex"/')" 'duplicate JSON key'
@@ -239,38 +313,41 @@ pass 'State reader validation'
 tr -d '\n' < "$scratch/state.orig" > "$state"
 run --instructions-dir "$globaldir" || { cat "$scratch/out"; fail 'compact State reinstall'; }
 cmp -s "$state" "$scratch/state.orig" || fail 'State output is not stable'
-# A legacy manifest with all the original data must be rejected, not migrated.
-installer_state_read "$state" || fail 'read original State'
-{
-    printf '{\n  "host": "%s",\n  "version": "%s",\n  "rust_workspace_version": "%s",\n' "$installer_state_host" "$installer_state_version" "$installer_state_rust_version"
-    printf '  "base_dir": "%s",\n  "global_instructions_dir": "%s",\n  "response_language": "auto",\n  "status": "installed",\n  "files": [\n' "$installer_state_base_dir" "$installer_state_global_dir"
-    for ((i=0; i<${#installer_state_files[@]}; i++)); do
-        printf '    "%s"' "${installer_state_files[i]}"
-        if (( i+1 < ${#installer_state_files[@]} )); then printf ',\n'; else printf '\n'; fi
-    done
-    printf '  ]\n}\n'
-} > "$state"
-capture_snapshot 'Legacy State' "$scratch"; before="$snapshot_value"
-reject_install 'Legacy State' 'install-state.json is invalid' --instructions-dir "$globaldir"
-assert_snapshot 'Legacy State' "$before"
-cp -- "$scratch/state.orig" "$state"
+# The strict reader rejects an invalid Manifest; reinstall writes a new State.
+sed '/"files": \[/,$d' "$scratch/state.orig" > "$state"
+printf '  "files": ["invalid record"]\n}\n' >> "$state"
+if installer_state_read "$state"; then fail 'invalid Manifest accepted by State reader'; fi
+run --instructions-dir "$globaldir" || fail 'repair invalid State'
+cmp -s "$scratch/state.orig" "$state" || fail 'invalid State was not replaced'
 pass 'State serialization'
 
-# An older transaction is rejected even when it stopped before recording a plan.
+# Unsupported journals must remain intact; only the current location and format can recover.
 tx="$install/.agent-work-kit-txn"
 mkdir -- "$tx"
-printf 'base-directory-v1\n' > "$tx/format"
-capture_snapshot 'Legacy transaction' "$scratch"; before="$snapshot_value"
-reject_install 'Legacy transaction' 'unsafe installation transaction' --instructions-dir "$globaldir"
-assert_snapshot 'Legacy transaction' "$before"
+printf 'unrecognized journal\n' > "$tx/format"
+capture_snapshot 'Unsupported transaction' "$scratch"; before="$snapshot_value"
+reject_install 'Unsupported transaction' 'unsupported legacy installation transaction; preserved for review' --instructions-dir "$globaldir"
+reject_install 'Unsupported transaction dry run' 'unsupported legacy installation transaction; preserved for review' --instructions-dir "$globaldir" --dry-run
+assert_snapshot 'Unsupported transaction' "$before"
+mkdir -- "$base/.agents/.agent-work-kit-txn"
+printf 'host-directory-v3\n' > "$base/.agents/.agent-work-kit-txn/format"
+capture_snapshot 'Both pending locations' "$scratch"; before="$snapshot_value"
+reject_install 'Both pending locations' 'unsupported legacy installation transaction; preserved for review' --instructions-dir "$globaldir"
+assert_snapshot 'Both pending locations' "$before"
 rm -- "$tx/format"; rmdir -- "$tx"
+capture_snapshot 'Pending current dry run' "$scratch"; before="$snapshot_value"
+reject_install 'Pending current dry run' 'dry run cannot resolve a pending installation transaction' --instructions-dir "$globaldir" --dry-run
+assert_snapshot 'Pending current dry run' "$before"
+run --instructions-dir "$globaldir" || fail 'recover current transaction before plan'
+[[ ! -e "$base/.agents/.agent-work-kit-txn" ]] || fail 'current transaction remains after recovery'
+pass 'Unsupported transaction preserved and current transaction recovered'
 
 # Failure injection: each stage fails, the previous installation stays intact.
 capture_snapshot 'Rollback baseline' "$scratch"; before="$snapshot_value"
-for stage in prepare apply-work-moved apply-work apply-shared apply-bin apply-host-work-moved apply-host-work apply-host-tooling verify commit; do
+for stage in prepare apply-root-moved apply-root apply-host-work-moved apply-host-work apply-host-tooling-moved apply-host-tooling verify commit; do
     INSTALLER_TEST_FAILURE="$stage" reject_install "Rollback $stage" "injected failure at $stage" --instructions-dir "$globaldir"
     assert_snapshot "Rollback $stage" "$before"
-    [[ ! -e "$install/.agent-work-kit-txn" ]] || fail "failure at $stage left transaction resources"
+    [[ ! -e "$base/.agents/.agent-work-kit-txn" ]] || fail "failure at $stage left transaction resources"
 done
 # apply-global is only reached when Global Instructions change: our own previous copy is replaceable.
 cp -- "$globaldir/AGENTS.md" "$scratch/global.orig"
@@ -281,7 +358,7 @@ updated
 capture_snapshot 'before Global Instructions mutation' "$scratch"; before_global="$snapshot_value"
 INSTALLER_TEST_FAILURE=apply-global reject_install 'Rollback apply-global' 'injected failure at apply-global' --instructions-dir "$globaldir"
 assert_snapshot 'Rollback apply-global' "$before_global"
-[[ ! -e "$install/.agent-work-kit-txn" ]] || fail 'failure at apply-global left transaction resources'
+[[ ! -e "$base/.agents/.agent-work-kit-txn" ]] || fail 'failure at apply-global left transaction resources'
 run --instructions-dir "$globaldir" || fail 'replace own Global Instructions'
 cmp -s <(expected_global "$root/instructions/global-instructions.md") "$globaldir/AGENTS.md" || fail 'Global Instructions not replaced'
 cp -- "$scratch/global.src" "$root/instructions/global-instructions.md"
@@ -289,12 +366,12 @@ run --instructions-dir "$globaldir" || fail 'restore Global Instructions'
 pass 'Transaction rollback'
 # Crash then recovery on the next run (crash before the commit marker restores; after it completes).
 capture_snapshot 'Crash baseline' "$scratch"; crash_before="$snapshot_value"
-for stage in apply-work apply-bin apply-host-work apply-host-tooling verify commit; do
+for stage in apply-root-moved apply-root apply-host-work-moved apply-host-work apply-host-tooling-moved apply-host-tooling verify commit; do
     status=0
     INSTALLER_TEST_CRASH="$stage" run --instructions-dir "$globaldir" || status=$?
     [[ "$status" -eq 97 ]] || fail "crash injection $stage (expected 97, actual $status)"
     run --instructions-dir "$globaldir" || { cat "$scratch/out"; fail "recovery after $stage"; }
-    [[ ! -e "$install/.agent-work-kit-txn" ]] || fail "transaction left after $stage"
+    [[ ! -e "$base/.agents/.agent-work-kit-txn" ]] || fail "transaction left after $stage"
     assert_snapshot "Recovery $stage" "$crash_before"
 done
 status=0
@@ -306,10 +383,18 @@ capture_snapshot 'Committed Global external edit' "$scratch"
 tampered="$snapshot_value"
 reject_install 'Committed Global verification' 'committed Global Instructions differ' --instructions-dir "$globaldir"
 assert_snapshot 'Committed Global verification' "$tampered"
-[[ -f "$install/.agent-work-kit-txn/committed" ]] || fail 'committed Global rejection cleared transaction'
+[[ -f "$base/.agents/.agent-work-kit-txn/committed" ]] || fail 'committed Global rejection cleared transaction'
 cp -- "$scratch/committed-global.orig" "$globaldir/AGENTS.md" || fail 'restore committed Global Instructions'
+committed_root="$skills/work/instructions/instructions.md"
+cp -- "$committed_root" "$scratch/committed-root.orig" || fail 'save committed Work instructions'
+printf '\nexternal edit\n' >> "$committed_root" || fail 'change committed Work instructions'
+capture_snapshot 'Committed Work external edit' "$scratch"; tampered="$snapshot_value"
+reject_install 'Committed Work verification' 'committed resources differ from the transaction State' --instructions-dir "$globaldir"
+assert_snapshot 'Committed Work verification' "$tampered"
+[[ -f "$base/.agents/.agent-work-kit-txn/staged/state" ]] || fail 'committed Work rejection published State'
+cp -- "$scratch/committed-root.orig" "$committed_root" || fail 'restore committed Work instructions'
 run --instructions-dir "$globaldir" || fail 'recovery after commit'
-[[ -f "$install/install-state.json" && ! -e "$install/.agent-work-kit-txn" ]] || fail 'commit recovery'
+[[ -f "$install/install-state.json" && ! -e "$base/.agents/.agent-work-kit-txn" ]] || fail 'commit recovery'
 assert_snapshot 'Recovery after commit' "$crash_before"
 # A changed source distinguishes completed-new recovery from restoring old bytes.
 cp -- "$root/instructions/global-instructions.md" "$scratch/crash-global.old" || fail 'save crash source'
@@ -328,13 +413,13 @@ cp -- "$scratch/crash-global.new" "$root/instructions/global-instructions.md"
 status=0
 INSTALLER_TEST_CRASH=verify run --instructions-dir "$globaldir" --response-language "$new_language" || status=$?
 [[ "$status" == 97 ]] || fail "changed-source pre-verify interruption: expected 97, actual $status"
-[[ ! -e "$install/.agent-work-kit-txn/committed" ]] || fail 'changed-source pre-verify interruption was already committed'
+[[ ! -e "$base/.agents/.agent-work-kit-txn/committed" ]] || fail 'changed-source pre-verify interruption was already committed'
 cmp -s "$globaldir/AGENTS.md" <(expected_global "$scratch/crash-global.new" "$new_language") || fail 'changed-source pre-verify interruption did not apply new bytes'
 # Stop the next installation before Prepare writes anything, so a fresh
 # installation cannot conceal whether recovery restored the old or new bytes.
 INSTALLER_TEST_FAILURE=prepare reject_install 'Changed-source pre-verify recovery' 'injected failure at prepare' --instructions-dir "$globaldir" --response-language "$new_language"
 assert_snapshot 'Changed-source pre-verify recovery' "$crash_before"
-[[ ! -e "$install/.agent-work-kit-txn" ]] || fail 'changed-source pre-verify recovery left transaction resources'
+[[ ! -e "$base/.agents/.agent-work-kit-txn" ]] || fail 'changed-source pre-verify recovery left transaction resources'
 pass 'Changed-source pre-verify crash recovery'
 status=0
 INSTALLER_TEST_CRASH=after-commit run --instructions-dir "$globaldir" --response-language "$new_language" || status=$?
@@ -346,38 +431,63 @@ run --instructions-dir "$globaldir" --response-language auto || fail 'restore so
 assert_snapshot 'Restored old state after committed crash' "$crash_before"
 pass 'Transaction crash recovery'
 
-# Reject a legacy entry and missing or modified physical entries.
+for stage in apply-state-moved apply-state cleanup; do
+    status=0
+    INSTALLER_TEST_CRASH="$stage" run --instructions-dir "$globaldir" || status=$?
+    [[ "$status" == 97 && -f "$base/.agents/.agent-work-kit-txn/committed" ]] ||
+        fail "committed interruption at $stage did not leave a recoverable journal"
+    run --instructions-dir "$globaldir" || fail "complete committed interruption at $stage"
+    assert_snapshot "Recovery at $stage" "$crash_before"
+done
+pass 'State publication and cleanup crash recovery'
+
+# Unsafe links remain protected; missing and modified physical entries are repaired.
 cp "$hostentries/work/SKILL.md" "$scratch/entry.orig"
 rm -rf -- "$hostentries/work"
 mkdir -p "$scratch/foreign"
 printf 'keep' > "$scratch/foreign/keep.txt"
 ln -s "$scratch/foreign" "$hostentries/work"
-reject_install 'Legacy discovery entry' 'installed content differs from the recorded installation' --instructions-dir "$globaldir"
-[[ -L "$hostentries/work" && "$(cat "$scratch/foreign/keep.txt")" == keep ]] || fail 'legacy entry or foreign data changed'
+reject_install 'Unsafe discovery link' 'unsafe installation target' --instructions-dir "$globaldir"
+[[ -L "$hostentries/work" && "$(cat "$scratch/foreign/keep.txt")" == keep ]] || fail 'unsafe discovery link or foreign data changed'
 rm -- "$hostentries/work"
-reject_install 'Missing discovery entry' 'installed content differs from the recorded installation' --instructions-dir "$globaldir"
-mkdir "$hostentries/work"
-cp "$scratch/entry.orig" "$hostentries/work/SKILL.md"
+run --instructions-dir "$globaldir" || fail 'repair missing discovery entry'
+cmp -s "$scratch/entry.orig" "$hostentries/work/SKILL.md" || fail 'missing entry repair'
 printf 'tampered' >> "$hostentries/work/SKILL.md"
-capture_snapshot 'Modified discovery entry' "$scratch"; before="$snapshot_value"
-reject_install 'Modified discovery entry' 'installed content differs from the recorded installation' --instructions-dir "$globaldir"
-assert_snapshot 'Modified discovery entry' "$before"
-cp "$scratch/entry.orig" "$hostentries/work/SKILL.md"
-pass 'Host entry protection'
+run --instructions-dir "$globaldir" --response-language French || fail 'repair modified discovery entry'
+cmp -s "$scratch/entry.orig" "$hostentries/work/SKILL.md" || fail 'modified entry repair'
+printf 'tampered again' >> "$hostentries/work/SKILL.md"
+run --instructions-dir "$globaldir" || fail 'reinstall using valid State despite modified entry'
+grep -Fq '"response_language": "French"' "$state" || fail 'modified entry prevented State inheritance'
+run --instructions-dir "$globaldir" --response-language auto || fail 'restore explicit language preference'
+pass 'Host entry repair and protection'
 
-# Unknown content is never taken over.
-rm -rf -- "$hostentries/work" "$hostentries/tooling"; rm -rf -- "$scratch/t" "$globaldir"; mkdir -p "$skills/work"; printf 'mine' > "$skills/work/notes.txt"
-capture_snapshot 'Unknown Work content' "$scratch"; before="$snapshot_value"
-reject_install 'Unknown Work content' 'existing content without a valid install state' --global-instructions no
-assert_snapshot 'Unknown Work content' "$before"
-pass 'Foreign content protection'
+# With no usable State, rollback must still restore the exact old tree.
+rm -- "$state"
+mkdir -p "$skills/work/empty" "$hostentries/work/empty" "$hostentries/tooling/empty" "$hostentries/third-party"
+printf 'mine' > "$skills/work/notes.txt"
+printf 'keep' > "$hostentries/third-party/keep.txt"
+capture_snapshot 'Original without State' "$scratch"; before="$snapshot_value"
+INSTALLER_TEST_FAILURE=verify reject_install 'Rollback without State' 'injected failure at verify' --global-instructions no
+assert_snapshot 'Rollback without State' "$before"
+printf 'invalid state\n' > "$state"
+capture_snapshot 'Original invalid State' "$scratch"; before="$snapshot_value"
+INSTALLER_TEST_FAILURE=commit reject_install 'Rollback invalid State' 'injected failure at commit' --global-instructions no
+assert_snapshot 'Rollback invalid State' "$before"
+run --global-instructions no || fail 'repair invalid installation'
+[[ ! -e "$skills/work/notes.txt" && ! -e "$skills/work/empty" &&
+   ! -e "$hostentries/work/empty" && ! -e "$hostentries/tooling/empty" &&
+   "$(cat "$hostentries/third-party/keep.txt")" == keep ]] || fail 'wrong directory replacement scope'
+pass 'Directory replacement and raw rollback'
 rm -rf -- "$scratch/t"; mkdir -p "$scratch/g"; printf 'user\n' > "$scratch/g/AGENTS.md"
-reject_install 'Differing Global Instructions' 'Global Instructions target differs, is unsafe, or needs interactive confirmation' --instructions-dir "$scratch/g"
-[[ "$(cat "$scratch/g/AGENTS.md")" == user && ! -e "$skills/work" ]] || fail 'Global Instructions changed'
-run --global-instructions no || fail 'install without Global Instructions'
+run --instructions-dir "$scratch/g" || fail 'install with retained Global Instructions'
+grep -Fq 'Global Instructions differ; leaving ' "$scratch/out" || fail 'missing Global Instructions skip message'
+[[ "$(cat "$scratch/g/AGENTS.md")" == user && -f "$skills/work/instructions/instructions.md" ]] || fail 'Global Instructions skip changed target or omitted Work'
+grep -Fq '"global_instructions_dir": null' "$state" || fail 'State claims the retained Global Instructions'
+if grep -Fq '"path": "global/' "$state"; then fail 'Manifest claims the retained Global Instructions'; fi
 echo x >> "$hostentries/work/SKILL.md"
-capture_snapshot 'Modified installation' "$scratch"; before="$snapshot_value"; reject_install 'Modified installation' 'installed content differs from the recorded installation' --global-instructions no
-assert_snapshot 'Modified installation' "$before"
+run --global-instructions no || fail 'repair modified installation with Global Instructions disabled'
+cmp -s "$scratch/entry.orig" "$hostentries/work/SKILL.md" || fail 'modified entry survived replacement'
+[[ "$(cat "$scratch/g/AGENTS.md")" == user ]] || fail 'disabled Global Instructions were changed'
 pass 'Global Instructions protection'
 # Wrong Host package.
 rm -rf -- "$hostentries/work" "$hostentries/tooling"; rm -rf -- "$scratch/t"; status=0; installer_run package "$root" --host claude --non-interactive --base-dir "$base" >"$scratch/out" 2>&1 || status=$?
@@ -412,7 +522,7 @@ else
     for name in work tooling; do
         cmp -s "$cross_entries/$name/SKILL.md" "$scratch/cross-$name.orig" || fail "cross-volume Host entry changed: $name"
     done
-    [[ ! -e "$install/.agent-work-kit-txn" ]] || fail 'cross-volume Host transaction remains'
+    [[ ! -e "$base/.agents/.agent-work-kit-txn" ]] || fail 'cross-volume Host transaction remains'
     global_source="$root/instructions/global-instructions.md"
     cmp -s <(expected_global "$global_source") "$cross_global/AGENTS.md" || fail 'cross-volume initial Global Instructions'
     cp -- "$global_source" "$scratch/cross-global.orig" || fail 'save cross-volume Global Instructions'
@@ -423,7 +533,7 @@ else
     cmp -s "$cross_global/AGENTS.md" "$scratch/cross-global.orig" || fail 'cross-volume Global backup changed original target'
     HOME="$cross_home" run --global-instructions yes --instructions-dir "$cross_global" || fail 'cross-volume Global recovery'
     cmp -s <(expected_global "$global_source") "$cross_global/AGENTS.md" || fail 'cross-volume Global update not published'
-    [[ ! -e "$install/.agent-work-kit-txn" && ! -e "$cross_global/AGENTS.md.agent-work-kit-tmp" ]] || fail 'cross-volume recovery left transaction resources'
+    [[ ! -e "$base/.agents/.agent-work-kit-txn" && ! -e "$cross_global/AGENTS.md.agent-work-kit-tmp" ]] || fail 'cross-volume recovery left transaction resources'
     pass 'Cross-volume recovery'
 fi
 printf 'Installer core tests passed.\n'

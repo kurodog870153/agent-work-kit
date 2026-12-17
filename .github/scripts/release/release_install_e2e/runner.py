@@ -11,14 +11,15 @@ from .package import extract_checked, verify_cli_entries, verify_readme_download
 from .process import run_installer_for_host, set_phase
 from .scenarios.coexistence import exercise_coexistence
 from .scenarios.configuration import (
-    install_custom_base, preserve_unknown_content, select_global_instructions, verify_initial_response_language,
+    install_custom_base, replace_managed_content, select_global_instructions, verify_initial_response_language,
 )
 from .scenarios.installation import exercise_cli_entries, install_package
 from .scenarios.recovery import verify_first_install_rollback, verify_update_recovery
 from .scenarios.source_install import verify_source_install
+from .verification import expected_skill_tree
 
 
-def exercise_package(package, root, platform, info, host_evidence, zip_path, default, custom):
+def exercise_package(package, root, platform, info, expected_skills, host_evidence, zip_path, default, custom):
     host = info["host"]
     if host not in ("codex", "claude"):
         raise AssertionError(f"unsupported release Host: {host!r}")
@@ -39,33 +40,36 @@ def exercise_package(package, root, platform, info, host_evidence, zip_path, def
     if not script.is_file() or not source.is_file():
         raise AssertionError("a formal installer entry is missing")
 
-    log_phase("installer CLI checks")
-    exercise_cli_entries((script, source), root, run_installer)
+    shared_cases = host == "codex"
+    if shared_cases:
+        log_phase("installer CLI checks")
+        exercise_cli_entries((script, source), root, run_installer)
 
     common = ["--non-interactive", "--global-instructions", "no"]
     log_phase("package installation")
-    layout = install_package(script, root, host, platform, info, common, run_installer)
-
-    log_phase("failure injection and interruption recovery")
-    verify_update_recovery(script, layout, info, common, run_installer)
+    layout = install_package(script, root, host, platform, info, expected_skills, common, run_installer)
 
     log_phase("Host simulation on the installed CLIs")
     run_installed_host_simulation(layout, host_evidence, zip_path, info, platform)
 
-    log_phase("first interactive response language")
-    verify_initial_response_language(script, root, host, platform, info, run_installer)
+    if shared_cases:
+        log_phase("failure injection and interruption recovery")
+        verify_update_recovery(script, layout, info, expected_skills, common, run_installer)
+
+        log_phase("first interactive response language")
+        verify_initial_response_language(script, root, host, platform, info, expected_skills, run_installer)
+
+        log_phase("managed directory replacement")
+        replace_managed_content(script, root, host, platform, info, expected_skills, common, run_installer)
+
+        log_phase("first-install Host entry rollback")
+        verify_first_install_rollback(script, root, host, platform, common, run_installer)
 
     log_phase("Global Instructions selection")
-    select_global_instructions(package, script, layout, info, run_installer)
-
-    log_phase("unknown content is never taken over")
-    preserve_unknown_content(script, root, host, platform, common, run_installer)
-
-    log_phase("first-install Host entry rollback")
-    verify_first_install_rollback(script, root, host, platform, common, run_installer)
+    select_global_instructions(package, script, layout, info, expected_skills, run_installer, shared_cases)
 
     log_phase("custom base directory")
-    install_custom_base(script, default, custom, info, common, run_installer)
+    install_custom_base(script, default, custom, info, expected_skills, common, run_installer, shared_cases)
 
     log_phase("Source installation")
     verify_source_install(source, root, host, platform, info, common, run_installer)
@@ -78,7 +82,7 @@ def run(args):
         root = Path(directory)
         if root.resolve().parent != repository.resolve():
             raise AssertionError("Release E2E fixture path escaped the repository")
-        packages, infos, archives = {}, {}, {}
+        packages, infos, archives, skill_trees = {}, {}, {}, {}
         for host, archive in (("codex", args.codex_zip), ("claude", args.claude_zip)):
             info = verify_readme_download(archive, args.checksums, args.platform)
             if info["host"] != host:
@@ -89,6 +93,7 @@ def run(args):
             register_windows_e2e_clis(package / "bin/work.exe", package / "bin/skill.exe")
             verify_cli_entries(package, args.platform)
             packages[host], infos[host], archives[host] = package, info, archive
+            skill_trees[host] = expected_skill_tree(package / "skills")
         shared_home = root / "custom installation"
         shared_home.mkdir()
         shared_base = root / "自訂 custom target"
@@ -99,10 +104,10 @@ def run(args):
             host_root = root / host
             host_root.mkdir()
             other_before = [layout.snapshot() for layout in layouts[other]]
-            exercise_package(packages[host], host_root, args.platform, infos[host],
+            exercise_package(packages[host], host_root, args.platform, infos[host], skill_trees[host],
                              args.installed_host_evidence, archives[host], *layouts[host])
             if [layout.snapshot() for layout in layouts[other]] != other_before:
                 raise AssertionError(f"installing {host} changed {other}'s default or custom installation")
-        exercise_coexistence(packages, infos, root, args.platform)
+        exercise_coexistence(packages, infos, skill_trees, root, args.platform)
     print(f"Final ZIP E2E passed: {args.platform}")
     return 0

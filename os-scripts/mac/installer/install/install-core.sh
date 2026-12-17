@@ -123,24 +123,35 @@ if installer_path_overlaps "$installer_install_dir" "$installer_host_skills_dir"
     installer_fail 'installation directory must not overlap the Host Skills directory'; exit 1
 fi
 installer_skills_dir="$installer_install_dir/skills"
-installer_tx="$installer_install_dir/.agent-work-kit-txn"
+installer_tx="${installer_install_dir%/*}/.agent-work-kit-txn"
+installer_legacy_tx="$installer_install_dir/.agent-work-kit-txn"
+source_directory="$(cd -- "$installer_root" && pwd -P)" || exit 1
+working_directory="$(pwd -P)" || exit 1
+for managed in "$installer_install_dir" "$installer_host_skills_dir/work" "$installer_host_skills_dir/tooling"; do
+    if installer_directory_contains "$managed" "$source_directory" ||
+        installer_directory_contains "$managed" "$working_directory"; then
+        installer_fail "installation target contains the source or working directory: $managed"; exit 1
+    fi
+done
 installer_log 'locations selected'
 
 # --- Recovery and target inspection --------------------------------------------------------------------------
+if [[ -e "$installer_legacy_tx" || -L "$installer_legacy_tx" ]]; then
+    installer_fail "unsupported legacy installation transaction; preserved for review: $installer_legacy_tx"; exit 1
+fi
 if [[ -e "$installer_tx" || -L "$installer_tx" ]]; then
     if [[ "$installer_cli_dry_run" == 1 ]]; then
         installer_fail 'dry run cannot resolve a pending installation transaction'; exit 1
     fi
     installer_tx_recover || exit 1
+    [[ ! -e "$installer_tx" && ! -L "$installer_tx" ]] || exit 1
     installer_log 'interrupted installation recovered'
 fi
-installer_inspect_targets "$installer_install_dir"
-if [[ "$installer_target_kind" == unsafe ]]; then
-    installer_fail "targets cannot be installed: $installer_target_reason"
-    printf 'Existing content is preserved and not taken over. Inspect it yourself or choose other directories.\n'
- >&2
-    exit 1
-fi
+for managed in "$installer_install_dir" "$installer_host_skills_dir/work" "$installer_host_skills_dir/tooling"; do
+    installer_owned_directory_safe "$managed" ||
+        { installer_fail "unsafe installation target: $managed"; exit 1; }
+done
+installer_read_previous_settings
 if [[ -z "$response_language" ]]; then
     default_language="${installer_state_response_language:-auto}"
     response_language="$default_language"
@@ -159,7 +170,7 @@ fi
 
 previous_global_dir=''
 previous_global_sha=''
-if [[ "$installer_target_kind" == managed ]]; then
+if [[ -n "$installer_state_host" ]]; then
     previous_global_dir="$installer_state_global_dir"
     for entry in "${installer_state_files[@]}"; do
         [[ "$entry" == *"  global/"* ]] && previous_global_sha="${entry%%  *}"
@@ -168,7 +179,7 @@ fi
 
 # --- Global Instructions -------------------------------------------------------------------------------------
 global_enabled=1
-[[ "$installer_target_kind" == new || -n "$previous_global_dir" ]] || global_enabled=0
+[[ -z "$installer_state_host" || -n "$previous_global_dir" ]] || global_enabled=0
 if [[ -n "$installer_cli_global_instructions" ]]; then
     [[ "$installer_cli_global_instructions" == yes ]] && global_enabled=1 || global_enabled=0
 elif [[ "$installer_cli_non_interactive" != 1 ]]; then
@@ -195,9 +206,8 @@ if [[ "$global_enabled" == 1 ]]; then
     installer_path_valid "$installer_global_dir" && installer_directory_path_safe "$installer_global_dir" ||
         { installer_fail 'unsafe Global Instructions directory'; exit 1; }
     installer_global_target="$installer_global_dir/$global_filename"
-    if [[ "$installer_global_target" == "$installer_skills_dir"/* || "$installer_global_target" == "$installer_install_dir"/* ||
-          "$installer_global_target" == "$installer_host_skills_dir/work/"* || "$installer_global_target" == "$installer_host_skills_dir/tooling/"* ]]; then
-        installer_fail 'Global Instructions must be outside the Skills and CLI directories'; exit 1
+    if ! installer_global_target_separate "$installer_global_target"; then
+        installer_fail 'Global Instructions must be outside the managed and transaction directories'; exit 1
     fi
     [[ "$installer_global_dir" == "$previous_global_dir" ]] || previous_global_sha=''
     installer_log 'Global Instructions directory checked'
@@ -212,12 +222,17 @@ if [[ "$global_enabled" == 1 ]]; then
     desired_global_sha="${desired_global_sha%% *}"
 fi
 installer_global_plan "$desired_global_sha" "$installer_global_target" "$global_enabled" "$installer_cli_non_interactive" "$previous_global_sha" ||
-    { installer_fail 'Global Instructions target differs, is unsafe, or needs interactive confirmation (use --global-instructions no to skip it)'; exit 1; }
+    { installer_fail 'Global Instructions target is unsafe or could not be read'; exit 1; }
 if [[ "$installer_global_action" == confirm ]]; then
     printf 'Global %s differs (current SHA-256 %s, new %s).\n' "$global_filename" "$installer_global_target_sha" "$installer_global_source_sha"
     choice="$(installer_prompt "Replace Global $global_filename? (y/n)" n)" || exit 1
     if [[ "$choice" == y ]]; then installer_global_action=replace
-    else installer_global_action=skip; installer_global_dir=''; installer_global_target=''; fi
+    else installer_global_action=skip; fi
+fi
+if [[ "$global_enabled" == 1 && "$installer_global_action" == skip ]]; then
+    printf 'Global Instructions differ; leaving %s unchanged.\n' "$installer_global_target"
+    installer_global_dir=''
+    installer_global_target=''
 fi
 
 # --- Binaries ------------------------------------------------------------------------------------------------
@@ -240,8 +255,9 @@ for binary in work skill; do
 done
 
 # --- Plan and confirmation -----------------------------------------------------------------------------------
-printf 'Host: %s; version: %s; Rust workspace: %s; action: %s\n' "$selected_host" "$version" "$rust_version" "$installer_target_kind"
-printf 'Install: %s\nSkills: %s/{work,tooling,shared}\nCLI: %s/bin/{work,skill}\nHost discovery: %s/{work,tooling}\n' "$installer_install_dir" "$installer_skills_dir" "$installer_install_dir" "$installer_host_skills_dir"
+printf 'Host: %s; version: %s; Rust workspace: %s\n' "$selected_host" "$version" "$rust_version"
+printf 'Installation replaces these directories entirely, including custom files:\n  %s\n  %s/work\n  %s/tooling\n' \
+    "$installer_install_dir" "$installer_host_skills_dir" "$installer_host_skills_dir"
 printf 'Response language: %s\n' "$response_language"
 if [[ "$previous_global_dir" != "$installer_global_dir" && -n "$previous_global_dir" || "$global_enabled" == 1 && "$installer_global_action" == skip ]]; then
     printf '%s\n' 'Previous Global Instructions may remain and affect the Host context.'
@@ -260,25 +276,23 @@ installer_transaction_failed() {
     else printf 'Recovery is incomplete; the next installer run retries it.\n' >&2; fi
     exit 1
 }
-installer_create_directories "$installer_install_dir" || { installer_remove_created_directories; installer_fail 'could not create the Skills directory'; exit 1; }
+installer_create_directories "${installer_install_dir%/*}" || { installer_remove_created_directories; installer_fail 'could not create the Skills directory'; exit 1; }
 if ! installer_tx_begin; then installer_remove_created_directories; installer_fail 'could not start the installation transaction'; exit 1; fi
-installer_create_directories "$installer_skills_dir" &&
-    installer_create_directories "$installer_host_skills_dir/work" &&
-    installer_create_directories "$installer_host_skills_dir/tooling" && { [[ -z "$installer_global_dir" ]] || installer_create_directories "$installer_global_dir"; } &&
-    installer_tx_note_created "${installer_created_dirs[@]+"${installer_created_dirs[@]}"}" ||
-    installer_transaction_failed 'could not create installation directories'
+installer_record_created=1
 installer_inject prepare || installer_transaction_failed 'prepare failed'
 installer_stage_payload && installer_build_manifest || installer_transaction_failed 'could not prepare installation resources'
 installer_state_write "$installer_tx/staged/state" "$selected_host" "$version" "$rust_version" "$installer_base_dir" \
     "$installer_global_dir" "$response_language_json" "${installer_new_files[@]}" || installer_transaction_failed 'could not prepare install state'
 installer_state_read "$installer_tx/staged/state" && installer_state_matches_target || installer_transaction_failed 'prepared install state is invalid'
-plan=(work tooling shared bin host-work host-tooling)
+installer_create_directories "$installer_host_skills_dir" && { [[ -z "$installer_global_dir" ]] || installer_create_directories "$installer_global_dir"; } ||
+    installer_transaction_failed 'could not create installation directories'
+[[ -z "$installer_global_target" ]] || installer_global_target_separate "$installer_global_target" ||
+    installer_transaction_failed 'Global Instructions overlap an installation target'
+plan=(root host-work host-tooling)
 [[ "$installer_global_action" != install && "$installer_global_action" != replace ]] || plan+=(global)
-plan+=(state)
 installer_tx_write_plan "${plan[@]}" || installer_transaction_failed 'could not record the installation plan'
 installer_log 'prepared'
 for name in "${plan[@]}"; do
-    [[ "$name" != state ]] || continue
     installer_tx_apply_component "$name" || installer_transaction_failed "could not apply $name"
 done
 installer_inject verify || installer_transaction_failed 'verification failed'

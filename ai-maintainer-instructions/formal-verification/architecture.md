@@ -100,7 +100,7 @@ metadata:
 
 ## 8. 驗證責任與測試承接
 
-各驗證層具有獨立的保護責任；具體測試歸屬及正式執行入口由各領域架構定義。
+各驗證層具有獨立的保護責任；本節定義形式化與實作驗證承接的有效邊界。具體測試責任由 [CLI 架構 §6](../cli/architecture.md#6-模組與測試)、[Installer 架構 §6](../release/installer-architecture.md#6-安裝驗證) 及 [Skill 架構 §7](../skills/architecture.md#7-維護與驗證) 各自定義，不在 Lean 架構重列測試案例或矩陣。
 
 | 驗證層 | 保護責任 |
 | --- | --- |

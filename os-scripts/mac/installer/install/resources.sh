@@ -60,18 +60,18 @@ installer_render_entry() {
 
 # Copies the verified sources into the transaction. Shared is copied once and used by both Skills.
 installer_stage_payload() {
-    local name
+    local name stage="$installer_tx/staged"
+    mkdir -p -- "$stage/root/skills" "$stage/root/bin" "$stage/host-work" "$stage/host-tooling" || return 1
     for name in work tooling shared; do
-        cp -R -- "$installer_root/skills/$name" "$installer_tx/staged/$name" || return 1
+        cp -R -- "$installer_root/skills/$name" "$stage/root/skills/$name" || return 1
     done
     for name in work tooling; do
-        installer_render_entry "$name" "$installer_tx/staged/host-$name" || return 1
-        rm -- "$installer_tx/staged/$name/SKILL.md" || return 1
+        installer_render_entry "$name" "$stage/host-$name/SKILL.md" || return 1
+        rm -- "$stage/root/skills/$name/SKILL.md" || return 1
     done
-    mkdir -- "$installer_tx/staged/bin" || return 1
-    cp -- "$installer_work_binary" "$installer_tx/staged/bin/work" || return 1
-    cp -- "$installer_skill_binary" "$installer_tx/staged/bin/skill" || return 1
-    chmod 755 "$installer_tx/staged/bin/work" "$installer_tx/staged/bin/skill" || return 1
+    cp -- "$installer_work_binary" "$stage/root/bin/work" || return 1
+    cp -- "$installer_skill_binary" "$stage/root/bin/skill" || return 1
+    chmod 755 "$stage/root/bin/work" "$stage/root/bin/skill" || return 1
     if [[ "$installer_global_action" == install || "$installer_global_action" == replace ]]; then
         printf '%s' "$installer_global_bytes" > "$installer_tx/staged/global" || return 1
     fi
@@ -79,9 +79,17 @@ installer_stage_payload() {
 
 # Expected entries of the new installation: managed files plus the Global Instructions copy it owns.
 installer_build_manifest() {
-    local line manifest
+    local line manifest binary
     installer_new_files=()
-    manifest="$(installer_actual_manifest "$installer_tx/staged" 1 | LC_ALL=C sort)" || return 1
+    for binary in work skill; do
+        local source="$installer_work_binary"
+        [[ "$binary" != skill ]] || source="$installer_skill_binary"
+        cmp -s "$source" "$installer_tx/staged/root/bin/$binary" || return 1
+    done
+    if [[ "$installer_global_action" == install || "$installer_global_action" == replace ]]; then
+        [[ "$(installer_sha256 "$installer_tx/staged/global")" == "$installer_global_source_sha" ]] || return 1
+    fi
+    manifest="$(installer_actual_manifest "$installer_tx/staged/root" "$installer_tx/staged" | LC_ALL=C sort)" || return 1
     while IFS= read -r line; do installer_new_files+=("$line"); done <<< "$manifest"
     (( ${#installer_new_files[@]} > 0 )) || return 1
     if [[ -n "$installer_global_dir" ]]; then
