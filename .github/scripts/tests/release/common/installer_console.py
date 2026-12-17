@@ -1,4 +1,5 @@
 """Exercise a real terminal/console rather than treating a redirected pipe as interactive."""
+import errno
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +17,7 @@ def interactive_environment(environment=None):
     return env
 
 
-def press_windows_enter(pid):
+def windows_console(pid, action):
     import ctypes
     from ctypes import wintypes
 
@@ -38,6 +39,41 @@ def press_windows_enter(pid):
         api.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
         api.CreateFileW.restype = wintypes.HANDLE
         api.CloseHandle.argtypes = [wintypes.HANDLE]
+        if action == "read":
+            class Coord(ctypes.Structure):
+                _fields_ = [("x", wintypes.SHORT), ("y", wintypes.SHORT)]
+
+            class SmallRect(ctypes.Structure):
+                _fields_ = [(name, wintypes.SHORT) for name in ("left", "top", "right", "bottom")]
+
+            class ScreenInfo(ctypes.Structure):
+                _fields_ = [("size", Coord), ("cursor", Coord), ("attributes", wintypes.WORD),
+                            ("window", SmallRect), ("maximum", Coord)]
+
+            api.GetConsoleScreenBufferInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(ScreenInfo)]
+            api.ReadConsoleOutputCharacterW.argtypes = [
+                wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, Coord, ctypes.POINTER(wintypes.DWORD)
+            ]
+            handle = api.CreateFileW("CONOUT$", 0x80000000, 3, None, 3, 0, None)
+            if handle == ctypes.c_void_p(-1).value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                info = ScreenInfo()
+                if not api.GetConsoleScreenBufferInfo(handle, ctypes.byref(info)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                size = info.size.x * (info.window.bottom - info.window.top + 1)
+                buffer = ctypes.create_unicode_buffer(size)
+                count = wintypes.DWORD()
+                if not api.ReadConsoleOutputCharacterW(
+                    handle, buffer, size, Coord(0, info.window.top), ctypes.byref(count)
+                ):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                rows = [buffer[offset:offset + info.size.x].rstrip()
+                        for offset in range(0, count.value, info.size.x)]
+                sys.stdout.buffer.write("\n".join(rows).encode("utf-8", errors="replace"))
+            finally:
+                api.CloseHandle(handle)
+            return
         api.WriteConsoleInputW.argtypes = [wintypes.HANDLE, ctypes.POINTER(InputRecord),
                                           wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
         api.WriteConsoleInputW.restype = wintypes.BOOL
@@ -58,33 +94,65 @@ def press_windows_enter(pid):
         api.FreeConsole()
 
 
-def run_console(entry, options, env, *, expect_pause, before_enter=None, timeout=45):
-    """Observe the final prompt while the process is alive and release it with Enter."""
+def run_console(entry, options, env, *, expect_pause, before_enter=None, timeout=45,
+                terminal_output=False, observe=None):
+    """Observe terminal output or a redirected log and release a final prompt with Enter."""
     windows = sys.platform == "win32"
     with tempfile.TemporaryDirectory(prefix="installer-console-") as directory:
         output = Path(directory) / "output.txt"
         master = None
         if windows:
-            # cmd redirects output inside a new console, leaving its input attached
-            # to that console. Do not use subprocess.PIPE for its stdin.
             command = f'"{os.environ["ComSpec"]}" /D /S /C ""{entry}"'
             command += " " + subprocess.list2cmdline(list(options)) if options else ""
-            command += f' > "{output}" 2>&1"'
-            process = subprocess.Popen(command, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            if not terminal_output:
+                command += f' > "{output}" 2>&1'
+            process = subprocess.Popen(command + '"', env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
         else:
+            import fcntl
             import pty
+            import struct
+            import termios
             master, slave = pty.openpty()
+            os.set_blocking(master, False)
             try:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
                 with output.open("wb") as log:
                     process = subprocess.Popen(["/bin/bash", str(entry), *options], env=env,
-                                               stdin=slave, stdout=log, stderr=subprocess.STDOUT)
+                                               stdin=slave, stdout=slave if terminal_output else log,
+                                               stderr=subprocess.STDOUT)
             finally:
                 os.close(slave)
         try:
             deadline = time.monotonic() + timeout
             sent = False
+            data = b""
             while time.monotonic() < deadline:
-                data = output.read_bytes() if output.exists() else b""
+                if not terminal_output:
+                    data = output.read_bytes() if output.exists() else b""
+                elif windows and process.poll() is None:
+                    snapshot = subprocess.run(
+                        [sys.executable, str(Path(__file__).resolve()), str(process.pid), "read"],
+                        capture_output=True, timeout=10,
+                    )
+                    if snapshot.returncode == 0:
+                        data = snapshot.stdout
+                    elif process.poll() is None and sent:
+                        snapshot.check_returncode()
+                elif not windows:
+                    while True:
+                        try:
+                            chunk = os.read(master, 65536)
+                        except BlockingIOError:
+                            break
+                        except OSError as error:
+                            if error.errno != errno.EIO:
+                                raise
+                            break
+                        if not chunk:
+                            break
+                        data += chunk
+                if observe and process.poll() is None:
+                    observe(data)
                 if PROMPT in data and not sent:
                     if not expect_pause:
                         raise AssertionError(f"unexpected pause: {data!r}")
@@ -93,14 +161,15 @@ def run_console(entry, options, env, *, expect_pause, before_enter=None, timeout
                     if before_enter:
                         before_enter()
                     if windows:
-                        subprocess.run([sys.executable, str(Path(__file__).resolve()), str(process.pid)],
+                        subprocess.run([sys.executable, str(Path(__file__).resolve()), str(process.pid), "enter"],
                                        check=True, timeout=10)
                     else:
                         os.write(master, b"\n")
                     sent = True
                 code = process.poll()
                 if code is not None:
-                    data = output.read_bytes() if output.exists() else b""
+                    if not terminal_output:
+                        data = output.read_bytes() if output.exists() else b""
                     if sent != expect_pause or data.count(PROMPT) != int(expect_pause):
                         raise AssertionError(f"incorrect prompt count: {data!r}")
                     return code, data
@@ -119,4 +188,4 @@ def run_console(entry, options, env, *, expect_pause, before_enter=None, timeout
 
 
 if __name__ == "__main__":
-    press_windows_enter(int(sys.argv[1]))
+    windows_console(int(sys.argv[1]), sys.argv[2])

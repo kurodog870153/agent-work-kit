@@ -13,9 +13,8 @@ function Invoke-InstallerInject {
 function Get-InstallerTxFinal {
     param([string] $Name)
     switch -CaseSensitive ($Name) {
-        { $_ -in 'work', 'tooling', 'shared' } { return (Join-Path $script:InstallerSkillsDir $Name) }
-        { $_ -in 'host-work', 'host-tooling' } { return (Join-Path $script:InstallerHostSkillsDir "$($Name.Substring(5))/SKILL.md") }
-        'bin' { return (Join-Path $script:InstallerInstallDir 'bin') }
+        'root' { return $script:InstallerInstallDir }
+        { $_ -in 'host-work', 'host-tooling' } { return (Join-Path $script:InstallerHostSkillsDir ($Name.Substring(5))) }
         'state' { return (Join-Path $script:InstallerInstallDir 'install-state.json') }
         'global' { return $script:InstallerGlobalTarget }
     }
@@ -23,6 +22,35 @@ function Get-InstallerTxFinal {
 }
 
 function Test-InstallerExists { param([string] $Path) return (Test-Path -LiteralPath $Path) -or ($null -ne (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)) }
+
+function Test-InstallerExternalParticipant([string] $Name) {
+    return $Name -ceq 'global'
+}
+
+function Get-InstallerTreeFingerprint([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { throw "missing prepared directory: $Path" }
+    $prefix = (Get-Item -LiteralPath $Path -Force).FullName.TrimEnd('\', '/')
+    [string[]] $entries = @(foreach ($entry in Get-InstallerOwnedTree $Path) {
+        $relative = $entry.FullName.Substring($prefix.Length)
+        if ($entry.PSIsContainer) { "directory $relative" }
+        else { "$(Get-InstallerFileSha256 $entry.FullName)  $relative" }
+    })
+    [Array]::Sort($entries, [StringComparer]::Ordinal)
+    return ($entries -join "`n")
+}
+
+function Confirm-InstallerPreparedTree([string] $Name, [string] $Path) {
+    $expected = [IO.File]::ReadAllText((Join-Path $script:InstallerTx "fingerprints/$Name"))
+    if ((Get-InstallerTreeFingerprint $Path) -cne $expected) { throw "prepared resources were modified: $Path" }
+}
+
+function Move-InstallerDirectory([string] $From, [string] $To) {
+    Get-InstallerOwnedTree $From | Out-Null
+    if (-not (Test-InstallerDirectoryPathSafe (Split-Path -Parent $To)) -or (Test-InstallerExists $To)) {
+        throw "unsafe transaction destination: $To"
+    }
+    [IO.Directory]::Move($From, $To)
+}
 
 function New-InstallerDirectories {
     param([string] $Path)
@@ -38,6 +66,7 @@ function New-InstallerDirectories {
     for ($index = $missing.Count - 1; $index -ge 0; $index--) {
         New-Item -ItemType Directory -Path $missing[$index] -ErrorAction Stop | Out-Null
         $script:InstallerCreatedDirs += $missing[$index]
+        if ($script:InstallerRecordCreated) { Add-InstallerTxCreated -Directories @($missing[$index]) }
     }
 }
 
@@ -46,25 +75,23 @@ function Remove-InstallerDirectories {
     for ($index = $Directories.Count - 1; $index -ge 0; $index--) {
         $path = $Directories[$index]
         if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
-        if (@(Get-ChildItem -LiteralPath $path -Force).Count -gt 0) { break }
-        Remove-Item -LiteralPath $path -ErrorAction Stop
+        if (-not (Test-InstallerDirectoryPathSafe $path) -or @(Get-ChildItem -LiteralPath $path -Force).Count -gt 0) { continue }
+        [IO.Directory]::Delete($path)
     }
 }
 
 function Remove-InstallerTx {
     $tx = $script:InstallerTx
     if (-not (Test-Path -LiteralPath $tx -PathType Container) -or (Test-InstallerReparse (Get-Item -LiteralPath $tx -Force))) { throw 'unsafe installation transaction' }
-    foreach ($item in @(Get-ChildItem -LiteralPath $tx -Recurse -Force)) {
-        if (Test-InstallerReparse $item) { throw 'unsafe installation transaction' }
-    }
+    Get-InstallerOwnedTree $tx | Out-Null
     Remove-Item -LiteralPath $tx -Recurse -Force -ErrorAction Stop
 }
 
 function Start-InstallerTx {
     $tx = $script:InstallerTx
     New-Item -ItemType Directory -Path $tx -ErrorAction Stop | Out-Null
-    New-Item -ItemType Directory -Path (Join-Path $tx 'staged'), (Join-Path $tx 'backup') -ErrorAction Stop | Out-Null
-    [IO.File]::WriteAllText((Join-Path $tx 'format'), 'base-directory-v2', [Text.UTF8Encoding]::new($false))
+    New-Item -ItemType Directory -Path (Join-Path $tx 'staged'), (Join-Path $tx 'backup'), (Join-Path $tx 'fingerprints') -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText((Join-Path $tx 'format'), 'host-directory-v3', [Text.UTF8Encoding]::new($false))
     Add-InstallerTxCreated -Directories $script:InstallerCreatedDirs -Reset
 }
 
@@ -80,8 +107,12 @@ function Write-InstallerTxPlan {
     param([string[]] $Names)
     $lines = foreach ($name in $Names) {
         $final = Get-InstallerTxFinal $name
-        if (($name -clike 'host-*' -or $name -ceq 'global') -and (Test-InstallerExists "$final.agent-work-kit-tmp")) {
-            throw "transaction temporary file is occupied: $final"
+        if (Test-InstallerExternalParticipant $name) {
+            if (Test-InstallerExists "$final.agent-work-kit-tmp") { throw "transaction temporary file is occupied: $final" }
+        } else {
+            Get-InstallerOwnedTree $final | Out-Null
+            $fingerprint = Get-InstallerTreeFingerprint (Join-Path $script:InstallerTx "staged/$name")
+            [IO.File]::WriteAllText((Join-Path $script:InstallerTx "fingerprints/$name"), $fingerprint, [Text.UTF8Encoding]::new($false))
         }
         $had = if (Test-InstallerExists $final) { 1 } else { 0 }
         "$name`t$had`t$final"
@@ -89,11 +120,6 @@ function Write-InstallerTxPlan {
     $tmp = Join-Path $script:InstallerTx 'plan.tmp'
     [IO.File]::WriteAllText($tmp, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
     Move-Item -LiteralPath $tmp -Destination (Join-Path $script:InstallerTx 'plan') -ErrorAction Stop
-}
-
-function Move-InstallerComponent {
-    param([string] $From, [string] $To)
-    Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop
 }
 
 # External file participants may be on a different volume. Retain the prepared
@@ -146,17 +172,26 @@ function Invoke-InstallerTxApply {
     $final = Get-InstallerTxFinal $Name
     $staged = Join-Path $script:InstallerTx "staged/$Name"
     $backup = Join-Path $script:InstallerTx "backup/$Name"
-    if ($Name -clike 'host-*' -or $Name -ceq 'global') {
+    if (Test-InstallerExternalParticipant $Name) {
         if (Test-InstallerExists $final) { Copy-InstallerTransactionFile -From $final -To $backup }
         Invoke-InstallerInject "apply-$Name-moved"
         Copy-InstallerTransactionFile -From $staged -To $final
         Invoke-InstallerInject "apply-$Name"
         return
     }
-    if (-not (Test-InstallerExists $staged)) { throw "staged $Name is missing" }
-    if (Test-InstallerExists $final) { Move-InstallerComponent -From $final -To $backup }
+    if ($Name -cne 'state') {
+        Confirm-InstallerPreparedTree $Name $staged
+        if (Test-InstallerExists $final) { Move-InstallerDirectory $final $backup }
+        Invoke-InstallerInject "apply-$Name-moved"
+        Move-InstallerDirectory $staged $final
+        Invoke-InstallerInject "apply-$Name"
+        return
+    }
+    if (Test-InstallerExists $final) { throw "unexpected State at $final" }
+    Assert-InstallerPhysicalFileOrAbsent $staged
+    if (-not (Test-Path -LiteralPath $staged -PathType Leaf)) { throw "staged $Name is missing" }
     Invoke-InstallerInject "apply-$Name-moved"
-    Move-InstallerComponent -From $staged -To $final
+    Move-Item -LiteralPath $staged -Destination $final -ErrorAction Stop
     Invoke-InstallerInject "apply-$Name"
 }
 
@@ -164,18 +199,25 @@ function Restore-InstallerTxComponent {
     param([string] $Name, [string] $Had, [string] $Final)
     $staged = Join-Path $script:InstallerTx "staged/$Name"
     $backup = Join-Path $script:InstallerTx "backup/$Name"
-    if ($Name -clike 'host-*' -or $Name -ceq 'global') {
+    if (Test-InstallerExternalParticipant $Name) {
         Restore-InstallerTransactionFile -Final $Final -Staged $staged -Backup $backup -Had $Had
         return
     }
-    if (Test-InstallerExists $backup) {
-        if (Test-InstallerExists $final) {
-            if (Test-InstallerExists $staged) { throw "ambiguous state for $Name" }
-            Remove-Item -LiteralPath $final -Recurse -Force -ErrorAction Stop
+    if (-not (Test-InstallerExists $staged)) {
+        if ($Had -ceq '1' -and -not (Test-Path -LiteralPath $backup -PathType Container)) {
+            throw "missing original backup for $Name"
         }
-        Move-InstallerComponent -From $backup -To $final
-    } elseif ($Had -ceq '0' -and -not (Test-InstallerExists $staged) -and (Test-InstallerExists $final)) {
-        Remove-Item -LiteralPath $final -Recurse -Force -ErrorAction Stop
+        Confirm-InstallerPreparedTree $Name $Final
+        Move-InstallerDirectory $Final $staged
+    }
+    if (Test-InstallerExists $backup) {
+        if ($Had -cne '1') { throw "unexpected backup for $Name" }
+        Move-InstallerDirectory $backup $Final
+    } elseif ($Had -ceq '1') {
+        if (-not (Test-Path -LiteralPath $Final -PathType Container)) { throw "missing original $Name" }
+        Get-InstallerOwnedTree $Final | Out-Null
+    } elseif (Test-InstallerExists $Final) {
+        throw "unexpected content at $Final"
     }
 }
 
@@ -184,20 +226,19 @@ function Read-InstallerTxPlan {
     $tx = $script:InstallerTx
     if (-not (Test-Path -LiteralPath $tx -PathType Container) -or (Test-InstallerReparse (Get-Item -LiteralPath $tx -Force))) { throw 'unsafe installation transaction' }
     $format = Join-Path $tx 'format'
+    $requiredNames = @('root', 'host-work', 'host-tooling')
     if (-not (Test-Path -LiteralPath $format -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $format -Force)) -or
-        [IO.File]::ReadAllText($format) -cne 'base-directory-v2') { throw 'unsafe or unsupported installation transaction' }
+        [IO.File]::ReadAllText($format) -cne 'host-directory-v3') { throw 'unsafe or unsupported installation transaction' }
     foreach ($item in @(Get-ChildItem -LiteralPath $tx -Force)) {
         if (Test-InstallerReparse $item) { throw 'unsafe installation transaction' }
         $valid = switch -CaseSensitive ($item.Name) {
-            { $_ -in 'staged', 'backup' } { $item.PSIsContainer }
+            { $_ -in 'staged', 'backup', 'fingerprints' } { $item.PSIsContainer }
             { $_ -in 'plan', 'plan.tmp', 'created', 'committed', 'format' } { -not $item.PSIsContainer }
             default { $false }
         }
         if (-not $valid) { throw "unexpected entry in installation transaction: $($item.Name)" }
     }
-    foreach ($item in @(Get-ChildItem -LiteralPath $tx -Recurse -Force)) {
-        if (Test-InstallerReparse $item) { throw 'unsafe installation transaction' }
-    }
+    Get-InstallerOwnedTree $tx | Out-Null
     $planPath = Join-Path $tx 'plan'
     if (-not (Test-Path -LiteralPath $planPath -PathType Leaf)) { return $null }
     $statePath = Join-Path $tx 'staged/state'
@@ -213,40 +254,61 @@ function Read-InstallerTxPlan {
         $parts = $line.Split("`t")
         if ($parts.Count -ne 3 -or $parts[1] -cnotin @('0', '1')) { throw 'invalid installation plan' }
         $name = $parts[0]
-        if ($name -cin @('work', 'tooling', 'shared', 'bin', 'state', 'host-work', 'host-tooling')) {
-
+        if ($name -cin $requiredNames) {
             if (-not (Test-InstallerPathEqual (Get-InstallerTxFinal $name) $parts[2])) { throw 'installation plan targets another location' }
+            if (-not (Test-Path -LiteralPath (Join-Path $tx "fingerprints/$name") -PathType Leaf)) {
+                throw "missing prepared tree fingerprint: $name"
+            }
         } elseif ($name -ceq 'global') {
-            if (-not $globalTarget -or -not (Test-InstallerPathEqual $globalTarget $parts[2])) { throw 'invalid installation plan' }
+            if (-not $globalTarget -or -not (Test-InstallerPathEqual $globalTarget $parts[2]) -or
+                (Test-InstallerPathOverlap $globalTarget $tx) -or
+                (Test-InstallerPathOverlap $globalTarget $script:InstallerInstallDir) -or
+                (Test-InstallerPathOverlap $globalTarget (Join-Path $script:InstallerHostSkillsDir 'work')) -or
+                (Test-InstallerPathOverlap $globalTarget (Join-Path $script:InstallerHostSkillsDir 'tooling'))) { throw 'invalid installation plan' }
         } else { throw 'invalid installation plan' }
         if ($seen -ccontains $name -or -not (Test-InstallerDirectoryPathSafe (Split-Path -Parent $parts[2]))) { throw 'unsafe or duplicate installation participant' }
         $seen += $name
         $entries += , @($name, $parts[1], $parts[2])
     }
-    foreach ($required in 'work', 'tooling', 'shared', 'bin', 'host-work', 'host-tooling', 'state') {
+    foreach ($required in $requiredNames) {
         if ($seen -cnotcontains $required) { throw 'incomplete installation plan' }
     }
     return , $entries
 }
 
-function Complete-InstallerTxRollback {
-    $created = @()
+function Read-InstallerTxCreated {
     $path = Join-Path $script:InstallerTx 'created'
-    if (Test-Path -LiteralPath $path -PathType Leaf) {
-        $created = @([IO.File]::ReadAllText($path).Split("`n") | Where-Object { $_ -and [IO.Path]::IsPathRooted($_) })
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+    $targets = @((Split-Path -Parent $script:InstallerInstallDir), $script:InstallerHostSkillsDir)
+    $state = Read-InstallerState -Path (Join-Path $script:InstallerTx 'staged/state')
+    if ((Test-InstallerStateTarget $state) -and $state.global_instructions_dir) {
+        $targets += $state.global_instructions_dir
     }
-    Remove-InstallerTx
-    Remove-InstallerDirectories -Directories $created
+    foreach ($entry in [IO.File]::ReadAllText($path).TrimEnd("`n").Split("`n")) {
+        if (-not $entry) { continue }
+        if (-not (Test-InstallerAbsolutePath $entry) -or $entry -cne (Get-InstallerNormalizedBase $entry) -or
+            (Test-InstallerPathEqual $entry ([IO.Path]::GetPathRoot($entry))) -or -not (Test-InstallerDirectoryPathSafe $entry)) {
+            throw "unsafe installation transaction directory record: $entry"
+        }
+        $prefix = $entry.TrimEnd('\', '/') + '\'
+        $ancestors = @($targets | Where-Object { ($_.TrimEnd('\', '/') + '\').StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+        if ($ancestors.Count -eq 0) {
+            throw "unrelated installation transaction directory record: $entry"
+        }
+        $entry
+    }
 }
 
 function Undo-InstallerTx {
     $plan = Read-InstallerTxPlan
+    $created = @(Read-InstallerTxCreated)
     if ($null -ne $plan) {
         for ($index = $plan.Count - 1; $index -ge 0; $index--) {
             Restore-InstallerTxComponent -Name $plan[$index][0] -Had $plan[$index][1] -Final $plan[$index][2]
         }
     }
-    Complete-InstallerTxRollback
+    Remove-InstallerTx
+    Remove-InstallerDirectories -Directories $created
 }
 
 function Complete-InstallerTx {
@@ -267,10 +329,14 @@ function Complete-InstallerTx {
             throw 'committed Global Instructions differ from the transaction State'
         }
     }
+    if (-not (Test-InstallerManifestMatches -InstallDir $script:InstallerInstallDir -Entries @(ConvertTo-InstallerManifestLines -Files $state.files))) {
+        throw 'committed resources differ from the transaction State'
+    }
     if ($hasStaged) { Invoke-InstallerTxApply -Name 'state' }
     $state = Read-InstallerState -Path $published
-    if (-not (Test-InstallerStateTarget $state) -or -not (Test-InstallerManifestMatches -InstallDir $script:InstallerInstallDir -Entries @(ConvertTo-InstallerManifestLines -Files $state.files))) { throw 'published installation is invalid' }
-    try { Remove-InstallerTx } catch { [Console]::Error.WriteLine("Warning: installation transaction awaits cleanup: $($script:InstallerTx)") }
+    if (-not (Test-InstallerStateTarget $state)) { throw 'published installation is invalid' }
+    Invoke-InstallerInject 'cleanup'
+    Remove-InstallerTx
 }
 
 # Called at the start of a run: completes or undoes an interrupted transaction.

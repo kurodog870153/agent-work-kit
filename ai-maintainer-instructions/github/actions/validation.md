@@ -34,6 +34,8 @@ metadata:
 
 ## 2. 開發與驗收
 
+CI 測試分層、執行組合及各領域測試責任引用依 [CI 測試架構規範](testing-architecture.md)。領域測試設計由其引用的領域架構定義；本節僅定義正式執行、驗收與證據契約。
+
 1. 尚未建立 PR 時，優先使用正式 Branch Validation；不得為個別 Issue 建立臨時 Workflow，或僅為觸發 CI 而提前建立 PR、升版或調整 Release Metadata。
 2. 可依使用者授權提交待驗證 Commit；Commit 成功不等於驗收完成。
 3. 驗證失敗時讀取實際 Job Log，修正後重新觸發；僅依受驗 Commit SHA 的可追溯證據判斷完成。失敗、取消、跳過的必要 Job 或缺少證據不得視為通過。
@@ -44,7 +46,7 @@ metadata:
 7. Installer prerequisite、Validated Binary Consumer、Installer Core、Package Build/Integrity、Downloader E2E、Release Installation E2E、證據及 Artifact 依相同邏輯順序執行。Rust 每平台以 Clippy、Nextest（含完整編譯／Discovery／Execution）、Doc Tests 及一次 Work/Skill Release Build 驗證，不另跑 Check、Compile 或獨立 CLI Smoke。Producer 實際 Binary Simulation 成功後才交付 Binary；Package／Installer Core 重用原生受測產物，不另行建置或使用 Stub。Source Installer 的原生 Build 另行驗證並與正式封裝產物隔離。Package Runner 在離線隔離前於 Rust Workspace 使用 `cargo fetch --locked` 準備 Source Installer 依賴，不重建封裝用 Binary；實際 Source Build 仍於離線隔離中執行，依賴下載失敗不得跳過驗收。獨立入口測試使用正式 ZIP，僅有完整替代覆蓋才能移除重複驗收。共用案例使用一致英文名稱及 [PASS]、[FAIL]、[SKIP]，預期拒絕須辨識其原因；非預期失敗保留診斷及非零 Exit Code，必要驗收不得以 SKIP 規避；僅 Installer 跨 Volume／Drive 在 Runner 明確沒有獨立 Home 磁碟時依 [Installer 架構](../../release/installer-architecture.md) 允許環境相依 SKIP。Rust Workspace 無 Skip、Doc 無 Ignored，其他必要測試不得跳過。
 
 8. Package and verify ZIP 每平台以一組已驗證的 Producer 輸入，準備共用的 Skill、Installer、README、LICENSE 與適用的 macOS native lock 產物。各 Host 分別寫入 release-info、Manifest、正式 ZIP 與外層 checksum。Package Build phase 記錄實際封裝執行，共用輸入準備計入首個 Host 的 phase。Package Integrity phase 從實際 ZIP 核對完整性及已驗證的 Binary 身分。Windows PowerShell 5.1 直接 Batch 入口使用這兩份正式 ZIP，獨立驗證引數、原生退出碼、輸出診斷與正式安裝結果。跨 Job 的 Consumer 與 Gate 依各自取得的實際產物驗證。
-9. Verify release installation 在各平台的網路隔離範圍內啟動一個雙 Host Runner。Runner 分別核對正式 ZIP 的外層 checksum、Host 身分及封裝完整性，各解壓一次並驗證實體樹。各 Host 的安裝、共存及已安裝 CLI 驗證共用各自的解壓輸入，保留各 ZIP 與 Installed Evidence 的身分。Downloader 在獨立的 loopback 生命週期以實際傳輸驗證首次下載、更新中斷及復原，更新測試沿用首次下載建立的有效安裝。
+9. Verify release installation 在各平台的網路隔離範圍內啟動一個雙 Host Runner。Runner 分別核對正式 ZIP 的外層 checksum、Host 身分及封裝完整性，各解壓一次並驗證實體樹。各 Host 的安裝、共存及已安裝 CLI 驗證共用各自的解壓輸入，保留各 ZIP 與 Installed Evidence 的身分。Downloader 在獨立的 loopback 生命週期實際下載並安裝各 Host 的正式 ZIP。每平台執行一次更新中斷及復原，沿用代表性 Host 首次下載建立的有效安裝。
 
 ## 3. 正式驗收與 Summary 邊界
 

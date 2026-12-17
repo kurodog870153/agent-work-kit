@@ -21,21 +21,19 @@ function Test-InstallerPathEqual { param([string] $A, [string] $B) return [strin
 
 # Hash lines of managed files in a single install root, never the Host discovery parent.
 function Get-InstallerActualManifest {
-    param([string] $InstallDir, [switch] $Staged)
+    param([string] $InstallDir, [string] $StagedHostEntries)
     $lines = [System.Collections.Generic.List[string]]::new()
-    $sourceRoot = if ($Staged) { $InstallDir } else { Join-Path $InstallDir 'skills' }
-    if (-not $Staged) {
-        if (-not (Test-InstallerDirectoryPathSafe $sourceRoot) -or -not (Test-Path -LiteralPath $sourceRoot -PathType Container)) { return $null }
-        if (@(Get-ChildItem -LiteralPath $sourceRoot -Force | Where-Object { $_.Name -cnotin @('work', 'tooling', 'shared') }).Count -ne 0) { return $null }
-    }
+    $sourceRoot = Join-Path $InstallDir 'skills'
+    if (-not (Test-InstallerDirectoryPathSafe $sourceRoot) -or -not (Test-Path -LiteralPath $sourceRoot -PathType Container)) { return $null }
+    if (@(Get-ChildItem -LiteralPath $InstallDir -Force | Where-Object { $_.Name -cnotin @('skills', 'bin', 'install-state.json') }).Count -ne 0 -or
+        @(Get-ChildItem -LiteralPath $sourceRoot -Force | Where-Object { $_.Name -cnotin @('work', 'tooling', 'shared') }).Count -ne 0) { return $null }
     foreach ($file in @((Join-Path $sourceRoot 'work/instructions/instructions.md'), (Join-Path $sourceRoot 'tooling/instructions/instructions.md'),
                         (Join-Path $sourceRoot 'shared/bootstrap.md'), (Join-Path $InstallDir 'bin/work.exe'), (Join-Path $InstallDir 'bin/skill.exe'))) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $file -Force))) { return $null }
     }
     foreach ($name in 'work', 'tooling', 'shared', 'bin') {
         $prefix = if ($name -eq 'bin') { 'bin' } else { "skills/$name" }
-        $source = if ($name -eq 'bin' -or $Staged) { $name } else { "skills/$name" }
-        $base = Join-Path $InstallDir $source
+        $base = Join-Path $InstallDir $prefix
         if (-not (Test-InstallerExists $base)) { continue }
         $rootItem = Get-Item -LiteralPath $base -Force
         if (-not $rootItem.PSIsContainer -or (Test-InstallerReparse $rootItem)) { return $null }
@@ -50,14 +48,12 @@ function Get-InstallerActualManifest {
         }
     }
     foreach ($name in 'work', 'tooling') {
-        if ($Staged) { $file = Join-Path $InstallDir "host-$name" }
-        else {
-            $dir = Join-Path $script:InstallerHostSkillsDir $name
-            if (-not (Test-InstallerDirectoryPathSafe $dir) -or -not (Test-Path -LiteralPath $dir -PathType Container)) { return $null }
-            $file = Join-Path $dir 'SKILL.md'
-            $items = @(Get-ChildItem -LiteralPath $dir -Force)
-            if ($items.Count -ne 1 -or $items[0].Name -cne 'SKILL.md') { return $null }
-        }
+        $dir = if ($StagedHostEntries) { Join-Path $StagedHostEntries "host-$name" }
+            else { Join-Path $script:InstallerHostSkillsDir $name }
+        if (-not (Test-InstallerDirectoryPathSafe $dir) -or -not (Test-Path -LiteralPath $dir -PathType Container)) { return $null }
+        $file = Join-Path $dir 'SKILL.md'
+        $items = @(Get-ChildItem -LiteralPath $dir -Force)
+        if ($items.Count -ne 1 -or $items[0].Name -cne 'SKILL.md') { return $null }
         if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $file -Force))) { return $null }
         $lines.Add("$(Get-InstallerFileSha256 -Path $file)  host-skills/$name/SKILL.md")
     }

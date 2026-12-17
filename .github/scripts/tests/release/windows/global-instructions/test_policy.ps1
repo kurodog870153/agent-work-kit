@@ -22,11 +22,21 @@ try {
     if ((Get-Action $true $false) -ne 'confirm') { throw '[FAIL] Global Instructions policy: conflict needs confirmation' }
     $previous = Get-InstallerFileSha256 -Path $target
     if ((Get-Action $true $true $previous) -ne 'replace') { throw '[FAIL] Global Instructions policy: previously installed copy is replaceable' }
-    $rejected = $false
-    try { $null = Get-Action $true $true } catch { if ($_.Exception.Message -ne 'Global Instructions differ and need interactive confirmation') { throw }; $rejected = $true }
-    if (-not $rejected) { throw '[FAIL] Global Instructions policy: noninteractive conflict accepted' }
+    $conflict = Get-InstallerGlobalPlan -DesiredSha $sourceSha -Target $target -Enabled $true -NonInteractive $true -PreviousSha ''
+    if ($conflict.Action -ne 'skip' -or $conflict.SourceSha256 -cne $sourceSha -or $conflict.TargetSha256 -cne $previous) {
+        throw '[FAIL] Global Instructions policy: noninteractive conflict must skip and retain both digests'
+    }
     if ([IO.File]::ReadAllText($target) -ne "old`n") { throw '[FAIL] Global Instructions policy: target changed' }
-    if ((Get-Action $true $false) -ne 'confirm') { throw '[FAIL] Global Instructions policy: interactive control after rejection' }
+    if ((Get-Action $true $false) -ne 'confirm') { throw '[FAIL] Global Instructions policy: interactive control after skip' }
+    $target = Join-Path $scratch 'directory'
+    New-Item -ItemType Directory -Path $target | Out-Null
+    $rejected = $false
+    try { $null = Get-Action $true $true }
+    catch {
+        if ($_.Exception.Message -ne 'Global Instructions target is not a regular file') { throw }
+        $rejected = $true
+    }
+    if (-not $rejected) { throw '[FAIL] Global Instructions policy: noninteractive unsafe target accepted' }
     $template = Join-Path $repoRoot 'instructions/global-instructions.md'
     $language = 'quote" and \path ``` {{RESPONSE_LANGUAGE}}'
     $expected = [IO.File]::ReadAllText($template).Replace('{{RESPONSE_LANGUAGE}}', 'quote\" and \\path \`\`\` \{\{RESPONSE\_LANGUAGE\}\}')

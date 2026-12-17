@@ -1,11 +1,14 @@
 """Check public installer entries at the release boundary."""
 
 import csv
+import sys
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / ".github/scripts/release"))
+from release_package import PLATFORMS
 
 
 class InstallerEntryTests(unittest.TestCase):
@@ -25,10 +28,11 @@ class InstallerEntryTests(unittest.TestCase):
     def test_only_formal_entries_are_exposed(self):
         for platform, suffix in (("mac", "command"), ("windows", "bat")):
             directory = ROOT / "os-scripts" / platform
-            for source in ("source", "package", "github-release"):
-                self.assertTrue((directory / f"install-agent-work-kit-from-{source}.{suffix}").is_file())
-            for obsolete in (f"install-work.{suffix}", f"install-release.{suffix}"):
-                self.assertFalse((directory / obsolete).exists(), obsolete)
+            expected = {f"install-agent-work-kit-from-{source}.{suffix}"
+                        for source in ("source", "package", "github-release")}
+            entries = list(directory.glob(f"install-*.{suffix}"))
+            self.assertEqual(expected, {path.name for path in entries})
+            self.assertTrue(all(path.is_file() and not path.is_symlink() for path in entries))
 
     def test_source_and_package_entries_use_shared_core(self):
         mac = ROOT / "os-scripts" / "mac"
@@ -68,12 +72,17 @@ class InstallerEntryTests(unittest.TestCase):
                     self.assertIn(relative, core)
                     self.assertTrue((installer / relative).is_file())
 
-    def test_retired_installer_resources_are_absent(self):
-        for platform in ("mac", "windows"):
+    def test_installer_modules_match_current_package_and_source_inputs(self):
+        for platform, target in (("mac", "macos-arm64"), ("windows", "windows-x64-msvc")):
             installer = ROOT / "os-scripts" / platform / "installer"
-            for name in ("contract-install", "tooling-install", "migration-cleanup", "work-install"):
-                with self.subTest(platform=platform, name=name):
-                    self.assertEqual([], list(installer.rglob(f"{name}.*")))
+            expected = {(ROOT / module).relative_to(installer).as_posix() for module in PLATFORMS[target]["modules"]}
+            if platform == "mac":
+                expected.add("lock/native-lock.c")
+            actual = {path.relative_to(installer).as_posix() for path in installer.rglob("*")
+                      if not path.is_dir() or path.is_symlink()}
+            self.assertEqual(expected, actual)
+            self.assertTrue(all((installer / module).is_file() and not (installer / module).is_symlink()
+                                for module in expected))
 
 if __name__ == "__main__":
     unittest.main()

@@ -91,32 +91,16 @@ function Assert-InstallerSources {
         (Test-Path -LiteralPath (Join-Path $shared 'SKILL.md'))) { throw 'Shared source is missing or unsafe' }
 }
 
-function Get-InstallerTargetInspection {
-    param([string] $InstallDir, [string] $HostSkillsDir)
-    $statePath = Join-Path $InstallDir 'install-state.json'
-    if (Test-InstallerExists $statePath) {
-        $state = Read-InstallerState -Path $statePath
-        if ($null -eq $state) { return @{ Kind = 'unsafe'; Reason = 'install-state.json is invalid'; State = $null } }
-        if (-not (Test-InstallerStateTarget $state)) {
-            return @{ Kind = 'unsafe'; Reason = 'install state belongs to another Host or installation directory'; State = $null }
-        }
-        if (-not (Test-InstallerManifestMatches -InstallDir $InstallDir -Entries @(ConvertTo-InstallerManifestLines -Files $state.files))) {
-            return @{ Kind = 'unsafe'; Reason = 'installed content differs from the recorded installation'; State = $null }
-        }
-        return @{ Kind = 'managed'; Reason = ''; State = $state }
+# Enumerate one physical directory at a time so a reparse point is never traversed.
+function Get-InstallerOwnedTree {
+    param([string] $Path)
+    if (-not (Test-InstallerDirectoryPathSafe $Path)) { throw "unsafe installation target: $Path" }
+    if (-not (Test-InstallerExists $Path)) { return }
+    foreach ($entry in Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop) {
+        if (Test-InstallerReparse $entry) { throw "unsafe installation target: $($entry.FullName)" }
+        $entry
+        if ($entry.PSIsContainer) { Get-InstallerOwnedTree $entry.FullName }
     }
-    if (Test-Path -LiteralPath $InstallDir -PathType Container) {
-        if (@(Get-ChildItem -LiteralPath $InstallDir -Force).Count -gt 0) {
-            return @{ Kind = 'unsafe'; Reason = "existing content without a valid install state: $InstallDir"; State = $null }
-        }
-    }
-    foreach ($name in 'work', 'tooling') {
-        $entry = Join-Path $HostSkillsDir $name
-        if (Test-InstallerExists $entry) {
-            return @{ Kind = 'unsafe'; Reason = "Host discovery entry is occupied: $entry"; State = $null }
-        }
-    }
-    return @{ Kind = 'new'; Reason = ''; State = $null }
 }
 
 function Test-InstallerBinaryInUse {

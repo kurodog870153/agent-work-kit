@@ -47,6 +47,24 @@ theorem all_core_participants_required (g : Bool) :
 theorem global_participates_exactly_when_enabled (g : Bool) :
     global ∈ required g ↔ g = true := by cases g <;> simp [required]
 
+-- Resource completeness and directory replacement have different granularity.
+inductive Participant where
+  | root | hostWork | hostTooling | global
+  deriving DecidableEq, Repr
+
+def participantOf : Component → Participant
+  | .work | .tooling | .shared | .workCli | .skillCli => .root
+  | .hostWork => .hostWork
+  | .hostTooling => .hostTooling
+  | .global => .global
+
+def participants (globalManaged : Bool) : List Participant :=
+  [.root, .hostWork, .hostTooling] ++ if globalManaged then [.global] else []
+
+theorem participant_coverage (g : Bool) (c : Component) :
+    participantOf c ∈ participants g ↔ c ∈ required g := by
+  cases g <;> cases c <;> decide
+
 -- Logical path addresses; native rendering supplies the actual absolute paths.
 inductive Address where
   | root (installation : Installation)

@@ -5,6 +5,7 @@ import http.server
 import stat
 import threading
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -18,12 +19,38 @@ class ReleaseHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         self.server.requests += 1
+        location = self.server.redirects.get(self.path)
+        if location:
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.end_headers()
+            return
         if getattr(self.server, "interrupt_archive", False) and self.path.endswith(self.server.archive_name):
             self.send_response(200)
             self.send_header("Content-Length", "9999")
             self.end_headers()
             self.wfile.write(b"partial")
             self.close_connection = True
+            return
+        if hasattr(self.server, "archive_gate") and self.path.endswith(self.server.archive_name):
+            archive = Path(self.translate_path(self.path)).read_bytes()
+            self.send_response(200)
+            if self.server.archive_length_known:
+                self.send_header("Content-Length", str(len(archive)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            midpoint = len(archive) // 2
+            try:
+                for offset in range(0, midpoint, 16384):
+                    self.wfile.write(archive[offset:min(offset + 16384, midpoint)])
+                    self.wfile.flush()
+                    time.sleep(0.1)
+                self.server.archive_half_sent.set()
+                if self.server.archive_gate.wait(35):
+                    self.wfile.write(archive[midpoint:])
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             return
         super().do_GET()
 
@@ -33,6 +60,7 @@ def start_server(root, archive_name, add_cleanup):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.archive_name = archive_name
     server.requests = 0
+    server.redirects = {}
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     add_cleanup(server.server_close)

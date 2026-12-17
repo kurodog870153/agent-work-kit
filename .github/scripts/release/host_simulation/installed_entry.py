@@ -104,7 +104,8 @@ def read_installed_entry(discovery, name):
         expected["work"] = base / "bin" / f"work{suffix}"
     check(paths == expected and all(physical(path, directory=True) for path in (base_dir, base.parent, base)),
           "entry paths do not belong to the same installation")
-    check(not os.path.lexists(base / ".agent-work-kit-txn"), "installation has a pending transaction")
+    for parent in (base.parent, base):
+        check(not os.path.lexists(parent / ".agent-work-kit-txn"), "installation has a pending transaction")
     for key, path in paths.items():
         check(physical(path, directory=key == "install"), f"missing or unsafe {key}: {path}")
         for parent in path.parents:

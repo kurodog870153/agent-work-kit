@@ -287,14 +287,18 @@ class BranchValidationTests(unittest.TestCase):
             text = (WORKFLOWS / filename).read_text(encoding="utf-8")
             self.assertNotIn("secrets.", text)
         package = (WORKFLOWS / "build-and-validate-packages.yml").read_text(encoding="utf-8")
-        for obsolete in ("RELEASE_MODE", "inputs.release", "cargo build", "pr-release-"):
-            self.assertNotIn(obsolete, package)
+        data = workflow("build-and-validate-packages.yml")
+        self.assertEqual({"macos-cli-attempt", "windows-cli-attempt"}, set(triggers(data)["workflow_call"]["inputs"]))
+        jobs = data["jobs"]
+        self.assertEqual({job for platform in ("macos", "windows")
+                          for job in (f"build-and-verify-{platform}-package",
+                                      f"verify-{platform}-release-package-checksums")}, set(jobs))
+        self.assertNotIn("cargo build", package)
         self.assertIn("validated-binaries-", package)
         self.assertIn("cli_validation_steps.py consume", package)
         self.assertIn("release/native", package)
         # Fresh Package runners consume binaries, not the Rust Producer's Cargo cache.
         # Fetch locked dependencies before the independent offline Source Installer build.
-        jobs = workflow("build-and-validate-packages.yml")["jobs"]
         for platform in ("macos", "windows"):
             with self.subTest(platform=platform):
                 steps = jobs[f"build-and-verify-{platform}-package"]["steps"]
@@ -432,7 +436,8 @@ class GitHubInstructionsTests(unittest.TestCase):
                 self.assertRegex(tag, r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
             self.assertEqual(1, len(re.findall(r"^# .+$", body, re.MULTILINE)))
             candidates[path.relative_to(github).as_posix()] = metadata
-        self.assertEqual({"actions/validation.md", "actions/summary.md", "issues/github-issue-planning.md"},
+        self.assertEqual({"actions/validation.md", "actions/summary.md", "actions/testing-architecture.md",
+                          "issues/github-issue-planning.md"},
                          set(candidates))
         self.assertIn("Workflow", candidates["actions/validation.md"]["description"])
         self.assertIn("GitHub Issue", candidates["issues/github-issue-planning.md"]["description"])

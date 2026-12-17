@@ -7,7 +7,7 @@ from pathlib import Path
 from rust_toolchain import rust_toolchain
 
 from ..layout import HostLayout
-from ..verification import assert_installation, assert_installed_resolution, assert_success
+from ..verification import assert_cli_help, assert_installation, assert_installed_resolution, assert_success, expected_skill_tree
 
 
 def verify_source_install(source, root, host, platform, info, common, run_installer):
@@ -26,6 +26,7 @@ def verify_source_install(source, root, host, platform, info, common, run_instal
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
         "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
     }
+    expected_skills = expected_skill_tree(source.parents[2] / "skills")
     language = "Français (CA)"
     assert_success(run_installer(source, source_home, [*common, "--response-language", language],
                                  extra_env=source_environment, stream_output=True))
@@ -33,5 +34,6 @@ def verify_source_install(source, root, host, platform, info, common, run_instal
     consume_binaries(official, platform, os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"],
                      os.environ["BINARY_PRODUCER_ATTEMPT"])
 
-    entries = assert_installation(source_layout, info, global_instructions=False, response_language=language)
+    entries = assert_installation(source_layout, info, expected_skills, global_instructions=False, response_language=language)
+    assert_cli_help(source_layout.work)
     assert_installed_resolution(entries, source_layout.home)

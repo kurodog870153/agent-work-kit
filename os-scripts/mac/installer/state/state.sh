@@ -160,23 +160,23 @@ installer_state_write() {
 
 # Exact SHA-256 manifest of managed Skills and CLI files; never scan the Host Skills parent.
 installer_actual_manifest() {
-    local install="$1" staged="${2:-0}" name dir file relative source
-    if [[ "$staged" == 1 ]]; then source="$install"; else
-        source="$install/skills"
-        installer_directory_path_safe "$source" || return 1
-        [[ -d "$source" && -z "$(find "$source" -mindepth 1 -maxdepth 1 ! -name work ! -name tooling ! -name shared -print -quit)" ]] || return 1
-    fi
+    local install="$1" host_entries="${2:-$installer_host_skills_dir}" name dir file relative source="$1/skills"
+    local unexpected
+    installer_directory_path_safe "$install" && installer_directory_path_safe "$source" || return 1
+    unexpected="$(find "$install" -mindepth 1 -maxdepth 1 ! -name skills ! -name bin ! -name install-state.json -print -quit)" || return 1
+    [[ -z "$unexpected" ]] || return 1
+    unexpected="$(find "$source" -mindepth 1 -maxdepth 1 ! -name work ! -name tooling ! -name shared -print -quit)" || return 1
+    [[ -z "$unexpected" ]] || return 1
     for file in "$source/work/instructions/instructions.md" "$source/tooling/instructions/instructions.md" "$source/shared/bootstrap.md" "$install/bin/work" "$install/bin/skill"; do
         [[ -f "$file" && ! -L "$file" ]] || return 1
     done
     for name in work tooling shared; do
-        if [[ "$staged" == 1 ]]; then dir="$install/$name"; else dir="$install/skills/$name"; fi
+        dir="$source/$name"
         [[ -e "$dir" || -L "$dir" ]] || continue
         [[ -d "$dir" && ! -L "$dir" ]] || return 1
         while IFS= read -r -d '' file; do
             [[ -f "$file" && ! -L "$file" ]] || return 1
-            if [[ "$staged" == 1 ]]; then relative="skills/$name/${file#"$dir"/}"
-            else relative="${file#"$install"/}"; fi
+            relative="${file#"$install"/}"
             installer_relative_valid "$relative" || return 1
             [[ "$relative" != skills/*/SKILL.md ]] || return 1
             local digest
@@ -186,13 +186,12 @@ installer_actual_manifest() {
         [[ -z "$(find "$dir" ! -type f ! -type d -print -quit)" ]] || return 1
     done
     for name in work tooling; do
-        if [[ "$staged" == 1 ]]; then file="$install/host-$name"
-        else
-            dir="$installer_host_skills_dir/$name"
-            installer_directory_path_safe "$dir" && [[ -d "$dir" ]] || return 1
-            file="$dir/SKILL.md"
-            [[ -z "$(find "$dir" -mindepth 1 ! -path "$file" -print -quit)" ]] || return 1
-        fi
+        dir="$host_entries/$name"
+        [[ "$host_entries" == "$installer_host_skills_dir" ]] || dir="$host_entries/host-$name"
+        installer_directory_path_safe "$dir" && [[ -d "$dir" ]] || return 1
+        file="$dir/SKILL.md"
+        unexpected="$(find "$dir" -mindepth 1 ! -path "$file" -print -quit)" || return 1
+        [[ -z "$unexpected" ]] || return 1
         [[ -f "$file" && ! -L "$file" ]] || return 1
         local digest
         digest="$(installer_sha256 "$file")" || return 1
