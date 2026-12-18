@@ -31,12 +31,20 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
         return records
 
     def reviewed_task(draft, *, prior_publication_grant, reply_grants_publication):
-        fields = dict(schema="work-task-preview-save-request", id="plan-1", drafts=[json.loads(draft)])
+        candidate = json.loads(draft)
+        earlier = json.loads(draft)
+        if "specification" in earlier:
+            earlier["specification"]["title"] = "Earlier TASK candidate"
+        else:
+            earlier["changes"]["deliverables"]["update"][0]["text"] = "Export as PDF and spreadsheet"
+        fields = dict(schema="work-task-preview-save-request", id="plan-1", drafts=[earlier])
         formal_before = formal_tasks()
         first = send("task-preview", "save", body=request(**fields))["envelope"]
         path = data_root(root) / "preview" / "task" / "plan-1.json"
         check(path.exists(), "Preview not stored")
-        second = send("task-preview", "save", body=request(**{**fields, "expected_digest": first["digest"]}))["envelope"]
+        replacement = {**fields, "drafts": [candidate], "expected_digest": first["digest"]}
+        second = send("task-preview", "save", body=request(**replacement))["envelope"]
+        check(first["digest"] != second["digest"], "material revision retained the previous digest")
         reviewed = json.loads(path.read_text(encoding="utf-8"))
         check(reviewed == second, "stored Preview differs from returned envelope")
         check(list(path.parent.iterdir()) == [path], "duplicate Preview file")
@@ -49,17 +57,17 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
         check(get_record(work, root, "task-preview", "plan-1", "derived")["derived"]["conflict"] is None,
               "saved Preview conflicts before approval")
 
-        def publish(approved_digest, publication_granted):
-            if approved_digest == reviewed["digest"] and publication_granted:
+        def publish(requested_digest, active_approval, publication_granted):
+            if requested_digest == reviewed["digest"] == active_approval and publication_granted:
                 send("task-preview", "apply", body=request(
                     schema="work-task-preview-apply-request", id=reviewed["preview"]["id"],
-                    approved_digest=approved_digest))
+                    approved_digest=requested_digest))
 
         before = len(work.calls)
         unchanged = store_bytes()
         for digest, grant in ((None, False), (None, True), (reviewed["digest"], False),
                               (first["digest"], True)):
-            publish(digest, grant)
+            publish(reviewed["digest"], digest, grant)
             check(not work.calls[before:] and store_bytes() == unchanged,
                   "missing, out-of-scope or stale approval facts changed the store")
         apply = dict(schema="work-task-preview-apply-request", id=reviewed["preview"]["id"],
@@ -70,8 +78,48 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
         # Script one explicit reply after review. For a revision, retain the
         # effective publication grant and acquire only the new Digest approval.
         publication_granted = prior_publication_grant or reply_grants_publication
-        publish(reviewed["digest"], publication_granted)
+        def resave():
+            before_resave = store_bytes()
+            identical = send("task-preview", "save", body=request(
+                **{**replacement, "expected_digest": reviewed["digest"]}))["envelope"]
+            check(identical == reviewed and store_bytes() == before_resave,
+                  "identical Save changed the approved Preview or store")
+            return identical["digest"]
+
+        active_approval = reviewed["digest"]
+        lifecycle_start = len(work.calls)
+        if "specification" in earlier:
+            for event in ("cancelled", "deleted", "completed", "approval revoked"):
+                check(active_approval == reviewed["digest"] and publication_granted,
+                      f"{event}: fixture requires a valid approval and independent grant")
+                # Script a Host observation about the previous review. The
+                # same-content Save stands in for the currently available candidate.
+                old_approval = active_approval
+                active_approval = None
+                current_digest = resave()
+                check(current_digest == old_approval, f"{event}: expected the same candidate digest")
+                before, unchanged = len(work.calls), store_bytes()
+                publish(old_approval, active_approval, publication_granted)
+                check(len(work.calls) == before and store_bytes() == unchanged,
+                      f"{event}: invalidated approval reached Apply or changed the store")
+                reread = get_record(work, root, "task-preview", "plan-1")
+                check({key: reread[key] for key in ("schema", "digest", "preview")} == reviewed,
+                      f"{event}: fresh review did not match the exact candidate")
+                # A new scripted user reply approves the result of that review.
+                active_approval = reread["digest"]
+        publish(resave(), active_approval, publication_granted)
         check(not path.exists(), "successful Apply retained Preview")
+        if "specification" in earlier:
+            check(formal_tasks() != formal_before, "fresh approval did not publish the TASK")
+            scenario_evidence(evidence, "task_preview_approval_lifecycle", [
+                "Start each turn with an exact reviewed approval and a separate publication grant.",
+                "Observe cancellation, deletion, completion or revocation and invalidate the previous approval.",
+                "Review the available candidate again and obtain a fresh approval before publication.",
+            ], work.calls[lifecycle_start:], [
+                "Same-content Save preserves the digest after each simulated Host observation",
+                "Each invalidated approval leaves CLI call count and store bytes unchanged despite the valid grant",
+                "Exact fresh review and approval permit publication and Preview cleanup",
+            ])
         return publication_granted
 
     review_start = len(work.calls)

@@ -140,7 +140,7 @@ pub struct TaskPreviewSaveRequest {
     /// Planning dispositions for the scoped requirements.
     pub requirement_resolutions: Vec<RequirementResolution>,
     /// Exact prior Preview digest for one replacement, or null for expected absence.
-    /// Each successful save returns a fresh digest. This field does not grant approval.
+    /// Identical canonical content retains its digest. Approval is obtained independently.
     pub expected_digest: Option<String>,
 }
 

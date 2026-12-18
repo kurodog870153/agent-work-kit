@@ -126,12 +126,11 @@ def exercise_transport(work, scratch, evidence):
     preview = planner.save(dict(schema="work-task-preview-save-request", id="retained-plan",
                                 drafts=[draft_task]))
     planner.review(preview)
-    check((store / "preview-generation").is_file() and (store / "lock").is_file(),
-          "CLI did not create its Preview generation and lock")
+    check((store / "lock").is_file(), "Saving a Preview must retain the lock")
     # Model a leftover internal write file without changing an actual live write.
     with (store / "write.tmp").open("xb") as pending_write:
         pending_write.write(b"interrupted Work CLI write")
-    for relative in ("preview/correction/sentinel.json", "log/task-1/sentinel.log"):
+    for relative in ("tmp/other-host/sentinel.json", "log/task-1/sentinel.log"):
         sentinel = store / relative
         sentinel.parent.mkdir(parents=True)
         sentinel.write_bytes(b"retain")

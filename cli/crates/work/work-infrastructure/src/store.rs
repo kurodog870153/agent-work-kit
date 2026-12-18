@@ -16,15 +16,12 @@ use work_model::{
     ReviewedDependencies, TASK_ACCEPTANCE_SCHEMA, TASK_PREVIEW_FILE_SCHEMA, TASK_SCHEMA,
     TaskPreview, TaskPreviewEnvelope, WorkError,
 };
-use work_operations::{
-    decode, encode, preview_digest_matches, preview_generation_digest, seal, unseal,
-};
+use work_operations::{approval_digest, decode, encode, seal, unseal};
 
 const LOCK_FILE: &str = "lock";
 const RECORDS: &str = "records";
 const PREVIEW: &str = "preview";
 const WRITE_TMP: &str = "write.tmp";
-const PREVIEW_GENERATION: &str = "preview-generation";
 const LOCK_ATTEMPTS: u32 = 100;
 const LOCK_WAIT: Duration = Duration::from_millis(20);
 
@@ -126,7 +123,6 @@ impl FsStore {
         }
         physical_entry(&self.root.join(RECORDS), true)?;
         physical_entry(&self.root.join(PREVIEW), true)?;
-        physical_entry(&self.root.join(PREVIEW_GENERATION), false)?;
         physical_entry(&self.root.join(WRITE_TMP), false)?;
         let path = self.root.join(LOCK_FILE);
         physical_entry(&path, false)?;
@@ -311,11 +307,11 @@ impl FsStore {
         let envelope: TaskPreviewEnvelope = decode(&text)?;
         if envelope.schema != TASK_PREVIEW_FILE_SCHEMA
             || &envelope.preview.id != id
-            || !preview_digest_matches(&envelope.preview, &envelope.digest)?
+            || approval_digest(&envelope.preview)? != envelope.digest
         {
             return Err(WorkError::new(
                 Reason::InvalidRecord,
-                "preview identity or approval digest does not match",
+                "preview schema, ID, or content digest does not match",
             ));
         }
         Ok(Some(envelope))
@@ -429,41 +425,13 @@ impl FsStore {
         }
     }
 
-    // Reserve under the same root lock as Preview CAS. A reservation can leave
-    // a gap if publication fails. Keeping it outside the Preview prevents
-    // reusing a digest across cleanup and recreation.
-    fn reserve_preview_generation(&self) -> Result<u64, WorkError> {
-        let path = self.root.join(PREVIEW_GENERATION);
-        physical_entry(&path, false)?;
-        let previous = match fs::read_to_string(&path) {
-            Ok(text) => text
-                .parse::<u64>()
-                .map_err(|_| WorkError::new(Reason::InvalidRecord, "invalid Preview generation"))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(error) => return Err(storage(&error, "read Preview generation")),
-        };
-        let generation = previous.checked_add(1).ok_or_else(|| {
-            WorkError::new(Reason::StorageFailure, "Preview generation exhausted")
-        })?;
-        self.clear_temporary()?;
-        self.publish(&path, &generation.to_string(), previous != 0)?;
-        Ok(generation)
-    }
-
     // Caller holds the root exclusive lock. Formal records are published with
-    // an atomic non-replacing hard link. Preview files and their generation
-    // counter can be replaced with a same-filesystem atomic rename.
+    // an atomic non-replacing hard link. Preview replacement uses a
+    // same-filesystem atomic rename.
     fn publish(&self, target: &Path, text: &str, replace: bool) -> Result<(), WorkError> {
         let temporary = self.root.join(WRITE_TMP);
         #[cfg(test)]
-        let fault = if target
-            .file_name()
-            .is_some_and(|name| name == PREVIEW_GENERATION)
-        {
-            None
-        } else {
-            self.fault.get()
-        };
+        let fault = self.fault.get();
         let result = (|| {
             let mut file = OpenOptions::new()
                 .write(true)
@@ -629,15 +597,21 @@ impl RecordStore for FsStore {
             &preview.reviewed_dependencies.records,
             &preview.reviewed_dependencies.collections,
         )?;
-        let generation = self.reserve_preview_generation()?;
+        let digest = approval_digest(preview)?;
+        let replacing = current.is_some();
+        if let Some(existing) = current
+            && existing.digest == digest
+        {
+            return Ok(existing);
+        }
         let envelope = TaskPreviewEnvelope {
             schema: TASK_PREVIEW_FILE_SCHEMA.to_owned(),
-            digest: preview_generation_digest(preview, generation)?,
+            digest,
             preview: preview.clone(),
         };
         let target = self.preview_path(&preview.id)?;
         self.clear_temporary()?;
-        self.publish(&target, &encode(&envelope)?, current.is_some())?;
+        self.publish(&target, &encode(&envelope)?, replacing)?;
         if self.read_preview_unlocked(&preview.id)?.as_ref() != Some(&envelope) {
             return Err(WorkError::new(
                 Reason::StorageFailure,

@@ -1,9 +1,7 @@
 """Preview a correction against formal state."""
 
-import json
-
 from ..cli import check, request
-from ..records import data_root, get_record, list_ids
+from ..records import get_record, list_ids
 
 
 def correction_preview(work, root, evidence):
@@ -12,24 +10,18 @@ def correction_preview(work, root, evidence):
     draft = dict(schema="work-correction-draft-request", id="cor-1",
                  target={"kind": "discussion", "id": "disc-1", "version": 1},
                  statement="first candidate", reason="typo", origin={"source": "user"})
-    path = data_root(root) / "preview" / "correction" / "cor-1.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
     first = send("correction", "preview", body=request(**draft))
-    path.write_text(request(**first), encoding="utf-8")
     draft["statement"] = "reviewed candidate"
-    preview = send("correction", "preview", body=request(**draft))
-    path.write_text(request(**preview), encoding="utf-8")
-    check(list(path.parent.iterdir()) == [path], "duplicate Correction Preview")
+    reviewed = send("correction", "preview", body=request(**draft))
+    check(first["candidate"] != reviewed["candidate"], "Correction revision did not change the candidate")
     check("cor-1" not in list_ids(work, root, "correction"), "unapproved Correction became formal")
-    reviewed = json.loads(path.read_text(encoding="utf-8"))
     apply = dict(schema="work-correction-apply-request", draft=draft,
                  approved_candidate=reviewed["candidate"],
                  reviewed_target_version=reviewed["reviewed_target_version"])
     work.reject("approval_mismatch", "correction", "apply", "--project-root", root, "--request", "-",
                 stdin=request(**{**apply, "approved_candidate": first["candidate"]}))
-    check(path.exists(), "failed Correction Apply lost Preview")
+    check("cor-1" not in list_ids(work, root, "correction"), "rejected Correction became formal")
     send("correction", "apply", body=request(**apply))
-    path.unlink()
     check("cor-1" in list_ids(work, root, "correction", "--target-kind", "discussion", "--target-ids", "disc-1"),
           "approved Correction missing from related list")
     correction = get_record(work, root, "correction", "cor-1")

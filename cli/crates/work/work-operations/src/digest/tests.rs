@@ -48,7 +48,58 @@ fn approval_digest_preserves_the_original_canonical_identity() {
     assert_eq!(super::approval_digest(&restored).unwrap(), approved);
     assert_ne!(approved, digest(canonical.as_bytes()));
 
-    let mut changed = preview;
+    let mut changed = preview.clone();
     changed.id = work_model::RecordId::parse("other").unwrap();
     assert_ne!(super::approval_digest(&changed).unwrap(), approved);
+
+    use work_model::{
+        CollectionPrecondition, CollectionScope, PlanningDiscussionRef, PlanningScope,
+        Precondition, RecordId, RecordKind, RecordRef,
+    };
+
+    let discussion = RecordId::parse("source").unwrap();
+    let mut candidate = preview;
+    candidate.discussion_refs.push(PlanningDiscussionRef {
+        id: discussion.clone(),
+        version: 1,
+        scope: PlanningScope::All,
+    });
+    let with_candidate = super::approval_digest(&candidate).unwrap();
+    assert_ne!(with_candidate, approved);
+    candidate.reviewed_dependencies.records.push(Precondition {
+        kind: RecordKind::Discussion,
+        id: discussion.clone(),
+        latest: None,
+    });
+    let with_absence = super::approval_digest(&candidate).unwrap();
+    assert_ne!(with_absence, with_candidate);
+    candidate.reviewed_dependencies.records[0].latest = Some(1);
+    let with_version = super::approval_digest(&candidate).unwrap();
+    assert_ne!(with_version, with_absence);
+    candidate
+        .reviewed_dependencies
+        .collections
+        .push(CollectionPrecondition {
+            scope: CollectionScope::TasksForDiscussion {
+                discussion_id: discussion,
+            },
+            expected: Vec::new(),
+        });
+    let empty_collection = super::approval_digest(&candidate).unwrap();
+    assert_ne!(empty_collection, with_version);
+    candidate.reviewed_dependencies.collections[0]
+        .expected
+        .push(RecordRef {
+            kind: RecordKind::Task,
+            id: RecordId::parse("related").unwrap(),
+            version: 1,
+        });
+    let populated_collection = super::approval_digest(&candidate).unwrap();
+    assert_ne!(populated_collection, empty_collection);
+    let encoded = crate::encode(&candidate).unwrap();
+    let restored = crate::decode::<work_model::TaskPreview>(&encoded).unwrap();
+    assert_eq!(
+        super::approval_digest(&restored).unwrap(),
+        populated_collection
+    );
 }

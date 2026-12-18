@@ -505,7 +505,7 @@ fn preview(name: &str) -> TaskPreview {
 }
 
 #[test]
-fn preview_enumeration_validates_every_physical_entry_and_never_mixes_corrections() {
+fn preview_enumeration_validates_every_physical_entry_and_ignores_unmanaged_siblings() {
     let dir = Dir::new("preview-enumeration");
     let store = FsStore::open(&dir.0);
     assert!(store.preview_ids().unwrap().is_empty());
@@ -513,13 +513,9 @@ fn preview_enumeration_validates_every_physical_entry_and_never_mixes_correction
     let a = store.save_preview(&preview("a"), None).unwrap();
     store.save_preview(&preview("z"), None).unwrap();
     let tasks = dir.0.join("preview/task");
-    let correction = dir.0.join("preview/correction");
-    fs::create_dir_all(&correction).unwrap();
-    fs::write(
-        correction.join("not-a-task.json"),
-        "invalid correction content",
-    )
-    .unwrap();
+    let unmanaged = dir.0.join("preview/unmanaged");
+    fs::create_dir_all(&unmanaged).unwrap();
+    fs::write(unmanaged.join("not-a-task.json"), "unmanaged content").unwrap();
     assert_eq!(store.preview_ids().unwrap(), [id("a"), id("z")]);
     let bytes = fs::read(tasks.join("a.json")).unwrap();
     assert!(
@@ -653,7 +649,6 @@ fn assert_unsafe_entries_are_rejected(link_directory: Option<bool>) {
         ("preview", true),
         ("preview/task", true),
         ("preview/task/a.json", false),
-        ("preview-generation", false),
         ("write.tmp", false),
     ]
     .into_iter()
@@ -720,7 +715,7 @@ fn preview_cas_checks_id_content_and_cleanup_without_touching_other_plans() {
     let first = store.save_preview(&plan, None).unwrap();
     assert_eq!(
         first.digest,
-        "1:f3534dae5290335adc8272304bee456281a0296c2d4a4f6a5f0da263253e989c"
+        work_operations::approval_digest(&plan).unwrap()
     );
     assert_eq!(store.read_preview(&plan.id).unwrap(), Some(first.clone()));
 
@@ -772,28 +767,44 @@ fn preview_rejects_tampering_and_preserves_published_record() {
     let store = FsStore::open(&dir.0);
     create(&store, original_request("source", "evidence")).unwrap();
     let plan = preview("plan");
-    let mut envelope = store.save_preview(&plan, None).unwrap();
-    envelope.preview.id = id("other");
-    let path = dir.0.join("preview").join("task").join("plan.json");
-    fs::write(&path, work_operations::encode(&envelope).unwrap()).unwrap();
+    let envelope = store.save_preview(&plan, None).unwrap();
+    let path = store.preview_path(&plan.id).unwrap();
+    let formal = dir.0.join("records/discussion/source/v0001.json");
+    let published = fs::read(&formal).unwrap();
+    assert_eq!(store.preview_ids().unwrap(), vec![plan.id.clone()]);
     assert_eq!(
-        store.read_preview(&plan.id).unwrap_err().reason,
-        Reason::InvalidRecord
+        store.read_preview(&plan.id).unwrap(),
+        Some(envelope.clone())
     );
-    assert_eq!(
-        store
-            .remove_preview(&plan.id, &envelope.digest)
-            .unwrap_err()
-            .reason,
-        Reason::InvalidRecord
-    );
-    assert!(path.is_file());
-    assert_eq!(
-        store
-            .read(RecordKind::Discussion, &id("source"), 1)
-            .unwrap(),
-        original_request("source", "evidence")
-    );
+
+    let mut digest = envelope.clone();
+    digest.digest = "0".repeat(64);
+    let mut identity = envelope.clone();
+    identity.preview.id = id("other");
+    identity.digest = work_operations::approval_digest(&identity.preview).unwrap();
+    let mut schema = envelope.clone();
+    schema.schema = "unexpected-schema".to_owned();
+    for invalid in [digest, identity, schema] {
+        let bytes = work_operations::encode(&invalid).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        for error in [
+            store.read_preview(&plan.id).unwrap_err(),
+            store.preview_ids().unwrap_err(),
+            store
+                .save_preview(&plan, Some(&envelope.digest))
+                .unwrap_err(),
+            store
+                .check_approved(&plan.id, &envelope.digest, &plan.reviewed_dependencies)
+                .unwrap_err(),
+            store
+                .remove_preview(&plan.id, &envelope.digest)
+                .unwrap_err(),
+        ] {
+            assert_eq!(error.reason, Reason::InvalidRecord);
+            assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+            assert_eq!(fs::read(&formal).unwrap(), published);
+        }
+    }
 }
 
 #[test]
@@ -906,13 +917,32 @@ fn incompatible_old_discussion_is_rejected_without_rewriting_or_removing_it() {
 }
 
 #[test]
-fn preview_generations_are_single_use_across_resave_and_recreation() {
-    let dir = Dir::new("preview-generation");
-    let plan = preview("plan");
+fn identical_preview_saves_skip_publication_and_recreated_content_has_the_same_digest() {
+    let dir = Dir::new("preview-content");
+    let mut plan = preview("plan");
     let store = FsStore::open(&dir.0);
     let first = store.save_preview(&plan, None).unwrap();
-    let second = store.save_preview(&plan, Some(&first.digest)).unwrap();
-    assert_ne!(second.digest, first.digest);
+    store.fault.set(Some(Fault::InterruptBeforePublish));
+    assert_eq!(
+        store.save_preview(&plan, Some(&first.digest)).unwrap(),
+        first
+    );
+    plan.discussion_refs.push(PlanningDiscussionRef {
+        id: id("d"),
+        version: 1,
+        scope: PlanningScope::All,
+    });
+    assert_eq!(
+        store
+            .save_preview(&plan, Some(&first.digest))
+            .unwrap_err()
+            .reason,
+        Reason::StorageFailure
+    );
+    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(first.clone()));
+    store.fault.set(None);
+    let changed = store.save_preview(&plan, Some(&first.digest)).unwrap();
+    assert_ne!(changed.digest, first.digest);
     assert_eq!(
         store
             .save_preview(&plan, Some(&first.digest))
@@ -920,43 +950,115 @@ fn preview_generations_are_single_use_across_resave_and_recreation() {
             .reason,
         Reason::VersionConflict
     );
-    store.remove_preview(&plan.id, &second.digest).unwrap();
-    let reopened = FsStore::open(&dir.0);
-    let third = reopened.save_preview(&plan, None).unwrap();
-    assert_ne!(third.digest, first.digest);
-    assert_ne!(third.digest, second.digest);
+    plan.discussion_refs.clear();
     assert_eq!(
-        reopened
-            .remove_preview(&plan.id, &second.digest)
+        store.save_preview(&plan, Some(&changed.digest)).unwrap(),
+        first
+    );
+    store.remove_preview(&plan.id, &first.digest).unwrap();
+    assert_eq!(
+        store
+            .save_preview(&plan, Some(&first.digest))
             .unwrap_err()
             .reason,
         Reason::VersionConflict
+    );
+    let reopened = FsStore::open(&dir.0);
+    assert_eq!(reopened.save_preview(&plan, None).unwrap(), first);
+}
+
+#[test]
+fn identical_preview_save_rejects_a_new_record_previously_reviewed_as_absent() {
+    let dir = Dir::new("preview-expected-absence");
+    let store = FsStore::open(&dir.0);
+    let mut plan = preview("plan");
+    plan.reviewed_dependencies.records.push(Precondition {
+        kind: RecordKind::Discussion,
+        id: id("d"),
+        latest: None,
+    });
+    let saved = store.save_preview(&plan, None).unwrap();
+    let record = original_request("d", "now present");
+    create(&store, record.clone()).unwrap();
+    assert_eq!(
+        store
+            .save_preview(&plan, Some(&saved.digest))
+            .unwrap_err()
+            .reason,
+        Reason::AlreadyExists
+    );
+    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(saved));
+    assert_eq!(
+        store.read(RecordKind::Discussion, &id("d"), 1).unwrap(),
+        record
     );
 }
 
 #[test]
-fn legacy_preview_can_be_read_and_replaced_once() {
-    let dir = Dir::new("legacy-preview");
+fn identical_preview_save_rejects_wrong_expected_and_reviewed_dependency_drift() {
+    let dir = Dir::new("preview-stale-no-op");
     let store = FsStore::open(&dir.0);
-    let plan = preview("plan");
-    let legacy = work_model::TaskPreviewEnvelope {
-        schema: work_model::TASK_PREVIEW_FILE_SCHEMA.to_owned(),
-        digest: work_operations::approval_digest(&plan).unwrap(),
-        preview: plan.clone(),
-    };
+    create(&store, original_request("d", "reviewed")).unwrap();
+    let mut plan = preview("plan");
+    plan.reviewed_dependencies.records.push(Precondition {
+        kind: RecordKind::Discussion,
+        id: id("d"),
+        latest: Some(1),
+    });
+    plan.reviewed_dependencies
+        .collections
+        .push(CollectionPrecondition {
+            scope: CollectionScope::CorrectionsForRecord {
+                target_kind: RecordKind::Discussion,
+                target_id: id("d"),
+            },
+            expected: Vec::new(),
+        });
+    let saved = store.save_preview(&plan, None).unwrap();
     let path = store.preview_path(&plan.id).unwrap();
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, work_operations::encode(&legacy).unwrap()).unwrap();
-    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(legacy.clone()));
-    let fresh = store.save_preview(&plan, Some(&legacy.digest)).unwrap();
-    assert_ne!(fresh.digest, legacy.digest);
+    let bytes = fs::read(&path).unwrap();
+    let formal = dir.0.join("records/discussion/d/v0001.json");
+    let published = fs::read(&formal).unwrap();
+    assert_eq!(
+        store.save_preview(&plan, Some(&saved.digest)).unwrap(),
+        saved
+    );
+    for expected in [None, Some("wrong digest")] {
+        assert_eq!(
+            store.save_preview(&plan, expected).unwrap_err().reason,
+            Reason::VersionConflict
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    // Isolate each dependency conflict so one cannot mask the other.
+    create(&store, correction("related", "d")).unwrap();
+    let related = dir.0.join("records/correction/related/v0001.json");
+    let related_bytes = fs::read(&related).unwrap();
+    let error = store.save_preview(&plan, Some(&saved.digest)).unwrap_err();
+    assert_eq!(error.reason, Reason::VersionConflict);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::read(&related).unwrap(), related_bytes);
+    plan.reviewed_dependencies.collections[0].expected = store
+        .related_refs(&plan.reviewed_dependencies.collections[0].scope)
+        .unwrap();
+    let refreshed = store.save_preview(&plan, Some(&saved.digest)).unwrap();
+    let refreshed_bytes = fs::read(&path).unwrap();
+    append(&store, discussion("d", 2), 1).unwrap();
+    let latest = dir.0.join("records/discussion/d/v0002.json");
+    let latest_bytes = fs::read(&latest).unwrap();
     assert_eq!(
         store
-            .save_preview(&plan, Some(&legacy.digest))
+            .save_preview(&plan, Some(&refreshed.digest))
             .unwrap_err()
             .reason,
         Reason::VersionConflict
     );
+    assert_eq!(store.read_preview(&plan.id).unwrap(), Some(refreshed));
+    assert_eq!(fs::read(&path).unwrap(), refreshed_bytes);
+    assert_eq!(fs::read(&formal).unwrap(), published);
+    assert_eq!(fs::read(&latest).unwrap(), latest_bytes);
+    assert_eq!(fs::read(&related).unwrap(), related_bytes);
 }
 
 #[test]
@@ -964,32 +1066,11 @@ fn concurrent_preview_replacements_cannot_both_use_the_same_digest() {
     let dir = Dir::new("preview-race");
     let store = FsStore::open(&dir.0);
     let original = store.save_preview(&preview("plan"), None).unwrap();
-    let barrier = std::sync::Barrier::new(2);
-    let outcomes = std::thread::scope(|threads| {
-        let handles: Vec<_> = [1, 2]
-            .into_iter()
-            .map(|version| {
-                let barrier = &barrier;
-                let root = &dir.0;
-                let expected = &original.digest;
-                threads.spawn(move || {
-                    let store = FsStore::open(root);
-                    let mut plan = preview("plan");
-                    plan.discussion_refs.push(PlanningDiscussionRef {
-                        id: id("d"),
-                        version,
-                        scope: PlanningScope::All,
-                    });
-                    barrier.wait();
-                    store.save_preview(&plan, Some(expected))
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|handle| handle.join().unwrap())
-            .collect::<Vec<_>>()
-    });
+    let resaves = race_preview_saves(&dir.0, &original, [None, None]);
+    for result in resaves {
+        assert_eq!(result.unwrap(), original);
+    }
+    let outcomes = race_preview_saves(&dir.0, &original, [Some(1), Some(2)]);
     assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
     assert_eq!(
         outcomes
@@ -1002,4 +1083,40 @@ fn concurrent_preview_replacements_cannot_both_use_the_same_digest() {
     );
     let winner = outcomes.into_iter().find_map(Result::ok).unwrap();
     assert_eq!(store.read_preview(&id("plan")).unwrap(), Some(winner));
+}
+
+fn race_preview_saves(
+    root: &std::path::Path,
+    original: &work_model::TaskPreviewEnvelope,
+    versions: [Option<u32>; 2],
+) -> Vec<Result<work_model::TaskPreviewEnvelope, work_model::WorkError>> {
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|threads| {
+        let handles: Vec<_> = versions
+            .into_iter()
+            .map(|version| {
+                let barrier = &barrier;
+                let expected = &original.digest;
+                threads.spawn(move || {
+                    let store = FsStore::open(root);
+                    let mut plan = original.preview.clone();
+                    if let Some(version) = version {
+                        plan.discussion_refs.push(PlanningDiscussionRef {
+                            id: id("d"),
+                            version,
+                            scope: PlanningScope::All,
+                        });
+                    } else {
+                        store.fault.set(Some(Fault::InterruptBeforePublish));
+                    }
+                    barrier.wait();
+                    store.save_preview(&plan, Some(expected))
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    })
 }

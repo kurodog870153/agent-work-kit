@@ -32,7 +32,8 @@ pub trait RecordStore {
     /// Read the current non-formal plan, verifying its identity and digest.
     fn read_preview(&self, id: &RecordId) -> Result<Option<TaskPreviewEnvelope>, WorkError>;
 
-    /// Replace a reviewed working file atomically, or create it when absent.
+    /// Validate the current Preview, expected content digest (or absence), and dependencies.
+    /// Return the existing envelope for identical canonical content; otherwise publish atomically.
     fn save_preview(
         &self,
         preview: &TaskPreview,
