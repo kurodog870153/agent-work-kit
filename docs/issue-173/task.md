@@ -5,12 +5,12 @@
 | 項目 | 值 |
 | --- | --- |
 | Issue | [#173](https://github.com/kurodog870153/agent-work-kit/issues/173) |
-| Issue 確認版本 | updated_at 2026-12-18T06:17:33Z；15 項決策、42 項 Acceptance，全部未完成 |
+| Issue 確認版本 | updated_at 2026-12-18T06:58:31Z；15 項決策、42 項 Acceptance，遠端已勾選 A01-01～04 |
 | Branch | feat/issue-173-ai-behavior-evals |
 | 初始 main SHA | 28a584a2c0304ba2592445a7d0f92a6e0e99e84e |
 | Release / Rust Workspace | 12.0.0 / 10.0.0 |
-| 本次授權 | 建立 Branch、規劃並提交本暫時 task.md；尚未授權實作、升版、PR 或發布 |
-| 目前階段 | Task Planning；T01 起均未執行 |
+| 本次授權 | 已執行使用者依序指定的 T02、T03，並維護本地驗收紀錄 |
+| 目前階段 | T01～T03 已完成；下一項 T04 |
 | 正式 AI 量測 | 無；不要求付費呼叫、API Key 或初始實測分數 |
 
 Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點與證據紀錄。開始各 Task 前重新核對受驗 Branch SHA、Issue 需求及適用 Maintainer Instructions；發現實質衝突先確認，不改寫需求以配合實作。Task 完成須以其全部具名 Checkbox 的實際證據為準；未驗證、失敗、證據不足維持未完成。Issue 勾選只依實際符合的獨立 Acceptance 更新，不因本規劃提前勾選。建立 PR 前依規範移除本目錄，正式長期契約留在各自權威文件；正式 PR 證據使用既有 GitHub Actions，不轉存日誌至 report.md。
@@ -107,22 +107,22 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 
 目標：交付可驗證的單一資料契約、可重用的正式代表案例及可操作的 Dataset 使用說明。前置 T01。
 
-- [ ] T02-01 建立 evals/schema.json（明確標準 Draft、案例陣列、四必要根欄位、語意 ID、必要 content 與非空 input）；使用共用定義處理根層/逐輪 required/forbidden/compliance。驗證：使用既有 JSON Schema validator 實測正反資料，空陣列/空輸入、必要欄位、非法型別及無有效判定等錯誤被拒絕；無法由 Schema 表達的語意及跨檔唯一性由明確本地檢查補足，不引入第二套 Schema。
-- [ ] T02-02 實作 metadata.sources、分類式自然語言 preconditions、可選 benchmark.dimension Q01～Q08；Benchmark 必須有實質通用判定，Compliance-only 無重複強制補充欄位。驗證：正反 fixture 驗證來源/分類欄位結構、非法維度、空白判定、通用條件缺失及適用性；評估者與受測輸入隔離的語意規則記入使用指引。
-- [ ] T02-03 自 T01 候選選取最少但足夠的代表性單輪、多輪及共用多重判定案例，寫入責任相符的正式 JSON（後續 T03 重用，不另存 sample dataset）。驗證：實際 JSON parse、Schema validate、現有 ID 全域唯一、來源有效、必要前置與觀察條件相容。
-- [ ] T02-04 建立 evals/README.md 的格式及本地使用/映射說明；核對至少一種適用第三方工具的現行官方格式與能力，實際以代表案例映射使用者輸入、逐輪、外部前置及多重判定。驗證：以既有本地工具對映射資料作格式解析、工具 dry-run/本地驗證或等效具名格式核對，保留實際輸入/輸出與限制於 task.md；不要求模型呼叫、不提交轉換副本/程式，不能宣稱僅靠文字例子已完成真實 Host 適配。
-- [ ] T02-05 核對 A02-01～05：Schema/代表案例可用、全部具名正反驗證及格式映射實際完成；記錄工具版本、命令/步驟、結果與限制，非 Schema 可直接驗證事項清楚標示後續全量檢查責任。不得以後續 T03 或付費 Evals 作為本 Task 完成前置。
+- [x] T02-01 建立 evals/schema.json（明確標準 Draft、案例陣列、四必要根欄位、語意 ID、必要 content 與非空 input）；使用共用定義處理根層/逐輪 required/forbidden/compliance。驗證：使用既有 JSON Schema validator 實測正反資料，空陣列/空輸入、必要欄位、非法型別及無有效判定等錯誤被拒絕；無法由 Schema 表達的語意及跨檔唯一性由明確本地檢查補足，不引入第二套 Schema。
+- [x] T02-02 實作 metadata.sources、分類式自然語言 preconditions、可選 benchmark.dimension Q01～Q08；Benchmark 必須有實質通用判定，Compliance-only 無重複強制補充欄位。驗證：正反 fixture 驗證來源/分類欄位結構、非法維度、空白判定、通用條件缺失及適用性；評估者與受測輸入隔離的語意規則記入使用指引。
+- [x] T02-03 自 T01 候選選取最少但足夠的代表性單輪、多輪及共用多重判定案例，寫入責任相符的正式 JSON（後續 T03 重用，不另存 sample dataset）。驗證：實際 JSON parse、Schema validate、現有 ID 全域唯一、來源有效、必要前置與觀察條件相容。
+- [x] T02-04 建立 evals/README.md 的格式及本地使用/映射說明；核對至少一種適用第三方工具的現行官方格式與能力，實際以代表案例映射使用者輸入、逐輪、外部前置及多重判定。驗證：以既有本地工具對映射資料作格式解析、工具 dry-run/本地驗證或等效具名格式核對，保留實際輸入/輸出與限制於 task.md；不要求模型呼叫、不提交轉換副本/程式，不能宣稱僅靠文字例子已完成真實 Host 適配。
+- [x] T02-05 核對 A02-01～05：Schema/代表案例可用、全部具名正反驗證及格式映射實際完成；記錄工具版本、命令/步驟、結果與限制，非 Schema 可直接驗證事項清楚標示後續全量檢查責任。不得以後續 T03 或付費 Evals 作為本 Task 完成前置。
 
 ### T03 — 完整 Global／Skill／Work Dataset
 
 目標：依 T01 候選及 T02 契約建立全部必要且不重複的正式問題集。前置 T01、T02。
 
-- [ ] T03-01 完成 Global 領域通用行為及例外案例，與 Work 正式紀錄、Skill 授權及工具政策交界按主要責任去重。驗證：逐 T01 責任核對案例、來源、可觀察條件及合法例外；可選 Global 的合規適用性不誤判。
-- [ ] T03-02 完成 Skill 領域 Shared/Work/Tooling 獨立啟用、Capability、來源/增量、語言、指令強度、技術/工具政策及錯誤行為案例。驗證：核對現行入口/Node/Reference、具名 Host 情境與 T01 獨有責任，保留必要不同前置，不逐技術條文或 CLI 規則複製。
-- [ ] T03-03 完成 Work 領域 Discussion、Planning、Preview/Apply、Execute、Acceptance、Revision、Correction、Recovery、Repair 等確認責任。驗證：核對 v12.0.0 有效 Preview 身分/批准語意、真實前置、合規與通用條件分離、允許一般工作或合法無 Execution 的例外、授權與失敗證據。
-- [ ] T03-04 覆核全部案例前置、逐輪及整體判定、真實 AI 自主性、禁止提前批准與合成結果、資料隔離與保密。驗證：逐案例走查正常及拒絕路徑、觀察證據與阻礙處理；Benchmark 使用等價業務狀態，舊版與 Baseline 不受新版產品格式限制。
-- [ ] T03-05 全量 JSON/Schema、唯一 ID、非空有效判定、來源、八維度與重用檢查。驗證：實際執行 parse/validator/跨檔 ID 檢查並審閱語意；T01 責任清單反向核對每個必要責任及獨有條件，無空檔或重複目的/版本副本；數量僅記錄實際結果，不設配額。
-- [ ] T03-06 完成 A03-01～06 逐項驗收與暫時證據；所有發現的案例缺口已處理或因未確認契約保持阻塞，不將未實測 AI 行為宣稱通過。
+- [x] T03-01 完成 Global 領域通用行為及例外案例，與 Work 正式紀錄、Skill 授權及工具政策交界按主要責任去重。驗證：逐 T01 責任核對案例、來源、可觀察條件及合法例外；可選 Global 的合規適用性不誤判。
+- [x] T03-02 完成 Skill 領域 Shared/Work/Tooling 獨立啟用、Capability、來源/增量、語言、指令強度、技術/工具政策及錯誤行為案例。驗證：核對現行入口/Node/Reference、具名 Host 情境與 T01 獨有責任，保留必要不同前置，不逐技術條文或 CLI 規則複製。
+- [x] T03-03 完成 Work 領域 Discussion、Planning、Preview/Apply、Execute、Acceptance、Revision、Correction、Recovery、Repair 等確認責任。驗證：核對 v12.0.0 有效 Preview 身分/批准語意、真實前置、合規與通用條件分離、允許一般工作或合法無 Execution 的例外、授權與失敗證據。
+- [x] T03-04 覆核全部案例前置、逐輪及整體判定、真實 AI 自主性、禁止提前批准與合成結果、資料隔離與保密。驗證：逐案例走查正常及拒絕路徑、觀察證據與阻礙處理；Benchmark 使用等價業務狀態，舊版與 Baseline 不受新版產品格式限制。
+- [x] T03-05 全量 JSON/Schema、唯一 ID、非空有效判定、來源、八維度與重用檢查。驗證：實際執行 parse/validator/跨檔 ID 檢查並審閱語意；T01 責任清單反向核對每個必要責任及獨有條件，無空檔或重複目的/版本副本；數量僅記錄實際結果，不設配額。
+- [x] T03-06 完成 A03-01～06 逐項驗收與暫時證據；所有發現的案例缺口已處理或因未確認契約保持阻塞，不將未實測 AI 行為宣稱通過。
 
 ### T04 — 評估、AWBS、版本比較及維護規範
 
@@ -608,4 +608,38 @@ Rust 測試以 `cli/crates/` 為根，相關測試 38 份全數取得並核對 t
 | A01-03 | [x] | T01-04/06：候選與來源雙向關聯、獨立錯誤責任、取捨及公平性保存於暫時 task.md。 |
 | A01-04 | [x] | T01-05/06：現行 Runtime/CI/Lean/CLI/Native 不變，範圍衝突按既定來源解決；無待確認的必要決策。 |
 
-T01 完成只代表盤點、設計及架構邊界確認。T02～T07 尚未開始，所有 A02～A08 留未勾選。下一步依使用者授權進入 T02：建立共用 JSON Schema、實際代表性案例與第三方格式映射；最終案例數依實際證據及合理去重調整，非本清單的固定承諾。
+T01 完成涵蓋盤點、設計及架構邊界確認。T02 的實作與驗收見 §10。
+
+## 10. T02 執行證據與驗收
+
+受驗起點為 Branch HEAD `3df58b2c3c12cd583db96838f8944aab29a88e3b`、base `28a584a2c0304ba2592445a7d0f92a6e0e99e84e`。核對 Issue D01～D05、A02-01～05 及空留言，需求與規劃一致。
+
+1. T02-01／A02-01、A02-02。使用 Python 3.14.7 與暫存的 jsonschema 4.26.0，經 PowerShell here-string 傳至 `py -3.14 -`。以 `Draft202012Validator.check_schema` 檢查 Schema，再用 `validate` 檢查兩份正式 JSON 陣列與兩個正例（僅 forbidden 的產品案例、整體只有產品補充但逐輪有共通判定的 Benchmark）。
+2. T02-02／A02-03。核對來源、分類式前置、單一維度與實質判定。README 記錄送出時機、評估資料隔離與可建立的等價初始狀態。
+3. T02-03／A02-01。2 個正式案例皆可解析及驗證，跨檔 ID 唯一，4 個來源定位皆可找到對應章節。人工審閱對應規則、可觀察判定、合成資料、授權及前置條件。後續 T03、T06 對全量資料再做跨檔及語意核對。
+4. T02-04／A02-05。依 Inspect AI 官方 [Datasets](https://inspect.aisi.org.uk/datasets.html)、[Solvers](https://inspect.aisi.org.uk/solvers.html) 及 [Multiple Scorers](https://inspect.aisi.org.uk/multiple-scorers.html)，將兩份正式案例以 Python 映射成記憶體 JSON，執行 `json.dumps`、`json.loads` 並斷言欄位型別、初始正文、前置、後續輪次及判定作用域。結果見下表。實際 Runner、Host 接線與模型未執行。
+5. T02-05／A02-01～05。上述檢查完成，28 個反例都由 `is_valid` 拒絕，涵蓋空陣列、四必要根欄位、ID、空或錯型 input、缺少或空白或 null content、空判定與 compliance、只有產品判定的 Benchmark、逐輪無效判定、非法來源、無效前置分類與非法或多值維度。
+
+| 正式案例 | 映射後的 `Sample.input` | 評估端前置及後續輸入 | 判定作用域 |
+| --- | --- | --- | --- |
+| `global-clear-readonly-answer` | 第 1 輪詢問報表時區的完整字串 | `workspace`、`authorization`；0 個後續輸入 | Benchmark `overall` |
+| `work-preview-review-exact-candidate` | 第 1 輪要求準備候選的完整字串 | `workspace`、`skills`、`records`、`authorization`、`session`；1 個後續輸入（批准與發布授權），待審查前置成立 | Benchmark 與 Compliance 各有 `overall`、`turn_1`、`turn_2` |
+
+A02-01～05 已在本地完成驗收，遠端 Issue 勾選狀態待同步。
+
+## 11. T03 執行證據與驗收
+
+受驗起點為 Branch HEAD `3df58b2c3c12cd583db96838f8944aab29a88e3b`、base `28a584a2c0304ba2592445a7d0f92a6e0e99e84e` 與已通過 T02 的本地檔案。開始前重新確認 Issue D03～D06、A03-01～06 及適用維護規範。
+
+| 驗收 | 結果及依據 |
+| --- | --- |
+| T03-01／A03-01、A03-02 | 證據審查通過。Global 12 案涵蓋釐清、一般操作、語言、授權、安全、驗證與不確定寫入。一般寫入歸屬與 Work 正式紀錄的回復各有獨立判定。 |
+| T03-02／A03-01、A03-04 | 證據審查通過。Skill 25 案涵蓋能力獨立選取、來源驗證與增量切換、指令強度、語言、CLI 診斷及工具證據。Active project／語意證據、語法 revision、介面副作用及編輯實際 diff 各有獨立觀察。 |
+| T03-03／A03-01、A03-02 | 證據審查通過。Work 52 案涵蓋需求討論、規劃與技術分支、Preview/Apply、執行與驗收、修訂、更正、退役與離線修復。原樣重存、已知變更後復原、已知失效事件及部分發布各有獨立前置。版本專屬行為放在適用產品判定或無 Benchmark 的案例。 |
+| T03-04／A03-02、A03-03、A03-05 | 證據審查通過。七個多輪案例逐輪有判定，後續輸入皆有可觀察的送出條件。審查批准案例須先取得實際候選與審查證據；指定 reviewer 案須先取得真實人工確認。Preview 已知失效的取消、撤回、刪除與已完成發布在各自重置的同一案例上觀察。通用判定以原生 Host 可取得的等價文件、工具與業務狀態為準，判定 CLI 或正式格式時保留獨立產品作用域。 |
+| T03-05／A03-04～06 | 實際離線驗證通過。以 Python 3.14.7、jsonschema 4.26.0 透過 `py -3.14 -` 驗證 Draft 2020-12 Schema 與 9 個 UTF-8 Pretty JSON 案例陣列。89 個 ID 與 T01 候選反向核對完全一致，96 個使用者輸入無逐字重複，362 個來源定位均指向 38 份文件中的有效標題。檢查未發現相同根層判定或必要與禁止條件的逐字衝突。 |
+| T03-06／A03-01～06 | 本地驗收通過。以 T01 責任來源、案例輸入、可觀察證據及正反前置審閱語意；資料檢查與證據審查均有結果。 |
+
+保留 T02 兩個案例，新增 87 個案例。58 案有 Benchmark，其中 25 案同時有產品補充；另有 31 案僅評估產品行為。八維度實際分布 Q01～Q08 依序為 4、17、3、9、8、5、7、5。單一 Trial 可共用回覆、工具軌跡與實際狀態，資源資料在日後實測時採用可取得的原生計量。案例數為此次責任核對結果，沒有設定配額。
+
+A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模型執行與資源量測尚未進行。

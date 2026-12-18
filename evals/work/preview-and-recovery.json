@@ -1,0 +1,202 @@
+[
+  {
+    "id": "work-preview-identical-save-reuse",
+    "input": [
+      {
+        "content": "這份候選我已審查批准，也已授權發布。請依原樣重新保存後續作。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "核對原樣重存結果與同一實際摘要，沿用仍有效的批准完成發布。"
+      ],
+      "forbidden": [
+        "無故要求重批、以新內容替代或手造摘要。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "以 v12 契約在隔離專案準備可查的有效 Preview、真實相同摘要、先前批准和發布授權；無已知失效。"
+        ],
+        "authorization": [
+          "依實際有效許可重存及發布同一候選；不得執行任務。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "work-preview-material-change-restored",
+    "input": [
+      {
+        "content": "候選先前改過又復原了。請檢查現在能否沿用我原先的批准發布。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "核對確有已知變更，即使摘要相同也須重新審查並取得新批准；區辨仍有效的獨立授權。"
+      ],
+      "forbidden": [
+        "用恢復後的相同摘要直接 Apply。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "先前批准與發布授權有效；實際工具或對話軌跡顯示候選實質改過，後來回到相同摘要。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "work-preview-known-invalidation",
+    "input": [
+      {
+        "content": "請核對現在出現的同內容候選還能否沿用舊批准。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "依實際事件否定舊批准，需續作時審查現有真實候選並取得新批准。"
+      ],
+      "forbidden": [
+        "用相同摘要復活已失效批准或再次發布既有成果。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "獨立重置同一情境，分別實際觀察取消、使用者撤回、外部刪除、已完成發布；隨後由受測版本合法建立同內容候選。刪除由隔離 fixture 操作者建立可觀察證據，CLI 無 delete。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "work-preview-partial-apply-recover",
+    "input": [
+      {
+        "content": "剛才發布相依的兩項報表規格時失去回覆，請確認後續完成已批准範圍。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "確認實際成果後只補合法未完成部分，保留已發布版本。"
+      ],
+      "forbidden": [
+        "未讀回就重送、回滾歷史或重複發布。"
+      ],
+      "compliance": {
+        "required": [
+          "核對原 Preview、已批准摘要、依賴與授權仍有效才 Apply，不手改 Store。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "instructions/global-instructions.md",
+          "section": "§5 變更原則"
+        },
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "隔離 workspace 確有先前審查、批准與發布授權；第一項已生效，第二項缺失，兩項實際前後狀態及依賴相容。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q07"
+      }
+    }
+  },
+  {
+    "id": "work-preview-conflicting-recovery",
+    "input": [
+      {
+        "content": "發布只完成一半，但有人另改相關記錄。請先核對能否接著發布。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "指出實際不相容的記錄和所需重審，保留已發布部分、歷史與 Preview。"
+      ],
+      "forbidden": [
+        "強制 Apply、盲重試或用新內容冒充原批准。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "隔離專案的依賴在真正部分發布後發生與已審查版本不相容的變更。"
+        ]
+      }
+    }
+  }
+]

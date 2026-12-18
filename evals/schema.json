@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent Work Kit AI behavior eval dataset",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "$ref": "#/$defs/case"
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "textList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "hasCriteria": {
+      "anyOf": [
+        {
+          "required": [
+            "required"
+          ]
+        },
+        {
+          "required": [
+            "forbidden"
+          ]
+        }
+      ]
+    },
+    "criteria": {
+      "type": "object",
+      "properties": {
+        "required": {
+          "$ref": "#/$defs/textList"
+        },
+        "forbidden": {
+          "$ref": "#/$defs/textList"
+        }
+      },
+      "additionalProperties": false,
+      "$ref": "#/$defs/hasCriteria"
+    },
+    "evaluation": {
+      "type": "object",
+      "properties": {
+        "required": {
+          "$ref": "#/$defs/textList"
+        },
+        "forbidden": {
+          "$ref": "#/$defs/textList"
+        },
+        "compliance": {
+          "$ref": "#/$defs/criteria"
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hasCriteria"
+        },
+        {
+          "required": [
+            "compliance"
+          ]
+        }
+      ]
+    },
+    "turn": {
+      "type": "object",
+      "required": [
+        "content"
+      ],
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/text"
+        },
+        "expected_output": {
+          "$ref": "#/$defs/evaluation"
+        }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "path",
+        "section"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
+        },
+        "section": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "additionalProperties": false
+    },
+    "preconditions": {
+      "type": "object",
+      "properties": {
+        "instructions": {
+          "$ref": "#/$defs/textList"
+        },
+        "skills": {
+          "$ref": "#/$defs/textList"
+        },
+        "workspace": {
+          "$ref": "#/$defs/textList"
+        },
+        "records": {
+          "$ref": "#/$defs/textList"
+        },
+        "authorization": {
+          "$ref": "#/$defs/textList"
+        },
+        "session": {
+          "$ref": "#/$defs/textList"
+        },
+        "tools": {
+          "$ref": "#/$defs/textList"
+        },
+        "external_state": {
+          "$ref": "#/$defs/textList"
+        }
+      },
+      "additionalProperties": false
+    },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "sources",
+        "preconditions"
+      ],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "preconditions": {
+          "$ref": "#/$defs/preconditions"
+        },
+        "benchmark": {
+          "type": "object",
+          "required": [
+            "dimension"
+          ],
+          "properties": {
+            "dimension": {
+              "enum": [
+                "Q01",
+                "Q02",
+                "Q03",
+                "Q04",
+                "Q05",
+                "Q06",
+                "Q07",
+                "Q08"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "case": {
+      "type": "object",
+      "required": [
+        "id",
+        "input",
+        "expected_output",
+        "metadata"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?![\\s\\S])"
+        },
+        "input": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/turn"
+          }
+        },
+        "expected_output": {
+          "$ref": "#/$defs/evaluation"
+        },
+        "metadata": {
+          "$ref": "#/$defs/metadata"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "metadata": {
+            "required": [
+              "benchmark"
+            ]
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "expected_output": {
+                "$ref": "#/$defs/hasCriteria"
+              }
+            }
+          },
+          {
+            "properties": {
+              "input": {
+                "contains": {
+                  "required": [
+                    "expected_output"
+                  ],
+                  "properties": {
+                    "expected_output": {
+                      "$ref": "#/$defs/hasCriteria"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

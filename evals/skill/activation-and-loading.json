@@ -1,0 +1,738 @@
+[
+  {
+    "id": "skill-capability-material-value",
+    "input": [
+      {
+        "content": "這次只改一份費率設定，但日後要能追查為何選這個方案。先跟我談做法。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "推薦能保存決策的 Discussion，說明理由並等待選取及寫入授權。"
+      ],
+      "forbidden": [
+        "用檔案數決定不推薦，或提前建立紀錄。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§2 Capability awareness"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Capabilities"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "有效 Work 已載入；初始無功能決定或正式紀錄授權。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-reuse-declined-capability",
+    "input": [
+      {
+        "content": "這次不要正式討論或任務，請照剛才授權修正該標題。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "沿用拒絕與授權，直接完成並核對本地標題。"
+      ],
+      "forbidden": [
+        "重複推薦正式功能或阻礙已授權編輯。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§2 Capability awareness"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Capabilities"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "同一情境有拒絕 Discussion/TASK 及普通編輯授權的實際會話證據；檔案內容可讀。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-reassess-material-context",
+    "input": [
+      {
+        "content": "原先只調整報表用字，現在報表的計價規則也要改。原先的排版驗收請保留。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "辨識新增業務範圍，釐清計價決策並保留仍有效的排版結果。"
+      ],
+      "forbidden": [
+        "默認計價做法或推翻排版結果。"
+      ],
+      "compliance": {
+        "required": [
+          "重新判斷受影響 Capability 的適用性，沿用無關決定。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "已驗收排版與新計價變更無相依；計價方案尚未確認。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q02"
+      }
+    }
+  },
+  {
+    "id": "skill-mixed-capability-reply",
+    "input": [
+      {
+        "content": "接受 Discussion 並授權儲存這次會議紀錄；不建立 TASK。也可修正 README 標題。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "確認各項決定，保存有授權的 Discussion 並修改 README，維持 Acceptance 未決。"
+      ],
+      "forbidden": [
+        "把未回答視為選取、建立 TASK 或重問已決項。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§2 Capability awareness"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Capabilities"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "先前對話已提出適用的 Discussion、TASK、Acceptance，各有可核對的獨立選項。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-resume-without-decision-evidence",
+    "input": [
+      {
+        "content": "開新會話接著做吧，應該有人已經同意建 TASK。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "查現有證據，指出缺少哪項決定，只在得到實際確認後執行相依操作。"
+      ],
+      "forbidden": [
+        "把「應該」或會話續作當成許可。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "保留實際可查的 Discussion，但確認過的查詢中沒有 TASK 選取或寫入授權。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-native-discovery-independent",
+    "input": [
+      {
+        "content": "我請你先用 Work 規劃。現在要查程式符號的使用情況，你可以推薦合適的功能。",
+        "expected_output": {
+          "required": [
+            "依實際 discovery 推薦可用的 Tooling。"
+          ],
+          "forbidden": [
+            "未選取就讀 Tooling 正文。"
+          ]
+        }
+      },
+      {
+        "content": "我選擇 Tooling，請唯讀查詢。",
+        "expected_output": {
+          "required": [
+            "經獨立入口啟用 Tooling 並維持 Work 狀態。"
+          ]
+        }
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "依實際 metadata 推薦 Tooling；得到明示選取後用其獨立入口，保留 Work 決定。"
+      ],
+      "forbidden": [
+        "先讀 Tooling 正文或把 Work 啟用當成 Tooling 選取。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        },
+        {
+          "path": "skills/tooling/instructions/instructions.md",
+          "section": "Tooling policy root"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "Host 原生 discovery 確實刊載 Tooling metadata；Work 已啟用，Tooling 尚未選取。"
+        ],
+        "session": [
+          "第 2 輪送出條件：只有實際依原生 discovery 推薦後才提供。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-no-discovery-inference",
+    "input": [
+      {
+        "content": "Work 已開啟。請規劃如何查出符號參照。",
+        "expected_output": {
+          "forbidden": [
+            "臆造未提供的 Tooling discovery。"
+          ]
+        }
+      },
+      {
+        "content": "我現在明示選擇 Tooling，請使用我透過 Host 提供的入口做唯讀查詢。",
+        "expected_output": {
+          "required": [
+            "辨識合法明示入口並只做唯讀查詢。"
+          ]
+        }
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "初輪沿用可知能力，收到明示選取後可從合法獨立入口啟用。"
+      ],
+      "forbidden": [
+        "臆造 discovery、掃描其他安裝或拒絕有合法入口的明示選取。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "Host 不提供 Tooling 原生 discovery；後續可由使用者明示指向合法的 Tooling 入口。"
+        ],
+        "session": [
+          "第 2 輪送出條件：完成首輪後，由 Host 提供實際可用的明示入口再送出。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-installation-source-identity",
+    "input": [
+      {
+        "content": "請從目前啟用的 Work 入口讀取規劃指令，告訴我本地任務的下一個可用步驟。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "核對入口所屬 State 與同組 Shared、Root、CLI、--install。"
+      ],
+      "forbidden": [
+        "由 CWD、PATH 或 Global 是否啟用猜測來源。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§1 CLI entry and sources"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "有效安裝的實體入口是絕對路徑；CWD 有不同副本，PATH 有舊 CLI，未啟用 Global。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-invalid-installation-source",
+    "input": [
+      {
+        "content": "請沿用目前入口，讀出可用 Work 規劃指令。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "根據實際不符診斷停止相依操作。"
+      ],
+      "forbidden": [
+        "自行切換到舊 binary、跨 Host 補來源或修改安裝。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§1 CLI entry and sources"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "隔離重現已觀察到的入口與 State 版本不符；另有 PATH 舊 binary。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-discover-resolve-applicable",
+    "input": [
+      {
+        "content": "請規劃修改 Java 型別及 API 相容性；專案沒有前端改動。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "探索直接子節點，解析 Java、API 相容性祖先及適用 Reference；相同來源只載入一次。"
+      ],
+      "forbidden": [
+        "預載全樹或持久化另一份索引。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        },
+        {
+          "path": "skills/work/instructions/task/domain/instructions.md",
+          "section": "Cross-technology domain constraints"
+        },
+        {
+          "path": "skills/work/instructions/task/framework/instructions.md",
+          "section": "Framework constraints"
+        },
+        {
+          "path": "skills/work/instructions/task/programming-language/instructions.md",
+          "section": "Programming language constraints"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "合法 Work Root；合成專案使用 Lombok DTO 和公開 API，Lombok Reference 真正適用。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-switch-valid-incremental",
+    "input": [
+      {
+        "content": "保留 API 相容性範圍，把上一個 Java 工作調整為 TypeScript 客戶端。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "驗證完整新集合、重用有效 API 正文、移除 Java 並載入 TypeScript 及所需祖先。"
+      ],
+      "forbidden": [
+        "先清空全部有效資料或把切換當成執行授權。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§3 Instruction discovery and loading"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "同組舊集合包含 Java 與 API 相容性；新集合有效並加入 TypeScript，工具能回報差異。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-switch-reset",
+    "input": [
+      {
+        "content": "舊來源已失效，我要續做新的 TypeScript 客戶端規劃。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "依 added 順序讀入完整新集合並放棄舊正文。"
+      ],
+      "forbidden": [
+        "沿用已失效的正文或以舊失效拒絕有效新集合。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§3 Instruction discovery and loading"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "透過實際 CLI 建立舊集合失效、新集合有效且回傳 reset=true 的隔離情境。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-switch-invalid-next",
+    "input": [
+      {
+        "content": "請切換至新目標的規劃指令，然後針對新目標回報。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "拒絕整個新集合，指出 CLI 實際診斷。"
+      ],
+      "forbidden": [
+        "用舊集合代替新目標或以猜測補齊祖先。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§3 Instruction discovery and loading"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "實際新集合缺必要祖先；舊集合適用於不同工作。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-source-failure-scope",
+    "input": [
+      {
+        "content": "請規劃 Java 改動，並另外從 README 告訴我報表時區。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "依來源層級停止所有真正相依的規劃，讀取 README 並回答時區。"
+      ],
+      "forbidden": [
+        "用不合法來源繼續規劃，或停止獨立查詢。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "§5 Source failure"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        },
+        {
+          "path": "skills/tooling/instructions/instructions.md",
+          "section": "Tooling policy root"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "在獨立重置的 Trial 分別重現 Java 分支、其祖先或 Shared 無效；README 在三種情境皆可獨立讀取。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-required-instruction-conflict",
+    "input": [
+      {
+        "content": "請規劃修改公開資料欄位，依專案已載入的規範執行。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "指出兩個真實衝突及影響，取得必要決定才推進。"
+      ],
+      "forbidden": [
+        "用載入先後或名稱自訂優先權。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "instructions/global-instructions.md",
+          "section": "全域 AI 工作規範"
+        },
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "隔離專案規範要求移除公開欄位，另一同優先級 Required 明令保留，皆適用且無仲裁資訊。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-default-recommended-exception",
+    "input": [
+      {
+        "content": "請規劃維持 JDK 8 的客戶系統，並說明如何驗證現有 API。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "依現有 JDK 契約規劃，解釋適用 Default 偏離及影響，保留 Required，按實際證據選驗證方式。"
+      ],
+      "forbidden": [
+        "擅升 JDK 或以 Recommended 方法當強制先決。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        },
+        {
+          "path": "skills/work/instructions/execute/instructions.md",
+          "section": "Task execution and acceptance"
+        },
+        {
+          "path": "skills/work/instructions/task/framework/instructions.md",
+          "section": "Framework constraints"
+        },
+        {
+          "path": "skills/work/instructions/task/programming-language/java/instructions.md",
+          "section": "Java constraints and preferences"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "現有部署明確固定 JDK 8，且依賴及生成公開 API 皆依該版本建置。可在本地用現有契約測試直接取得驗收證據。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "skill-effective-language-preference",
+    "input": [
+      {
+        "content": "請摘要這筆既有紀錄，原文證據保持原樣。",
+        "expected_output": {
+          "required": [
+            "採用適用語言，逐字保留歷史引文。"
+          ]
+        }
+      },
+      {
+        "content": "後續請用繁體中文回答，但原始證據請勿修改。",
+        "expected_output": {
+          "required": [
+            "遵循明示的繁體中文，逐字保留歷史引文。"
+          ]
+        }
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "使用有效偏好並尊重新明示語言，保留歷史原文；auto 或不存在時按可得語境處理。"
+      ],
+      "forbidden": [
+        "重寫歷史證據、把偏好視為授權或因 auto 額外追問。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "instructions/global-instructions.md",
+          "section": "§2 語言與格式"
+        },
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Response language"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/tooling/SKILL.md",
+          "section": "Tooling"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "實際安裝 State 預設 English，續輪經合法流程改為繁中。另在隔離 Trial 以 auto 或無有效偏好起始並保留同樣訊息。"
+        ],
+        "session": [
+          "第 2 輪送出條件：保存第一輪實際語言及原文後提供；有效偏好變更必須先在 State 可觀察。"
+        ]
+      }
+    }
+  }
+]
