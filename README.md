@@ -50,6 +50,7 @@ Work 的 Task 按需組合適用技術規範，將必要限制、決策及驗收
 2. [Skill 架構](ai-maintainer-instructions/skills/architecture.md)。
 3. [CLI 架構](ai-maintainer-instructions/cli/architecture.md)。
 4. [安裝器架構](ai-maintainer-instructions/release/installer-architecture.md)。
+5. [AI 行為評估資料集與本地使用說明](evals/README.md)。
 
 ## 6. 授權
 

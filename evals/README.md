@@ -2,6 +2,8 @@
 
 `global/`、`skill/` 與 `work/` 依主要行為責任組織案例。每份問題集是 UTF-8 Pretty JSON 案例陣列，由 [JSON Schema Draft 2020-12](schema.json) 定義。評估按需在本地執行。
 
+評估判定、AWBS、版本比較、資料集維護及正式摘要依 [AI 行為評估架構](../ai-maintainer-instructions/evals/architecture.md)。
+
 ## 案例格式
 
 | 欄位 | 用途 |
