@@ -13,7 +13,7 @@ metadata:
 ## 1. 資源與責任
 
 1. Evals 評估真實 AI 的自主判斷、行為品質及產品契約遵循。Git 保存案例、共用 Schema、使用及維護文件，實測結果僅保存第 6 節所定的正式 Markdown 摘要。維護者按需在本地選擇真實 Host、模型、第三方工具、憑證及判定方法。API-only 執行僅能支持實際觀察到的行為，原生探索、安裝、CLI 與外部操作各需實證。
-2. 執行、轉換、用量統計及結果管理由本地工具提供。Evals 不引入 Runner、Evaluator、Adapter、API Client、Token Counter、Report Generator、Result Cache、結果 Schema、資料庫、GitHub Secrets、額外 CI 或 Gate。其資源屬維護用途，置於 Runtime、CLI、Installer 與 Release ZIP 之外。文件與案例須驗證，真實 AI 執行、重測與報告發布按需進行，無固定模型、Trial 數、最低分數、通過率或資源預算。
+2. 執行、轉換、用量統計及結果管理由本地工具提供。維護者可使用 [Promptfoo 離線指令](../../evals/tools/promptfoo/README.md) 轉換首輪輸入、驗證設定及匯出 Echo 結果。正式評估引擎、受測 Host 接線、評分與報告生成由本地操作者配置。Evals 不引入 API Client、Token Counter、Result Cache、結果 Schema、資料庫、GitHub Secrets、額外 CI 或 Gate。其資源屬維護用途，置於 Runtime、CLI、Installer 與 Release ZIP 之外。文件與案例須驗證，真實 AI 執行、重測與報告發布按需進行，無固定模型、Trial 數、最低分數、通過率或資源預算。
 3. Runtime Instructions 是行為權威。產品適用性與指令強度依 [Skill 架構](../skills/architecture.md)，資料與操作依 [CLI 公開契約](../cli/architecture.md#4-公開契約與資料流)。從 [Lean 規格](../formal-verification/architecture.md) 重用必要條件、禁止事項、合法例外及外部假設。優先從 Binary Host Simulation 的具名情境萃取 AI 自主判斷與觀察證據，從 Rust、Python、Native 與 Installed Host Smoke 測試僅萃取獨有 AI 責任。可在本地參考 Fixture 或 Helper，資料集無須依賴測試內部程式。
 4. 確定性資料矩陣與測試斷言由原有驗證層承接。各層信任邊界、必要證據及 Strict Evidence Gate 依 [CI 測試架構](../github/actions/testing-architecture.md) 與 [Lean 驗證責任](../formal-verification/architecture.md#8-驗證責任與測試承接)。適用來源的盤點、對應及取捨證據置於暫時任務文件，無須永久對照清冊。
 
