@@ -259,11 +259,11 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
       | --- | --- | --- |
       | `.work/records/` | Work CLI | 正式紀錄與歷史 |
       | `.work/preview/task/` | Work CLI | 保存、CAS 替換與清理 TASK 候選 |
-      | `.work/lock`、`.work/preview-generation`、`.work/write.tmp` | Work CLI | 內部鎖、Preview 世代與原子寫入 |
-      | `.work/preview/correction/`、`.work/log/` | Host | 修正候選與執行 Log，按需建立並確認在實體 `.work/` 內 |
+      | `.work/lock`、`.work/write.tmp` | Work CLI | 內部鎖與原子寫入 |
+      | `.work/log/` | Host | 執行 Log，按需建立並確認在實體 `.work/` 內 |
       | `.work/tmp/` | Host | 按需建立獨立暫存目錄，依實際結果清理或保留自身資料 |
 
-      Host 暫存的實體檢查、歸屬與生命週期見 [Work Root](../../skills/work/instructions/instructions.md#project-root)。
+      Correction 候選由 Host 優先保留於上下文，實體暫存沿用 `.work/tmp/`。候選保留與重審見 [Work Root 的正式紀錄規則](../../skills/work/instructions/instructions.md#formal-record-rules)，暫存的實體檢查、歸屬與清理見 [Project root](../../skills/work/instructions/instructions.md#project-root)。
 
    5. 查詢不存在的 `.work` 不初始化 Store，CLI 按有效寫入需求建立。發生非法路徑或讀取錯誤時，停止受影響的操作並回報實際診斷。Work 不探測專案外層舊資料。若需取用舊歷史，由使用者確認來源位置，搬移須另行授權，並離線隔離寫入、備份、驗證副本一致性後才可替換。
 2. **完整性與歷史**
@@ -319,8 +319,8 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 ### 4.5 規劃批准與按需正式資料查詢
 
-1. Host 規劃並產生完整 Candidate 的 Criteria；以 task-preview save 產生、驗證並保存候選與實際 Reviewed Dependencies，透過 task-preview get 審查保存內容及固定版本證據，明確批准確切 Digest，確認實際發布授權後再以 task-preview apply 發布。依 §3.1 可於審查後同次取得候選批准與明確發布／執行授權，但批准不等於授權，亦不能跳過相依/版本保護；執行仍須符合獨立授權及正式 TASK 前置條件。
-2. Host 決定語意影響與驗收；Work 檢查合法正式操作，整體 Preflight 後逐筆原子發布，部分失敗保留原 Preview，依正式狀態恢復。正式 TASK 不依賴 Preview。
+1. Host 審查保存的完整候選、Criteria 與固定版本證據，取得實際候選批准及獨立的發布授權。原樣重存、已知生命週期事件及部分發布後的批准使用規則見 [Task 規範](../../skills/work/instructions/task/instructions.md#requirement-discussion-and-task-planning)。
+2. Host 決定語意影響與驗收。Work 的內容摘要、CAS、Preflight 與逐筆發布及恢復邊界見 [CLI 架構 §5](../cli/architecture.md#5-交易與資料一致性)。正式 TASK 不依賴 Preview。
 3. Work Status 提供有界統計，Record List 回傳 ID，Get 可按正式版本擷取所需的根欄位，巢狀值完整回傳。Task Preview 依 ID 與 Digest 區分候選。Stored Fields 為正式權威，Derived Fields 按需計算，不持久化；all 僅 Stored，正式 Derived 只適用最新版本。Coverage 表示有效結構覆蓋，非驗收結果；有效驗收與最近正式結論分開。Preview 提供衝突及異動 Field Paths，實際 Before／Keep／resolution evidence 透過確切固定版本查詢。TASK 執行阻礙不等同正式完成判定；引用的前置成果實質修訂或失效時只重新確認受影響結論。新限制、Goal 與其他語意影響由 Host 審查，禁止未確認影響時逕行執行或完成。讀取及完整性失敗不得當作空結果；查詢不授予權限，也不決定下一步。
 
 ## 5. Tooling Skill

@@ -193,7 +193,7 @@ flowchart LR
 ### 5.2 原子發布
 
 1. 每次只原子發布一個新版本。
-2. Store 在 Project Root 的 `.work/` 管理正式紀錄、TASK Preview、`preview-generation`、`lock` 和 `write.tmp`。原子發布要求 `write.tmp` 與發布目標位於同一檔案系統。正常清理保留 `lock`。
+2. Store 在 Project Root 的 `.work/` 管理正式紀錄、TASK Preview、`lock` 和 `write.tmp`。原子發布要求 `write.tmp` 與發布目標位於同一檔案系統。正常清理保留 `lock`。
 
    Host 負責建立、驗證及清理 `.work/tmp/`。完整路徑與管理責任見 [Skill 架構 §4.2](../skills/architecture.md#42-正式資料邊界)。
 3. 保留版本、相依完整性與 Digest 驗證，禁止覆寫既有版本。
@@ -204,17 +204,16 @@ flowchart LR
 
 ### 5.3 Preview 批准
 
-1. TASK Preview Save／Review／Apply 以獨立 Preview ID 及含儲存序號的 SHA-256 Approval Digest，綁定整體 Canonical Candidate 與明確的實際 Reviewed Dependencies（含不存在及相關集合）。每次成功 Save 都產生新摘要，包含原樣重存。Store 在同一把鎖下分配持久序號並驗證預期摘要。清除 Preview 仍保留已分配序號。
-2. Record Digest 與 Approval Digest 語意分離；Correction 沿用獨立候選批准契約。
-3. Feature 在 Save 產生並驗證候選、實際 reviewed dependencies、相關集合及安全發布順序。
-4. 保存後由 Host 審查並取得確切 Digest 的獨立批准；Port 表達固定型別條件。
-5. Infrastructure 於同一短鎖重讀、核對候選、版本、集合、單筆發布與 Readback，不接管規劃／授權語意。
-6. 禁止過時批准與強制覆寫。
+1. TASK Preview 使用既有 `approval_digest()`。SHA-256 以獨立 Domain 與 Canonical Encoding 綁定 Preview ID、完整候選及實際 Reviewed Dependencies，包含預期不存在的紀錄與相關集合。相同 Canonical Content 得到相同摘要。正式 Record Digest 與 Correction 候選比較各有獨立契約。
+2. Feature 在 Save 產生並驗證候選、實際相依、相關集合及安全發布順序。Store 以各 Preview ID 做 Content CAS，`expected_digest: null` 表示預期不存在。
+3. FsStore 持有同一把 Root Lock 檢查實體路徑、讀取並驗證現有 Envelope、比對 CAS 及重驗相依。全部通過且內容相同時，直接回傳既有 Envelope，後續實際寫入才會清理合法遺留的 `write.tmp`。內容不同時原子發布並回讀。FsStore 與 MemoryStore 維持相同內容、相依及衝突語意。
+4. Content CAS 依當前內容判斷。同內容的併發重存可以成功，實質變更會使競爭寫入的舊摘要失效。摘要不追蹤中間寫入或刪除歷程。Host 的審查、批准與授權生命週期見 [Task 規範](../../skills/work/instructions/task/instructions.md)。
+5. Store 僅接受現行內容摘要。遇到不相容的 Preview 格式，回傳完整性錯誤並保留原檔。舊版計數器路徑在現行 Store 管理範圍之外。
 
 ### 5.4 多筆計畫與恢復
 
 1. 整體計畫須 Preflight，逐筆原子發布並維持合法依賴。
-2. 失敗停止，不回滾；以正式狀態與精確的 expected-before／approved-after 恢復。
+2. Infrastructure 對每筆發布與成功後清理，各自在短鎖內重新核對候選摘要、版本及相依集合後寫入或清理。失敗時停止，保留尚未清理的 Preview 及已發布歷史。恢復依正式狀態與精確的 Reviewed Before／Approved After，只發布尚未完成且仍相容的紀錄。
 3. 允許計畫內相依異動，不允許外部相關衝突。
 4. Preview 的安全儲存、替換及完成後清理均使用 CLI／CAS；不另存發布進度、Journal、持久化圖或 Cache。
 

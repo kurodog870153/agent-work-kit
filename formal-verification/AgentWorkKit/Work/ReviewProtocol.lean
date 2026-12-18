@@ -12,28 +12,34 @@ namespace AgentWorkKit.Work.ReviewProtocol
 -- review_exact_task_candidate, verify_interrupted_apply, reassess_material_changes.
 -- The task scenario exercises distinct approval, publication and execution
 -- decisions in independent_candidate_and_operation_authority.
--- Snapshot identity represents the exact canonical candidate AND reviewed
--- dependencies plus a fresh Save generation. Actual digest computation, user
--- attribution, lock/IO and semantic review remain external responsibilities.
--- PublishPoint is an OBSERVED event; it is never part of the approved content.
--- Session tracks the Save sequence of one candidate, not a global revision.
--- Root-wide durable allocation is specified by Planning.PreviewRegistry;
--- the dependency token denotes only the actual reviewed records/collections,
--- whose detailed matching contract is Planning.Dependencies.
-structure Snapshot where
-  generation : Nat
-  content : Planning.Review (List (Apply.Candidate Nat)) Nat
+-- Snapshot is the full current Preview identity (ID, canonical candidates
+-- and reviewed dependencies). Planning models the externally computed digest.
+-- Before submission the Host observes the current Preview and reconciles it
+-- with save; approval also requires a genuine user decision and authorization.
+-- The session records observed changes only: unseen change-and-restoration or
+-- identical recreation cannot be detected from current content.
+-- PublishPoint is an observed event and is outside the approved content.
+abbrev Snapshot := Planning.Review (List (Apply.Candidate Nat)) Nat
 
 structure Session where
-  generation : Nat
   saved : Option Snapshot
   reviewed : Option Snapshot
   approved : Option Snapshot
 
-def initial : Session := ⟨0, none, none, none⟩
+def initial : Session := ⟨none, none, none⟩
 
-def save (s : Session) (content : Planning.Review (List (Apply.Candidate Nat)) Nat) : Session :=
-  ⟨s.generation + 1, some ⟨s.generation + 1, content⟩, none, none⟩
+noncomputable def save (s : Session) (content : Snapshot) : Session := by
+  classical
+  exact if s.saved = some content then s else ⟨some content, none, none⟩
+
+inductive Invalidation
+  | canceled | deleted | completed | revoked
+
+-- The Host discards its review and approval upon observing these events.
+-- This transition does not delete a file or change formal records.
+def invalidate (s : Session) : Invalidation → Session
+  | .canceled | .deleted | .completed | .revoked =>
+    {s with reviewed := none, approved := none}
 
 def review (s : Session) : Session := {s with reviewed := s.saved}
 
@@ -49,8 +55,8 @@ noncomputable def approve (s : Session) (genuineUserDecision : Snapshot → Prop
 def maySubmit (s : Session) (currentDependencies : Nat)
     (genuineUserDecision : Snapshot → Prop) (authorized sourcesCurrent : Prop) : Prop :=
   ∃ snapshot, s.saved = some snapshot ∧ s.reviewed = some snapshot ∧
-    s.approved = some snapshot ∧ snapshot.generation = s.generation ∧
-    snapshot.content.dependencies = currentDependencies ∧
+    s.approved = some snapshot ∧
+    snapshot.dependencies = currentDependencies ∧
     genuineUserDecision snapshot ∧ authorized ∧ sourcesCurrent
 
 noncomputable def submit (s : Session) (currentDependencies : Nat)
@@ -64,15 +70,38 @@ noncomputable def submit (s : Session) (currentDependencies : Nat)
     | some snapshot =>
       if maySubmit s currentDependencies genuineUserDecision authorized sourcesCurrent then
         Apply.apply preflight permit cleanup store
-          (snapshot.content.candidate.map fun c => ⟨c, event c⟩)
+          (snapshot.candidate.map fun c => ⟨c, event c⟩)
       else ⟨.conflict, store, true⟩
 
-theorem saving_even_identical_content_requires_fresh_review_and_approval
-    (s : Session) (content : Planning.Review (List (Apply.Candidate Nat)) Nat)
+theorem identical_save_preserves_submission_gate (s : Session) (content : Snapshot)
+    (saved : s.saved = some content) (dependencies : Nat) (user : Snapshot → Prop)
+    (authorized sources : Prop) :
+    maySubmit (save s content) dependencies user authorized sources ↔
+      maySubmit s dependencies user authorized sources := by
+  simp [save, saved]
+
+theorem changed_save_requires_review_and_approval (s : Session) (content : Snapshot)
+    (changed : s.saved ≠ some content) (dependencies : Nat) (user : Snapshot → Prop)
+    (authorized sources : Prop) :
+    (save s content).reviewed = none ∧
+      ¬ maySubmit (save s content) dependencies user authorized sources := by
+  simp [save, changed, maySubmit]
+
+theorem known_invalidation_requires_fresh_approval_even_after_identical_save
+    (s : Session) (event : Invalidation) (content : Snapshot)
     (dependencies : Nat) (user : Snapshot → Prop) (authorized sources : Prop) :
-    (save s content).generation = s.generation + 1 ∧
-    ¬ maySubmit (save s content) dependencies user authorized sources := by
-  simp [save, maySubmit]
+    ¬ maySubmit (review (save (invalidate s event) content))
+      dependencies user authorized sources := by
+  by_cases saved : s.saved = some content <;>
+    cases event <;> simp [invalidate, save, saved, review, maySubmit]
+
+theorem observed_change_then_restoration_requires_fresh_approval
+    (s : Session) (old changed : Snapshot) (saved : s.saved = some old)
+    (different : old ≠ changed) (dependencies : Nat) (user : Snapshot → Prop)
+    (authorized sources : Prop) :
+    ¬ maySubmit (review (save (save s changed) old))
+      dependencies user authorized sources := by
+  simp [save, saved, different, Ne.symm different, review, maySubmit]
 
 theorem unreviewed_candidate_cannot_be_approved (s : Session)
     (user : Snapshot → Prop) (unreviewed : s.reviewed = none) : approve s user = s := by
@@ -88,7 +117,7 @@ theorem capability_or_candidate_approval_cannot_authorize_submission (s : Sessio
 
 theorem changed_reviewed_dependencies_require_reapproval (s : Session) (snapshot : Snapshot)
     (saved : s.saved = some snapshot) (dependencies : Nat) (user : Snapshot → Prop)
-    (authorized sources : Prop) (changed : snapshot.content.dependencies ≠ dependencies) :
+    (authorized sources : Prop) (changed : snapshot.dependencies ≠ dependencies) :
     ¬ maySubmit s dependencies user authorized sources := by
   simp [maySubmit, saved, changed]
 
@@ -99,11 +128,12 @@ theorem reviewed_candidate_uses_independent_reply_facts (s : Session)
     (approved authorized : Prop) :
     let candidate := review (save s content)
     let decision := fun snapshot : Snapshot =>
-      snapshot = ⟨s.generation + 1, content⟩ ∧ approved
+      snapshot = content ∧ approved
     maySubmit (approve candidate decision) content.dependencies decision authorized True ↔
       approved ∧ authorized := by
   classical
-  by_cases h : approved <;> simp [approve, review, save, maySubmit, h]
+  by_cases saved : s.saved = some content <;>
+    by_cases h : approved <;> simp [approve, review, save, maySubmit, saved, h]
 
 theorem rejected_submission_preserves_store_and_preview (s : Session) (dependencies : Nat)
     (user : Snapshot → Prop) (authorized sources : Prop) (preflight : Bool)
@@ -209,7 +239,7 @@ def domainGate (b : Boundary) (outside : Protocol.Milestone → Prop)
   | .saved => b.session.saved.isSome = true
   | .reviewed => ∃ snapshot, b.session.saved = some snapshot ∧ b.session.reviewed = some snapshot
   | .approved => ∃ snapshot, b.session.saved = some snapshot ∧ b.session.reviewed = some snapshot ∧
-      b.session.approved = some snapshot ∧ snapshot.generation = b.session.generation ∧
+      b.session.approved = some snapshot ∧
       b.userDecision snapshot
   | .published => maySubmit b.session b.currentDependencies b.userDecision
       b.authority.operationGranted b.sourcesCurrent ∧
@@ -283,6 +313,16 @@ theorem complete_save_review_approval_publication_is_reachable :
   simp [exampleApproved, approve, review, save, initial, exampleContent, maySubmit,
     submit, Apply.apply, Apply.publishAll, Apply.publish, Apply.classify,
     Apply.Candidate.reference, Records.write, Records.latest, Records.append, Records.read]
+
+theorem approved_candidate_survives_identical_save_but_not_known_completion :
+    maySubmit (save exampleApproved exampleContent) 4 (fun _ => True) True True ∧
+      ¬ maySubmit (review (save (invalidate exampleApproved .completed) exampleContent))
+        4 (fun _ => True) True True := by
+  have saved : exampleApproved.saved = some exampleContent := by
+    simp [exampleApproved, approve, review, save, initial]
+  exact ⟨(identical_save_preserves_submission_gate _ _ saved _ _ _ _).mpr
+    complete_save_review_approval_publication_is_reachable.1,
+    known_invalidation_requires_fresh_approval_even_after_identical_save _ _ _ _ _ _ _⟩
 
 theorem publication_after_interruption_is_not_confirmed_success :
     (submit exampleApproved 4 (fun _ => True) True True true (fun _ => true) (fun _ => true)

@@ -233,62 +233,103 @@ theorem changed_reviewed_collection_rejects {Key Scope Member : Type}
     ¬ dependenciesMatch reviewed version members :=
   fun matched => changed (matched.2 entry included)
 
--- work-infrastructure/store.rs (save_preview, reserve_preview_generation).
--- The counter is durable within the selected project's .work store.
--- Cleanup discards the current Preview but leaves the last allocation unchanged.
-structure PreviewSlot where
-  allocated : Nat
-  current : Option Nat
+-- Sources: CLI architecture §5 and work-infrastructure/store.rs
+-- (save_preview, approved_unlocked) and work-operations/src/digest.rs. Entries
+-- represent canonical payloads (candidate and reviewed dependencies). The
+-- digest function binds the ID and the payload; distinguishing different
+-- payloads by their digest is an external assumption, used explicitly below.
+-- Validation represents checks under the store lock. Hashing, lock and IO
+-- behavior remain external.
+abbrev PreviewRegistry (Content : Type) := String → Option Content
 
-def replacePreview (slot : PreviewSlot) (expected : Option Nat) : Option PreviewSlot :=
-  if slot.current = expected then some ⟨slot.allocated + 1, some (slot.allocated + 1)⟩
+def savePreview {Content : Type} [DecidableEq Content]
+    (registry : PreviewRegistry Content) (digest : String → Content → String)
+    (id : String) (expected : Option String) (content : Content) (validated : Bool) :
+    Option (PreviewRegistry Content) :=
+  if validated = true ∧ (registry id).map (digest id) = expected then
+    if registry id = some content then some registry
+    else some (fun other => if other = id then some content else registry other)
   else none
 
-theorem replacement_consumes_generation (slot : PreviewSlot) (old : Nat)
-    (current : slot.current = some old) (allocated : old ≤ slot.allocated) :
-    replacePreview ⟨slot.allocated + 1, some (slot.allocated + 1)⟩ (some old) = none ∧
-      replacePreview slot (some old) = some ⟨slot.allocated + 1, some (slot.allocated + 1)⟩ := by
-  have fresh : slot.allocated + 1 ≠ old :=
-    Nat.ne_of_gt (Nat.lt_succ_of_le allocated)
-  simp [replacePreview, current, fresh]
-
-structure PreviewRegistry where
-  allocated : Nat
-  current : String → Option Nat
-
-def savePreview (registry : PreviewRegistry) (id : String) (expected : Option Nat) :
-    Option PreviewRegistry :=
-  if registry.current id = expected then
-    some ⟨registry.allocated + 1, fun other =>
-      if other = id then some (registry.allocated + 1) else registry.current other⟩
+-- Models removal of a matching current entry (for example Apply cleanup).
+def removePreview {Content : Type} (registry : PreviewRegistry Content)
+    (digest : String → Content → String) (id expected : String) :
+    Option (PreviewRegistry Content) :=
+  if (registry id).map (digest id) = some expected then
+    some (fun other => if other = id then none else registry other)
   else none
 
-def removePreview (registry : PreviewRegistry) (id : String) (expected : Nat) :
-    Option PreviewRegistry :=
-  if registry.current id = some expected then
-    some { registry with current := fun other =>
-      if other = id then none else registry.current other }
-  else none
+theorem preview_save_succeeds_exactly_when_valid_and_expected_matches
+    {Content : Type} [DecidableEq Content] (registry : PreviewRegistry Content)
+    (digest : String → Content → String) (id : String) (expected : Option String)
+    (content : Content) (validated : Bool) :
+    (∃ next, savePreview registry digest id expected content validated = some next) ↔
+      validated = true ∧ (registry id).map (digest id) = expected := by
+  unfold savePreview
+  split
+  · split <;> simp_all
+  · simp_all
 
-theorem saving_preview_keeps_other_preview (registry next : PreviewRegistry) (id other : String)
-    (expected : Option Nat) (saved : savePreview registry id expected = some next)
-    (distinct : other ≠ id) : next.current other = registry.current other := by
+theorem saving_identical_preview_is_a_noop {Content : Type} [DecidableEq Content]
+    (registry : PreviewRegistry Content) (digest : String → Content → String)
+    (id : String) (content : Content) (current : registry id = some content) :
+    savePreview registry digest id (some (digest id content)) content true = some registry ∧
+      savePreview registry digest id (some (digest id content)) content false = none := by
+  simp [savePreview, current]
+
+theorem saving_preview_sets_only_its_entry {Content : Type} [DecidableEq Content]
+    (registry next : PreviewRegistry Content) (digest : String → Content → String)
+    (id : String) (expected : Option String) (content : Content) (validated : Bool)
+    (saved : savePreview registry digest id expected content validated = some next) :
+    next id = some content ∧ ∀ other ≠ id, next other = registry other := by
   unfold savePreview at saved
   split at saved
-  · cases saved
-    simp [distinct]
+  · split at saved
+    · cases saved
+      exact ⟨by assumption, fun _ _ => rfl⟩
+    · cases saved
+      exact ⟨by simp, fun other distinct => by simp [distinct]⟩
   · simp at saved
 
-theorem removed_preview_cannot_reuse_generation (registry cleared rebuilt : PreviewRegistry)
-    (id : String) (old : Nat) (current : registry.current id = some old)
-    (allocated : old ≤ registry.allocated) (removed : removePreview registry id old = some cleared)
-    (saved : savePreview cleared id none = some rebuilt) : rebuilt.current id ≠ some old := by
-  simp [removePreview, current] at removed
+theorem changed_content_rejects_previous_digest {Content : Type} [DecidableEq Content]
+    (registry : PreviewRegistry Content) (digest : String → Content → String)
+    (id : String) (old current replacement : Content) (present : registry id = some current)
+    (distinguishes : Function.Injective (digest id)) (changed : old ≠ current)
+    (validated : Bool) :
+    savePreview registry digest id (some (digest id old)) replacement validated = none := by
+  have different : digest id current ≠ digest id old :=
+    fun equal => changed (distinguishes equal).symm
+  simp [savePreview, present, different]
+
+theorem removed_preview_is_absent_and_can_be_rebuilt {Content : Type} [DecidableEq Content]
+    (registry cleared : PreviewRegistry Content) (digest : String → Content → String)
+    (id : String) (old content : Content) (present : registry id = some old)
+    (removed : removePreview registry digest id (digest id old) = some cleared) :
+    cleared id = none ∧ (∀ other ≠ id, cleared other = registry other) ∧
+      ∃ rebuilt, savePreview cleared digest id none content true = some rebuilt ∧
+        (rebuilt id).map (digest id) = some (digest id content) := by
+  simp [removePreview, present] at removed
   subst cleared
-  simp [savePreview] at saved
-  subst rebuilt
-  exact by
-    simp [Nat.ne_of_gt (Nat.lt_succ_of_le allocated)]
+  refine ⟨by simp, fun other distinct => by simp [distinct], ?_⟩
+  simp [savePreview]
+
+-- No historical identity is allocated. Identical recreation has the same
+-- digest, while a current nonempty entry rejects expected absence.
+theorem content_cas_admits_identical_recreation_and_rejects_wrong_expectations :
+    let digest := fun (id content : String) => id ++ content
+    let empty : PreviewRegistry String := fun _ => none
+    let first : PreviewRegistry String := fun id => if id = "a" then some "one" else none
+    savePreview empty digest "a" none "one" true = some first ∧
+      savePreview first digest "a" none "two" true = none ∧
+      savePreview first digest "a" (some "atwo") "two" true = none ∧
+      removePreview first digest "a" "atwo" = none ∧
+      removePreview first digest "a" "aone" =
+        some (fun id => if id = "a" then none else first id) ∧
+      savePreview (fun id => if id = "a" then none else first id) digest "a" none "one" true =
+        some first := by
+  simp [savePreview, removePreview]
+  funext other
+  by_cases same : other = "a" <;> simp [same]
 
 -- The order is a permutation of the pending writes. Every intermediate
 -- graph is checked after applying exactly one candidate.

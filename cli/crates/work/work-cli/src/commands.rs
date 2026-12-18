@@ -91,8 +91,8 @@ fn leaf(
             "Publish a Correction.",
         ),
         Some(TASK_PREVIEW_SAVE_SCHEMA) => (
-            "Provide Drafts and the exact previous digest or absence; review the saved canonical Preview before independent approval.",
-            "Save or replace a working Preview, not formal TASK history.",
+            "Provide Drafts and the current Preview content digest or expected absence; review changed canonical content before obtaining independent approval.",
+            "Save changed working Preview content or return the existing Preview for identical content after validation.",
         ),
         Some(TASK_PREVIEW_APPLY_SCHEMA) => (
             "Review the saved Preview and obtain approval for its exact digest; dependencies must still be compatible.",

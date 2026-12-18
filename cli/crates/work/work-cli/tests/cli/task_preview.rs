@@ -300,12 +300,6 @@ fn task_preview_lifecycle_returns_all_candidate_variants_without_changing_storag
     assert!(!path.exists());
     let data = Path::new(&root).join(".work");
     assert!(data.join("lock").is_file());
-    assert!(
-        fs::read_to_string(data.join("preview-generation"))
-            .unwrap()
-            .parse::<u64>()
-            .is_ok_and(|generation| generation > 0)
-    );
     assert!(!data.join("write.tmp").exists());
     assert_eq!(get_all::<TaskRecord>(&root, "task", "task-1")[0].version, 2);
     assert_eq!(get_all::<TaskRecord>(&root, "task", "kept")[0].version, 1);
