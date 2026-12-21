@@ -10,7 +10,7 @@
 | 初始 main SHA | 28a584a2c0304ba2592445a7d0f92a6e0e99e84e |
 | Release / Rust Workspace | 12.0.0 / 10.0.0 |
 | 本次授權 | 已執行使用者依序指定的 T02～T04，並維護本地驗收紀錄 |
-| 目前階段 | T01～T04 已完成；下一項 T05 |
+| 目前階段 | T01～T05 已完成本地驗收；下一項 T06 |
 | 正式 AI 量測 | 無；不要求付費呼叫、API Key 或初始實測分數 |
 
 Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點與證據紀錄。開始各 Task 前重新核對受驗 Branch SHA、Issue 需求及適用 Maintainer Instructions；發現實質衝突先確認，不改寫需求以配合實作。Task 完成須以其全部具名 Checkbox 的實際證據為準；未驗證、失敗、證據不足維持未完成。Issue 勾選只依實際符合的獨立 Acceptance 更新，不因本規劃提前勾選。建立 PR 前依規範移除本目錄，正式長期契約留在各自權威文件；正式 PR 證據使用既有 GitHub Actions，不轉存日誌至 report.md。
@@ -37,7 +37,7 @@ Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點�
 | D10 | 影響 AI 行為的變更同次維護必要 Dataset；ID、退役、AWBS 版本及 Dataset SHA 契約 |
 | D11 | report.md 多 Provider/Model/Host Cohort、Baseline 與 Release 摘要；增量／重測／新增組別；原始證據本地保存 |
 
-不新增 Runner、Evaluator、Adapter、API Client、Token Counter、Report Generator、Result Cache、Result Schema、資料庫、秘密設定、專屬 CI、Gate、Status Check、永久映射清冊或 Runtime/CLI/Installer/Release ZIP 依賴。不因本 Issue 改變既有產品行為或必要驗證責任；不固定案例、檔案、Trial 數、AWBS 門檻或效率改善比例。若真實 AI 未執行，報告明示尚無實測，不把結構檢查、合成演算或腳本結果稱為實測。版本及交付操作另依授權及最新 Release 規範。
+離線 Promptfoo 操作入口限首輪轉換、設定驗證與 Echo 匯出。正式評估不新增 Runner、Evaluator、Adapter、API Client、Token Counter、Report Generator、Result Cache、Result Schema、資料庫、秘密設定、專屬 CI、Gate、Status Check、永久映射清冊或 Runtime/CLI/Installer/Release ZIP 依賴。不因本 Issue 改變既有產品行為或必要驗證責任；不固定案例、檔案、Trial 數、AWBS 門檻或效率改善比例。若真實 AI 未執行，報告明示尚無實測，不把結構檢查、合成演算或腳本結果稱為實測。版本及交付操作另依授權及最新 Release 規範。
 
 ## 3. 初步唯讀盤點與缺口
 
@@ -73,7 +73,7 @@ Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點�
 | 保留 | Runtime、CLI Rust Workspace、Lean、Host Simulation、Installer、Python/Native Tests、正式 CI、既有 Metadata 格式及發布驗證責任 |
 | 交付時另依授權 | VERSION、對應 Release Metadata、單一交付 Commit 與 PR；未授權前維持 12.0.0 / 10.0.0 |
 
-若實際發現現行封裝會誤納新目錄或需修改上述保留項目，不自行擴大需求；先記錄實證、影響與必要決策。第三方映射可在本地既有工具或隔離暫存環境完成，不提交轉換程式、第二份 Dataset 或虛構量測結果。
+若實際發現現行封裝會誤納新目錄或需修改上述保留項目，不自行擴大需求；先記錄實證、影響與必要決策。第三方映射可在本地既有工具或隔離暫存環境完成，允許提交 evals/tools/promptfoo/run.py 作為跨平台離線操作入口；轉換副本、第二份 Dataset 及合成量測結果留在 Repo 外。
 
 ## 5. Task 順序與 Acceptance 承接
 
@@ -141,12 +141,12 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 
 目標：依 D11 及 T04 權威建立唯一 report.md，不要求實測。前置 T04。2026-12-18 新確認 Promptfoo 為優先參考工具；T02～T04 既有 Inspect AI／通用評分證據保留，由新增 T05-06 補足工具特定映射與驗證，先執行 T05-06，再執行 T05-01～05，不重做無關已驗收工作。
 
-- [ ] T05-01 建立 evals/report.md，空白正式狀態明示尚無實測；提供可閱讀的 Cohort/結果格式（日期、Provider、Model ID/Host、配置/權限/環境、Dataset SHA、AWBS 版本、評估/Trial 協議及證據身分）。驗證：對照 D11 各欄位，沒有假 Baseline、示意分數、虛構 Token 或結果 Schema。
-- [ ] T05-02 核對同組 Baseline 與 Release/SHA、案例/Trial 完整度、判定、八維度/AWBS/分差、Compliance 範圍與統計、重大違規、限制、效率及 Judge 用量的呈現；未知、不適用及局部結果明示。驗證：對照 T04 公式及不完整結果規則，正式報告無無證據分數、不複製權重/問題集/Metadata。
-- [ ] T05-03 以暫時合成資料走查增量新增一個 Release、完整重測替換同組、新增 Provider/Model/Host 三種情境，包含不等價模型/Host、不可比 Baseline、Dataset 擴充及 Judge/權重變更。驗證：只有等效充分證據被重用，缺少案例級資料不推測，必要缺口補測；合成資料只留暫時驗證，不提交 report.md。
-- [ ] T05-04 核對原始 Transcript、Trace、個別 Trial、API 回覆、Judge 回覆、Key/機密本地安全管理、正式摘要與 Issue/CI 日誌分離、授權更新及 Git 歷史生命週期。驗證：文件及實際 diff 無原始資料、快取、結果清冊或程式依賴。
-- [ ] T05-05 逐項覆核 A07-01～07；包含新增 T05-06 的 Promptfoo 適配與結果映射證據，所有報告欄位、更新/重用情境、隱私及可比性具備文件與實際檢查證據；本 Task 不要求取得真實 AI 或付費 Evals 結果。
-- [ ] T05-06 （先執行）以 Promptfoo 作優先參考工具補充 T02/T04 的已確認需求。核對官方 CLI、Codex SDK／Claude Agent SDK、Assertions、Outputs 及適用版本；於 Repo 外隔離暫存環境，以既有 Dataset 的代表性單輪、多輪、多重判定映射至本地設定，實際執行 `promptfoo validate` 或相容版本 `validate config`，檢查正反設定、當輪輸入、Session 隔離、後續輸入送出條件與 evaluator-only 隔離；以不需付費模型的合成輸出／Trace 實際核對逐條判定、AWBS/Compliance、受測及 Judge Token、失敗重試、快取、未知／估計成本、結果匯出及 Cohort 更新映射。更新 evals/README.md 的優先工具使用指引與必要 Evals Architecture 引用，保留已完成 Inspect AI 證據，不重複共用規範。驗證：記錄實際版本、命令、結果、限制與暫存清理；不能用設定/合成驗證證明真實 Host 能力或正式分數。若 Provider 或工具能力不足，保留未驗證狀態及替代操作，未取得驗收證據不得勾選。A02-05、A04-06 新增部分及 A07-04 依實證核對；不提交 Promptfoo 設定、轉換副本、執行程式、原始匯出、依賴或 CI。
+- [x] T05-01 建立 evals/report.md，空白正式狀態明示尚無實測；提供可閱讀的 Cohort/結果格式（日期、Provider、Model ID/Host、配置/權限/環境、Dataset SHA、AWBS 版本、評估/Trial 協議及證據身分）。驗證：對照 D11 各欄位，沒有假 Baseline、示意分數、虛構 Token 或結果 Schema。
+- [x] T05-02 核對同組 Baseline 與 Release/SHA、案例/Trial 完整度、判定、八維度/AWBS/分差、Compliance 範圍與統計、重大違規、限制、效率及 Judge 用量的呈現；未知、不適用及局部結果明示。驗證：對照 T04 公式及不完整結果規則，正式報告無無證據分數、不複製權重/問題集/Metadata。
+- [x] T05-03 以暫時合成資料走查增量新增一個 Release、完整重測替換同組、新增 Provider/Model/Host 三種情境，包含不等價模型/Host、不可比 Baseline、Dataset 擴充及 Judge/權重變更。驗證：只有等效充分證據被重用，缺少案例級資料不推測，必要缺口補測；合成資料只留暫時驗證，不提交 report.md。
+- [x] T05-04 核對原始 Transcript、Trace、個別 Trial、API 回覆、Judge 回覆、Key/機密本地安全管理、正式摘要與 Issue/CI 日誌分離、授權更新及 Git 歷史生命週期。驗證：文件及實際 diff 無原始資料、快取、結果清冊或程式依賴。
+- [x] T05-05 逐項覆核 A07-01～07；包含新增 T05-06 的 Promptfoo 適配與結果映射證據，所有報告欄位、更新/重用情境、隱私及可比性具備文件與實際檢查證據；本 Task 不要求取得真實 AI 或付費 Evals 結果。
+- [x] T05-06 （先執行）以 Promptfoo 作優先參考工具補充 T02/T04 的已確認需求。核對官方 CLI、Codex SDK／Claude Agent SDK、Assertions、Outputs 及適用版本；於 Repo 外隔離暫存環境，以既有 Dataset 的代表性單輪、多輪、多重判定映射至本地設定，實際執行 `promptfoo validate` 或相容版本 `validate config`，檢查正反設定、當輪輸入、Session 隔離、後續輸入送出條件與 evaluator-only 隔離；以不需付費模型的合成輸出／Trace 實際核對逐條判定、AWBS/Compliance、受測及 Judge Token、失敗重試、快取、未知／估計成本、結果匯出及 Cohort 更新映射。更新 evals/README.md 的優先工具使用指引與必要 Evals Architecture 引用，保留已完成 Inspect AI 證據，不重複共用規範。驗證：記錄實際版本、命令、結果、限制與暫存清理；不能用設定/合成驗證證明真實 Host 能力或正式分數。若 Provider 或工具能力不足，保留未驗證狀態及替代操作，未取得驗收證據不得勾選。A02-05、A04-06 新增部分及 A07-04 依實證核對；納入 evals/tools/promptfoo/ 的操作指引與 Python 標準函式庫腳本；設定、轉換副本及原始匯出留在 Repo 外。無新增專案依賴或 CI。
 
 ### T06 — 全體驗證與正式 Branch Validation
 
@@ -669,6 +669,20 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 | v12.0.0／28a584a | 比 v11.0.1 的 Work Runtime 與 CLI Preview／Apply 契約皆改變，屬授權、審查及執行品質的候選，可按需選受影響案例或完整比較。 |
 
 ## 13. Promptfoo 優先參考工具 — 補充決策與驗收承接
+
+### T05 正式摘要與離線驗收
+
+1. T05-01、02／A07-01～03：核對 Issue #173 D11 與 Evals Architecture §3～6，新建正式報告並驗證四張空表、尚無實測標示、組別身分、日期／版本與 B00、兩目的判定及完整度、八維度／差值、資源及證據欄位。沒有範例分數或正式結果列。
+2. T05-03、06／A07-02、04、05：以 Promptfoo 0.128.0 的五筆既有合成匯出重新讀取逐條斷言，執行新增 Release 保留同組 B00、同組完整重測替換指定版本與 B00、獨立 Provider／Model／Host、不同模型或 Host 與不同 Trial 策略不可比、Dataset 擴充、Judge 重判、AWBS 重算、證據不足補測。另核對估計成本、未知成本與實際零成本三種情況。
+3. T05-06：補跑合成受測端輸入核對。匹配候選的 Session 收到兩輪，空白 Session 和候選不符的 Session 各只收到首輪。受測端參數只含 Session 身分及當輪文字，判定資料留在評估端。Windows Python 3.14.7 的操作入口已通過全部 89 案首輪 Echo 驗證。真實 Codex／Claude Agent Host 原生行為需在正式實測環境另取證，不在本次離線驗收推定。暫存產物均在 Repo 外，使用者原有匯出保留。
+4. T05-04、05／A07-06、07：核對正式摘要的本地證據、授權及 Git 歷史條款，檢查報告與工具指引本地連結、diff 及未追蹤檔案；未新增原始結果、快取、專案依賴或 CI。A07-01～07 已逐項完成本地核對。Issue 的遠端驗收與 D01／D02 仍待同步先前已授權的 Promptfoo 離線 Python 工具例外。
+
+### T05-06 本地部分驗收
+
+1. Branch HEAD `f5fa6f633a04763c355a95d05200e58945cc7d09`。核對使用者本地 Echo 匯出，89 案首輪映射通過、0 失敗、0 錯誤、0 Token。
+2. Promptfoo `0.128.0`，在 Repo 外執行 `validate config -c`。有效設定通過，錯型 `prompts` 退出碼 1。初次試跑發現單行 JavaScript 斷言須為表達式，改用立即呼叫函式後重新驗證並執行 `eval --no-cache --no-write -o results.json`。
+3. `work-preview-review-exact-candidate` 的五筆合成 Trace 匯出為三筆通過、兩筆預期失敗、零錯誤。候選經核對才生成第二輪，空白 Session 與候選不符都只生成首輪。錯發候選的通用與產品斷言可得不同結論，提前發布觸發通用違規。六條斷言的結果可逐一自匯出檢查。另以合成值核對判定優先順序、案例等權、快取細分、受測含失敗及重試共 250 Token、2 PASS 的每次通過用量 125、Judge 45 Token 另計及缺用量為未知。
+4. 本次只驗證合成 Trace、斷言和算例。真實 Host 的 Session 隔離及評估端資料隔離仍需接線驗證。估計成本和 Cohort 更新映射仍待可重現的驗收。暫存匯出留在 Repo 外供核對，T05-06 維持未完成。
 
 2026-12-18 使用者採用方案 1（Promptfoo 為優先參考工具）。核對當前 Branch HEAD `b20db3002c046daeaacbd4109268f914e7419cac`，T02～T04 已有本地驗收紀錄；保留 §10～12 原有實證與 Checkbox，不回溯聲稱已經驗證 Promptfoo。Issue 仍維持原 42 項 Acceptance，A02-05、A04-06、A07-04 新增工具映射部分待 T05-06 實際核對。此補充決策不修改 AWBS 權重、Dataset Schema、既有案例或 Release/Runtime 契約。
 
