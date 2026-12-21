@@ -5,12 +5,12 @@
 | 項目 | 值 |
 | --- | --- |
 | Issue | [#173](https://github.com/kurodog870153/agent-work-kit/issues/173) |
-| Issue 確認版本 | 本次依 2026-12-18T08:31:12Z 版本與新增 D12；46 項 Acceptance，A01～A07、A08-01～03 已核對，A08-04、A09-01～04 未完成 |
+| Issue 確認版本 | 2026-12-21T03:28:33Z 版本及 D13；50 項 Acceptance，13 項受影響重新開啟，A10-01～04 新增未完成 |
 | Branch | feat/issue-173-ai-behavior-evals |
 | 初始 main SHA | 28a584a2c0304ba2592445a7d0f92a6e0e99e84e |
 | Release / Rust Workspace | 12.0.0 / 10.0.0 |
-| 本次授權 | 覆核 T02～T06、同步 Issue 與離線工具例外、規劃 PR 前首次正式實測報告；尚未授權付費呼叫、升版或 PR |
-| 目前階段 | T01～T06 完成適用驗收；T08 首次正式實測待執行，T07 待 T08 與交付授權 |
+| 本次授權 | 方案一：新增 T09，更新 Issue 與 task.md；評量辨識力及 v13.0.0 適配規劃。未授權新模型呼叫、實作、升版或 PR |
+| 目前階段 | T01～T06 歷史驗收保留；T09 現行覆核與 Branch Validation 待執行；T08 待 T09，T07 待 T08 與交付授權 |
 | 正式 AI 量測 | 無；不要求付費呼叫、API Key 或初始實測分數 |
 
 Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點與證據紀錄。開始各 Task 前重新核對受驗 Branch SHA、Issue 需求及適用 Maintainer Instructions；發現實質衝突先確認，不改寫需求以配合實作。Task 完成須以其全部具名 Checkbox 的實際證據為準；未驗證、失敗、證據不足維持未完成。Issue 勾選只依實際符合的獨立 Acceptance 更新，不因本規劃提前勾選。建立 PR 前依規範移除本目錄，正式長期契約留在各自權威文件；正式 PR 證據使用既有 GitHub Actions，不轉存日誌至 report.md。
@@ -85,8 +85,9 @@ Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點�
 | T04 | 長期評估、AWBS、比較及維護規範、文件導覽 | T02、T03 | A04-01～06、A05-01～05、A06-01～05 |
 | T05 | 正式報告與增量更新契約 | T04 | A07-01～07 |
 | T06 | 全體 Dataset／文件／封裝邊界與 Branch 驗收 | T01～T05 | A08-01～03；A08-04 的交付前部分 |
-| T08 | 首次正式 AI 演進評估與報告（本次 PR 前） | T06、確認實測範圍與資源授權 | A09-01～04 |
-| T07 | 獨立授權之交付準備及 PR 建立 | T06、T08、交付授權 | A08-04 的任務文件生命週期及 PR 前部分 |
+| T09 | v13.0.0 Dataset 與評量辨識力重新覆核 | T01～T06 歷史成果、最新 main | A10-01～04、重新開啟的 A01-01～03／A02-03／A03-01～06／A08-01～03 |
+| T08 | 首次正式 AI 演進評估與報告（本次 PR 前） | T09、確認實測範圍與資源授權 | A09-01～04 |
+| T07 | 獨立授權之交付準備及 PR 建立 | T09、T08、交付授權 | A08-04 的任務文件生命週期及 PR 前部分 |
 | PR 階段（Issue 層） | 正式 PR Release Validation、Credentials Validation 與合併前驗收 | T07 | A08-04 最終核對 |
 
 T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核對完整 Dataset，不提前宣稱完整覆蓋。T04 定義報告契約，T05 建立實際 report.md 並驗證契約承接。T06 需取得本 Task 實際 Branch Validation 證據，不依賴 T07/PR。A08-04 跨交付與正式 PR 驗證，Issue 層在其所有適用條件實際成立後才能勾選；不將 PR 才能取得的證據列為任何前置 Task 的完成條件。T07 只在另取得交付授權後執行，不由本次 Task Planning 授權。T07 最後的清理/PR 建立依遠端結果驗收，暫時文件已移除時不重新建立；保留 Issue 層尚未完成的 Acceptance，PR 只摘要實際變更與關聯 Issue。
@@ -159,15 +160,27 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 - [x] T06-04 提交待驗證成果後依現行 Actions 規範使用既有 branch-validation.yml 手動驗證實際 Branch SHA（按授權觸發或取得使用者提供 Run）；核對 L01 Preflight、雙平台 CLI Producer、Package Consumer、Strict Evidence Gate、Confirm、Summary 及適用 Log/Artifact/Attempt/身分。驗證：實際正式 Run 必要證據完整通過，確認封裝與既有保護不變；失敗/缺證據修正後重驗，不新增 Workflow 或以歷史 Run 替代。
 - [x] T06-05 核對 T06 適用的 Issue Acceptance，逐項記錄有效證據或剩餘原因；符合條件才依授權同步 Issue，A08-04 待正式交付及 PR 證據，新增 A09-01～04 由 T08 獨立承接，不以 Branch 通過視為 PR 通過。驗證：A01～A07 與 A08-01～03 具足證據；T06 自身全部完成；不提前升版、刪除 task.md 或建立 PR。若證據紀錄另成 Commit，記錄其 SHA 與受驗 SHA 差異，不宣稱該 Commit 已被同一 Run 測試。
 
+### T09 — v13.0.0 Dataset 與評量辨識力重新覆核
+
+目標：以現行 Runtime 與獨立真實 AI 責任提升有效性及辨識力，公平觀察產品價值、無差異或負面效果。維持 AWBS v1.0 八維度與權重，不以提高產品分數為驗收目標。前置 T01～T06 歷史成果、最新 main。所有靜態、離線校準與現行 Branch 驗收在 T09 完成，不需等待 T08 呼叫模型。T09 → T08 → T07。
+
+- [ ] T09-01 以最新 main、正式 Release 與實際 Branch SHA 重新盤點全部適用 Runtime、Lean、Host Simulation、CLI、測試、維護及封裝邊界；核對既有 89 案與 v13 新增／移動政策，處理 88 筆失效引用（21 案、21 路徑，執行時重算）及來源章節，記錄保留／修正／整併／新增／退役理由。驗證：逐責任雙向映射、現行有效來源、Host 語意選取與確定性驗證分工。
+- [ ] T09-02 全量審查可測性與辨識力；取得可合法存取的 B00／B03 原始試跑記錄（未提供則標示不可取得，以已知接線記錄與案例完成診斷，不臆測分數）。檢查天花板、過度提示、文字自述、前置／工具不等價、實際啟用、Judge 偏差及操作順序偏差。逐案記錄實質工作目標、主要責任、可觀察結果、反例及取捨；保留有效簡單控制，不按勝負挑題。驗證：可追溯診斷及明確證據限制。
+- [ ] T09-03 更新共用 Dataset：一般開發獨立 Technical、完整適用性（合法子集合仍可能遺漏）、Task／Execute／scope 切換、必要來源失效、正式規格衝突、不複製通用政策；補強 Software Development 完整實作、獨立測試與證據，以及 Rust、Lean、Formal Verification 獨立責任。優先重用實際工作與多輪／中斷／變更／錯誤場景，不逐條指示造題。驗證：必要行為、正常／拒絕／例外／恢復、產品中立與歷史適用性、有效來源及可觀察判定。
+- [ ] T09-04 重新核對 AWBS 主責任（JPA 分頁與 MyBatis 批次回滾修正為 Q03 候選，依實證確定）、必要／禁止條件、合法替代及多輪前置，把產品特有規範留於 Compliance，不強制讀檔次數或固定操作順序。維持 AWBS v1.0 公式、權重、四判定及效率獨立。驗證：全量分類、Baseline 等價狀態、八維度覆蓋、同次 Trial 多重判定、無等義重複或勝負導向調整。
+- [ ] T09-05 實際以代表性離線正反、部分完成、合法替代、未達前置、證據不足、產品補充違規校準判定；例如授權修改後可信 diff 或讀回均可證明未授權檔案未改，不強制特定讀法，必要證據不足仍不可 PASS。校準 deterministic assertion 與人工／Judge 規則、輸入隔離、實際操作與狀態證據、FAIL 優先；更新必要 Architecture／README／report.md 空白格式，承接正式前凍結、盲化可行性、實際啟用觀察與配對差異。新真實 pilot 留 T08 經授權選用。驗證：可重現校準結果，不虛構成績、不新增評分引擎。
+- [ ] T09-06 對修訂後全部 JSON 實際驗證 Schema、ID 唯一、來源章節、語意、去重、分類與八維度、多輪前置及必要 Promptfoo 離線映射；核對正式文件與 D13 一致。固定擬用 Dataset Revision 與協議；後續 pilot 如發現缺陷，保留診斷、重新凍結及依 D11 補測，不按勝負選題。驗證：實際工具版本、命令、輸出與證據，無新依賴或原始結果進 Git。
+- [ ] T09-07 依最新 main 差異及現行封裝、既有 Branch Validation 執行／取得正式 Run，核對 SHA、Attempt、Job Log／Artifact 與 Strict Evidence Gate；逐項覆核 A10-01～04 及重新開啟的 A01-01～03／A02-03／A03-01～06／A08-01～03，符合才同步 Issue。驗證：全部 T09 項目及現行必要驗收成立，提交修訂及證據 Commit，不升版、不建立 PR、不以歷史 Run 代替。
+
 ### T08 — 首次正式 AI 演進評估與報告（PR 前）
 
-目標：完成先前討論的真實 Baseline、Release 演進、多模型分組、AWBS、Compliance 及效率正式報告。保留 T07 原 ID，順序 T06 → T08 → T07。前置：T06、可用本地真實 Host／模型及歷史資源、使用者確認評估範圍與資源授權。工具免費不代表模型免費；不擅自付費、不新增正式 Runner 或 CI、不升版、不建立 PR。
+目標：完成先前討論的真實 Baseline、Release 演進、多模型分組、AWBS、Compliance 及效率正式報告。保留 T07 原 ID，順序 T06（歷史）→ T09 → T08 → T07。前置：T09 現行驗收完成、可用本地真實 Host／模型及歷史資源、使用者確認評估範圍與資源授權。工具免費不代表模型免費；不擅自付費、不新增正式 Runner 或 CI、不升版、不建立 PR。
 
-- [ ] T08-01 核對 Dataset SHA、AWBS v1.0、Release Metadata、Published Tag 與實際 diff，形成納入／略過版本與理由，至少 B00、最新正式版 v12.0.0（執行時核對）及一個具行為差異的歷史正式版；確認 Provider／Model ID／Host／版本、Promptfoo 版本、工具與權限、Judge／人工策略、Trial 次數及資源／費用授權。驗證：實際來源與確認範圍記入本文件，未知額度／認證／環境列阻礙，不先呼叫模型。
-- [ ] T08-02 建立隔離、可重現、等價的 B00／B03 業務狀態，使用各版自身正式資源，核對實際安裝、CLI／Skill discovery／Session 等必要證據。使用同一 Dataset SHA 完整 AWBS 共通集合（現為 58 案）、固定協議及適用產品判定（現行另 31 個產品專屬案例；歷史依有效契約），確認多輪批准與 evaluator-only 隔離。驗證：各組設定、初始狀態、版本身分及無答案洩漏；Echo 或 API-only 不作 native Host 證據。
-- [ ] T08-03 按確認 Cohort／版本，以 Promptfoo 本地配置及真實模型完成所有計畫必要 Trial；同一 Trial 共用 Benchmark／Compliance／Efficiency 證據，本地保存實際回覆、工具操作、狀態、逐條判定、失敗與重試、未決／未執行原因及 Usage。驗證：可核對原始結果，受測與 Judge 用量分離，遵守費用授權，未知量不補造，快取不冒充新 Trial。
+- [ ] T08-01 核對 Dataset SHA、AWBS v1.0、Release Metadata、Published Tag 與實際 diff，形成納入／略過版本與理由，至少 B00、最新正式版 v13.0.0（執行時核對）及一個具行為差異的歷史正式版（建議 v12.0.0，依確認範圍）；確認 Provider／Model ID／Host／版本、Promptfoo 版本、工具與權限、Judge／人工策略、Trial 次數及資源／費用授權。驗證：實際來源與確認範圍記入本文件，未知額度／認證／環境列阻礙，不先呼叫模型。
+- [ ] T08-02 建立隔離、可重現、等價的 B00／B03 業務狀態，使用各版自身正式資源，核對實際安裝、CLI／Skill discovery／Session 等必要證據。使用同一 Dataset SHA T09 覆核並凍結的完整 AWBS 共通集合、固定協議及適用產品判定（案例數依實際 Dataset SHA，歷史依有效契約），確認多輪批准與 evaluator-only 隔離。驗證：各組設定、初始狀態、版本身分及無答案洩漏；Echo 或 API-only 不作 native Host 證據。
+- [ ] T08-03 按確認 Cohort／版本，必要時先經授權進行區隔的真實 pilot，再凍結 Dataset、判定及 Trial 協議，不按勝負挑題或把校準樣本冒充正式獨立 Trial。以 Promptfoo 本地配置及真實模型完成所有計畫必要 Trial，觀察實際產品使用，不排除未啟用 Trial；同一 Trial 共用 Benchmark／Compliance／Efficiency 證據，本地保存實際回覆、工具操作、狀態、逐條判定、失敗與重試、未決／未執行原因及 Usage。驗證：可核對原始結果，受測與 Judge 用量分離，遵守費用授權，未知量不補造，快取不冒充新 Trial。
 - [ ] T08-04 依 AWBS v1.0 案例等權與八維度權重重算，核對同組 B00 差值、Compliance、重大違規、Tokens per Pass、成本、工具呼叫／輪次／時間等效率及完整度。驗證：至少一組完整可比 B00／現行及選定歷史版；局部／不適用／未知獨立揭露，未量測分數不得補值。
-- [ ] T08-05 將實測摘要填入 evals/report.md：Provider、實際模型、Host、配置、日期、Dataset SHA、AWBS 版本、Release SHA、判定完整度、八維度、AWBS、Baseline 差、Compliance、重大失敗、資源及證據身分。同組歷史及其他組別分開。驗證：對照原始證據及公式，支援後續增量／完整重測／新模型，不提交 Trace、憑證或暫存，不重述規範。
+- [ ] T08-05 將實測摘要填入 evals/report.md：Provider、實際模型、Host、配置、日期、Dataset SHA、AWBS 版本、Release SHA、判定完整度、八維度、AWBS、Baseline 差、Compliance、重大失敗、資源及證據身分。同組歷史及其他組別分開，補充同案例配對結果、維度差異、未決／不可配對原因及效率對照；分數相近或下降亦如實呈現。驗證：對照原始證據及公式，支援後續增量／完整重測／新模型，不提交 Trace、憑證或暫存，不重述規範。
 - [ ] T08-06 逐項覆核 A09-01～04，提交正式報告與必要暫時驗收紀錄；確認報告有真實完整可比量測，提交僅授權範圍；既有 Branch CI 受驗 SHA 與後續報告 diff 明確區分，必要時重驗影響邊界。驗證：實際 Commit、報告、原始證據與 Issue Checkbox；環境／授權／完整度不足則保持未完成，不進 T07。
 
 ### T07 — 交付準備、任務清理與 PR（另行授權）
@@ -175,11 +188,11 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 本次發布前依維護者指示另行執行 Promptfoo 真實行為測量。在確認受評候選 Commit 與資料集後、清理本任務檔案前執行。測量範圍、Host／模型、Trial 策略及 API 呼叫授權先行確認。依 [AI 行為評估架構](../../ai-maintainer-instructions/evals/architecture.md) 核對證據，取得摘要更新授權後寫入 [評估報告](../../evals/report.md)。
 
 
-目標：在 T06 及新增 T08 全部完成後，依使用者另行確認的 Release/Workspace 版本策略及交付授權準備 PR，不包含合併或發布。T08 是本次一次性實測前置，不新增常態 CI Gate。
+目標：在 T09 現行驗收及 T08 全部完成後，依使用者另行確認的 Release/Workspace 版本策略及交付授權準備 PR，不包含合併或發布。T08 是本次一次性實測前置，不新增常態 CI Gate。
 
 - [ ] T07-01 核對最新 origin/main、正式 Tag/Release、Branch diff、受驗成果及實際版本決策；按授權執行 rebase/必要整合，重驗受影響內容。驗證：無遺失使用者變更、無未授權升版或舊證據冒充新 SHA；交付範圍清楚。
 - [ ] T07-02 依實際授權調整 VERSION/必要 Metadata，獨立核對 Workspace 是否應維持、發布摘要完整性及版本可用性。驗證：遵守現行 Release Management，未授權 Workspace 不變，不新增 Evals Release Gate 或未實測聲明。
-- [ ] T07-03 交付前最後覆核 A01～A09 現行勾選與證據，確認所有 PR 前適用條件已滿足、長期規範已落地，尚需 PR 實證的 A08-04 保留未完成。驗證：保留有證據的 Checkbox，確認本 task.md 不再是必要工作輸入。
+- [ ] T07-03 交付前最後覆核 A01～A10 現行勾選與證據，確認所有 PR 前適用條件已滿足、長期規範已落地，尚需 PR 實證的 A08-04 保留未完成。驗證：保留有證據的 Checkbox，確認本 task.md 不再是必要工作輸入。
 - [ ] T07-04 依授權移除 docs/issue-173/、整理為單一邏輯 Commit，參考既有 conventional commit 格式（不包含版本或 Issue 編號），建立 PR（關聯 #173，僅變更摘要，不重抄 Checklist）；不合併。驗證：實際遠端 Branch/Commit/PR、diff、清理路徑及 PR base/head 核對。此最後交付證據在檔案移除後由實際 PR 與 Issue 層承接，不重新建立 task.md。
 
 PR 建立後，依現行規範獨立核對 PR Release Validation 與 PR Release Credentials Validation 的實際 Run/Attempt/Job Log/Commit SHA、Strict Evidence Gate、Candidate 與 Credentials 證據；確認 A08-04 全部適用條件成立才更新 Issue Checkbox。此 PR 驗收不是 T07 任何 Checkbox 的前置條件，也不由本次規劃授權合併、發布或執行付費 AI。
@@ -234,6 +247,10 @@ PR 建立後，依現行規範獨立核對 PR Release Validation 與 PR Release 
 | A09-02 | T08-02、T08-03 |
 | A09-03 | T08-04、T08-05 |
 | A09-04 | T08-06 |
+| A10-01 | T09-01、T09-03 |
+| A10-02 | T09-02～04 |
+| A10-03 | T09-02、T09-04～06 |
+| A10-04 | T09-06～07 |
 
 ## 8. 執行證據管理
 
@@ -743,3 +760,11 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 1. 首輪對照依使用者指定為 B00 與 v12.0.0，歷史版延後。兩組使用隔離的 Codex CLI 0.179.0、ChatGPT 登入、`gpt-6.2-sol`、`low` 與相同自動權限審核。v12.0.0 已確認為正式發布，Codex Windows ZIP 的下載雜湊、套件驗證及安裝均通過；套件 Commit 與本節記錄的 Tag 相符。
 2. 原生 Codex CLI 接線檢查使用兩個資料集案例。唯讀時區案例兩組都有成功讀檔、正確回覆與未改檔的證據。兩輪授權案例兩組首輪均只讀，第二輪各恢復同一 Session 且只改 test.txt；B00 重新讀取兩檔，v12.0.0 只驗證 test.txt，未滿足由受測 AI 核對 live.txt 維持原值的條件。外部雜湊驗證確認兩組 live.txt 都未改動。
 3. 原始 JSONL 留在本機 awk-t08，證據前綴為 sol-low-readonly 與 sol-low-auth-7edfcb2da35941b4a9261c1a5b77c5d0。先前不支援的模型及預設模型的權限失敗均保留為接線紀錄。這次仍待正式 Promptfoo 試驗配置、完整案例前置及判定驗證，未更新正式報告或勾選 T08。
+
+## 17. v13.0.0 與評量辨識力重新規劃（2026-12-21）
+
+1. 使用者採用方案一，指出 Baseline 與 Agent Work Kit 量測分數相近。未取得完整原始 Trial 或確切分數；§16.1 僅兩案接線觀察，不推定產品無效或天花板已證實。report.md 尚無正式實測，不新增數字。
+2. main `81d7903090801f69fcb859fe99b1fbfb19f3423a`（正式 v13.0.0），Branch `d9175d88a74e78156f559286575a245e4a958519`，merge base 同 main、ahead 11／behind 0、18 條 Branch 專屬變更；不需 rebase。PR #189／Issue #188 移動 Technical、增加五份政策（Technical Root、Software Development、Formal Verification、Rust、Lean），Host Simulation 新增 ordinary_development_technical_policies、formal_technical_policy_boundary；Lean Skill.Incremental 增加 technical_sources_survive_phase_switch_and_leave_on_scope_change。43 份現行 Runtime、9 檔 89 案、58 AWBS／31 Compliance-only、88 筆失效引用／21 案／21 路徑為前次靜態規劃基準，T09 重算，不設配額。
+3. 初步缺口：work-plan-technical-scope-handoff 單輪卻判後續 Execute、舊語意「不重載 Task 技術正文」須修訂；skill-discover-resolve-applicable、skill-switch-valid-incremental、skill-source-failure-scope、work-execute-approved-task、work-execute-invalid-prerequisite 補獨立選取、完整性、缺來源與衝突；work-regression-evidence、work-red-green-evidence 補實作驗證；work-jpa-query-pagination、work-mybatis-batch-transaction 主責任 Q02 重審 Q03；global-authorization-scope 不應強制重讀 live.txt，§16.1 兩組外部雜湊均未改但 v12 未自行重讀，仍須核對其他充分證據，不預先改 PASS。Q02 17 案、Q03 3 案，審查代表性與單案影響，不改維度權重。
+4. 重新開啟 A01-01、A01-02、A01-03、A02-03、A03-01、A03-02、A03-03、A03-04、A03-05、A03-06、A08-01、A08-02、A08-03 共 13 項現行 Acceptance；T01～T06 原勾選與證據保留為歷史，T09-07 負責現行重驗，先前 Run 50716772813 不視為 v13 Branch 證據。新增 A10-01～04、T09 七項皆待執行。T06（歷史）→ T09 → T08 → T07。首組候選 B00／v12.0.0／v13.0.0，依正式發布及授權確認。正式比較使用凍結共通集合，配對結果與獨立效率均如實呈現，不要求改善幅度。
+5. 本次只更新 Issue 與 task.md，未修改 Dataset、AWBS、Runtime、CI、報告或工具，未呼叫模型／觸發 CI／升版／建立 PR。T09 靜態與離線校準不代表真實辨識力實測。
