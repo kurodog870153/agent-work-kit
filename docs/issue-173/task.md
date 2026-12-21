@@ -160,6 +160,10 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 
 ### T07 — 交付準備、任務清理與 PR（另行授權）
 
+本次發布前依維護者指示另行執行 Promptfoo 真實行為測量。在確認受評候選 Commit 與資料集後、清理本任務檔案前執行。測量範圍、Host／模型、Trial 策略及 API 呼叫授權先行確認。依 [AI 行為評估架構](../../ai-maintainer-instructions/evals/architecture.md) 核對證據，取得摘要更新授權後寫入 [評估報告](../../evals/report.md)。
+
+- [ ] T07 測量檢查點：完成本次約定的發布前實測，核對受評 SHA、案例與 Trial 完整度、判定及限制。
+
 目標：在 T06 完成後，依使用者另行確認的 Release/Workspace 版本策略及交付授權準備 PR，不包含合併或發布。
 
 - [ ] T07-01 核對最新 origin/main、正式 Tag/Release、Branch diff、受驗成果及實際版本決策；按授權執行 rebase/必要整合，重驗受影響內容。驗證：無遺失使用者變更、無未授權升版或舊證據冒充新 SHA；交付範圍清楚。
