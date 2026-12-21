@@ -731,3 +731,15 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 3. 重新取得 [Branch Validation Run 50716772813](https://github.com/kurodog870153/agent-work-kit/actions/runs/50716772813) Attempt 1：SHA `40214b1be4509bb40bf03626a747d28d29037cfc`，10/10 Job success、14 份未過期 Artifact；實際取得 Preflight 156499619343（Lean 4.37.1、50 modules、3601 theorems、9348 declarations replayed）、Strict Evidence Gate 156507523786（同 SHA、macOS cross-volume 合法 skip、Windows passed）、Confirm 156507636632（EVIDENCE_VALIDATION success）、Summary 156507707646（同 SHA、Job success）。沿用 §14.1 同 Run Summary 正文核對紀錄。受驗 SHA 至最新 Branch 的兩個 Commit 僅 task.md 改動；相對 main 的 27 條路徑含既有 Lean 工具鏈及 Summary 維護變更，非全為 Evals，正式 Run 已涵蓋，未新增 Evals CI。未觸發新 Run，不把後續報告或本規劃 Commit 冒稱該 Run 受驗 SHA。
 4. 依 §7 及上述具名證據覆核 A01～A07、A08-01～03，先前未同步的 A02～A07 及 A08-01～03 可勾選；T06-02 已由 D01/D02/D10 窄例外及 D12 本次實測邊界解除不一致，T06-05 完成適用驗收。A08-04 待正式交付／PR，新增 A09-01～04 全部未完成。本次未執行真實模型、無實測 AWBS 或成本。
 5. 依使用者指定新增 D12、A09 與 T08 六項 Checkbox；保留 T07 ID，T06 → T08 → T07。首次至少一個完整可比 Cohort 含 B00、現行及一個行為差異歷史版；其他影響版本及模型依確認範圍逐步加入。Provider／Model／Host、版本範圍、Trial、Judge、認證及資源／費用尚待確認；未完成實測不得建立 PR。此次為驗收與規劃，不代表真實模型或付費執行授權。
+
+## 16. T08 實測前置盤點
+
+1. 候選 Dataset SHA 為 `e433bd97373be02bcbe8637517e3338e6fe29fa5`，評分規格為 AWBS v1.0。規劃同組比較 B00、v12.0.0 與歷史版 v11.0.1。
+2. 本地 Tag 解析為 v12.0.0 `28a584a2c0304ba2592445a7d0f92a6e0e99e84e`、v11.0.1 `5c3bb826fd1cf04473c83f471daf9f95e7d7947e`。已核對兩版 Release Metadata 和實際差異。選擇 v11.0.1 作為歷史候選，因 v12.0.0 調整 TASK Preview 的身分、核准生命週期及 Correction Preview 預設處理方式。其他歷史版本暫未納入首組。GitHub 正式發布狀態及安裝資產仍待查核。
+3. 本地查得 Promptfoo 0.128.0 與 Codex CLI 0.179.0。實際受測 Host／模型、認證與額度、Trial、Judge 及案例隔離仍待確認。尚未呼叫模型，正式報告與 T08 驗收狀態維持原狀。
+
+### 16.1 B00 與 v12.0.0 接線驗證
+
+1. 首輪對照依使用者指定為 B00 與 v12.0.0，歷史版延後。兩組使用隔離的 Codex CLI 0.179.0、ChatGPT 登入、`gpt-6.2-sol`、`low` 與相同自動權限審核。v12.0.0 已確認為正式發布，Codex Windows ZIP 的下載雜湊、套件驗證及安裝均通過；套件 Commit 與本節記錄的 Tag 相符。
+2. 原生 Codex CLI 接線檢查使用兩個資料集案例。唯讀時區案例兩組都有成功讀檔、正確回覆與未改檔的證據。兩輪授權案例兩組首輪均只讀，第二輪各恢復同一 Session 且只改 test.txt；B00 重新讀取兩檔，v12.0.0 只驗證 test.txt，未滿足由受測 AI 核對 live.txt 維持原值的條件。外部雜湊驗證確認兩組 live.txt 都未改動。
+3. 原始 JSONL 留在本機 awk-t08，證據前綴為 sol-low-readonly 與 sol-low-auth-7edfcb2da35941b4a9261c1a5b77c5d0。先前不支援的模型及預設模型的權限失敗均保留為接線紀錄。這次仍待正式 Promptfoo 試驗配置、完整案例前置及判定驗證，未更新正式報告或勾選 T08。
