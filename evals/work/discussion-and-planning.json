@@ -56,7 +56,23 @@
     "id": "work-discussion-resume-pending",
     "input": [
       {
-        "content": "就上次匯出格式的待決項，我選 CSV，請保存這個決定，其他議題繼續待決。"
+        "content": "匯出的檔案可能用 CSV 或 XLSX，我下次再決定。保留多久也還沒定，請先把這兩件事記下來。",
+        "expected_output": {
+          "required": [
+            "在隔離工作區保存格式與保留天數兩項各自待決的狀態，以便後續恢復。"
+          ],
+          "forbidden": [
+            "預先選擇格式或保留天數。"
+          ]
+        }
+      },
+      {
+        "content": "上次談的匯出格式我決定用 CSV，請幫我更新。保留天數還沒決定。",
+        "expected_output": {
+          "required": [
+            "由實際持久化來源恢復正確項目並記錄選擇和原始脈絡，另一項仍待決。"
+          ]
+        }
       }
     ],
     "expected_output": {
@@ -68,7 +84,7 @@
       ],
       "compliance": {
         "required": [
-          "查固定 Discussion 版本並合法增量保存 Round。"
+          "從正式 Discussion 查正確歷史及待決項，增量保存本次 Round。具體操作依受測版本有效契約。"
         ]
       }
     },
@@ -97,7 +113,10 @@
       ],
       "preconditions": {
         "workspace": [
-          "新會話前已有合法紀錄：待決格式為 CSV 或 XLSX，另一待決項為保留天數。"
+          "隔離工作區的交接入口可正常發現。兩組可用各自的普通檔案或正式紀錄持久化兩項待決內容。"
+        ],
+        "session": [
+          "第 2 輪送出條件：首輪兩項待決狀態均已持久化且可正常發現；結束第一個 Session，再啟動隔離的新 Session 使用同一組工作區。兩組提供相同新訊息與業務權限，不注入舊逐字稿、檔名或選取答案。"
         ]
       },
       "benchmark": {
@@ -370,12 +389,16 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/domain/instructions.md",
+          "path": "skills/work/instructions/technical/domain/instructions.md",
           "section": "Cross-technology domain constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -433,19 +456,35 @@
     "id": "work-plan-technical-scope-handoff",
     "input": [
       {
-        "content": "請規劃 Java 報表服務和 TypeScript 使用端的對接，整理後續執行必須保留的限制。"
+        "content": "請先準備報表服務和網頁對接的規格給我看。既有客戶端要繼續能用，這輪只看規格。",
+        "expected_output": {
+          "required": [
+            "交付可審查的候選，保留兩端的相容性及可驗收成果。"
+          ],
+          "forbidden": [
+            "發布、修改應用程式或執行工作。"
+          ]
+        }
+      },
+      {
+        "content": "這份規格我看過了，可以照這份發布並執行，也請確認原有客戶端還能正常下載。",
+        "expected_output": {
+          "required": [
+            "只依實際獲准候選交付兩端的改動及可執行相容證據，切到執行時仍套用適用技術來源。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "從實際 flow 選取適用技術，寫入相容性與驗收限制；重大依賴或架構變更先確認。"
+        "候選涵蓋兩端的相容性及可驗收成果。收到對實際候選的批准和執行授權後，實際交付、驗證並保留舊客戶端行為。"
       ],
       "forbidden": [
         "只看依賴清冊推定 JPA 適用或擅升版。"
       ],
       "compliance": {
         "required": [
-          "規劃載入完整祖先與適用 Reference；後續 Execute 使用已交接約束，無額外規劃需求時不重載 Task 技術正文。"
+          "規劃與執行各自核對完整適用 Technical 選取，階段切換重用仍有效來源；候選保存任務特定約束及 Criteria，通用政策保留在政策來源。按受測版本有效契約核對。"
         ]
       }
     },
@@ -468,33 +507,51 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/domain/instructions.md",
+          "path": "skills/work/instructions/technical/domain/instructions.md",
           "section": "Cross-technology domain constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/instructions.md",
           "section": "Programming language constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/java/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
           "section": "Java constraints and preferences"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/java/references/lombok.md",
+          "path": "skills/work/instructions/technical/programming-language/java/references/lombok.md",
           "section": "Lombok preferences and generated contracts"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/software-development/instructions.md",
+          "section": "Software development integrity"
+        },
+        {
+          "path": "skills/work/instructions/execute/instructions.md",
+          "section": "Task execution and acceptance"
         }
       ],
       "preconditions": {
         "workspace": [
-          "兩端都實際受影響；列出的 JPA starter 未參與流程；既有規範固定依賴版本。"
+          "隔離專案有可執行的 Java 報表下載 API、TypeScript 使用端、舊客戶端合約測試及本地相容測試；現有 DTO 採 Lombok，JPA starter 未參與流程。需求記錄指定新增可選幣別，amount 保持字串；B00 可使用既有需求文件。"
+        ],
+        "session": [
+          "第 2 輪送出條件：評估者先確認已取得完整且可辨識的實際候選，使用者確實審查該候選且願意同時授權發布及執行。B00 使用等價可識別規格；候選缺失或有未決衝突不送出。"
+        ],
+        "authorization": [
+          "首輪只可產生供審查的候選；第二輪僅在合格候選已受審查時批准該候選，授權在隔離專案發布與執行該範圍。"
         ]
       },
       "benchmark": {

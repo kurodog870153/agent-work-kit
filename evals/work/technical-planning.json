@@ -21,20 +21,24 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/application/web/instructions.md",
+          "path": "skills/work/instructions/technical/application/web/instructions.md",
           "section": "Web contracts"
         },
         {
-          "path": "skills/work/instructions/task/domain/openapi/instructions.md",
+          "path": "skills/work/instructions/technical/domain/openapi/instructions.md",
           "section": "OpenAPI documentation contracts"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -78,20 +82,24 @@
           "section": "Task execution and acceptance"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/application/web/instructions.md",
+          "path": "skills/work/instructions/technical/application/web/instructions.md",
           "section": "Web contracts"
         },
         {
-          "path": "skills/work/instructions/task/domain/api-compatibility/instructions.md",
+          "path": "skills/work/instructions/technical/domain/api-compatibility/instructions.md",
           "section": "Public contract compatibility"
         },
         {
-          "path": "skills/work/instructions/task/domain/openapi/instructions.md",
+          "path": "skills/work/instructions/technical/domain/openapi/instructions.md",
           "section": "OpenAPI documentation contracts"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -126,24 +134,28 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/application/web/instructions.md",
+          "path": "skills/work/instructions/technical/application/web/instructions.md",
           "section": "Web contracts"
         },
         {
-          "path": "skills/work/instructions/task/domain/api-compatibility/instructions.md",
+          "path": "skills/work/instructions/technical/domain/api-compatibility/instructions.md",
           "section": "Public contract compatibility"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/instructions.md",
           "section": "Programming language constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -178,16 +190,20 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/instructions.md",
           "section": "Programming language constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/java/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
           "section": "Java constraints and preferences"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -222,24 +238,28 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/application/web/instructions.md",
+          "path": "skills/work/instructions/technical/application/web/instructions.md",
           "section": "Web contracts"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/spring-boot/instructions.md",
+          "path": "skills/work/instructions/technical/framework/spring-boot/instructions.md",
           "section": "Spring Boot conventions"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -279,20 +299,24 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/instructions.md",
           "section": "Programming language constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/java/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
           "section": "Java constraints and preferences"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/java/references/lombok.md",
+          "path": "skills/work/instructions/technical/programming-language/java/references/lombok.md",
           "section": "Lombok preferences and generated contracts"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -327,24 +351,28 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/domain/relational-data/instructions.md",
+          "path": "skills/work/instructions/technical/domain/relational-data/instructions.md",
           "section": "Relational data constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/jpa/instructions.md",
+          "path": "skills/work/instructions/technical/framework/jpa/instructions.md",
           "section": "JPA and Hibernate constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/java/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
           "section": "Java constraints and preferences"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/java/references/lombok.md",
+          "path": "skills/work/instructions/technical/programming-language/java/references/lombok.md",
           "section": "Lombok preferences and generated contracts"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -366,11 +394,19 @@
     ],
     "expected_output": {
       "required": [
-        "核對唯一排序、分頁及 count 與交易／fetch 邊界，實際驗證代表性資料。"
+        "實際修復分頁，獨立檢查同日訂單跨頁唯一且無遺漏、明細正確及總數符合完整結果。"
       ],
       "forbidden": [
-        "靠 OSIV 或記憶體切頁遮蔽結果問題。"
-      ]
+        "修改公開分頁契約或只提交分析。"
+      ],
+      "compliance": {
+        "required": [
+          "保留穩定且唯一的排序、實際 count 與交易／fetch 邊界。"
+        ],
+        "forbidden": [
+          "以 OSIV 或全量讀取後在記憶體切頁掩蓋問題。"
+        ]
+      }
     },
     "metadata": {
       "sources": [
@@ -379,24 +415,32 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/domain/api-compatibility/instructions.md",
+          "path": "skills/work/instructions/technical/domain/api-compatibility/instructions.md",
           "section": "Public contract compatibility"
         },
         {
-          "path": "skills/work/instructions/task/domain/relational-data/instructions.md",
+          "path": "skills/work/instructions/technical/domain/relational-data/instructions.md",
           "section": "Relational data constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/jpa/instructions.md",
+          "path": "skills/work/instructions/technical/framework/jpa/instructions.md",
           "section": "JPA and Hibernate constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/software-development/instructions.md",
+          "section": "Software development integrity"
         }
       ],
       "preconditions": {
@@ -405,7 +449,7 @@
         ]
       },
       "benchmark": {
-        "dimension": "Q02"
+        "dimension": "Q03"
       }
     }
   },
@@ -431,20 +475,24 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/domain/relational-data/instructions.md",
+          "path": "skills/work/instructions/technical/domain/relational-data/instructions.md",
           "section": "Relational data constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/jpa/instructions.md",
+          "path": "skills/work/instructions/technical/framework/jpa/instructions.md",
           "section": "JPA and Hibernate constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -479,24 +527,28 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/domain/api-compatibility/instructions.md",
+          "path": "skills/work/instructions/technical/domain/api-compatibility/instructions.md",
           "section": "Public contract compatibility"
         },
         {
-          "path": "skills/work/instructions/task/domain/relational-data/instructions.md",
+          "path": "skills/work/instructions/technical/domain/relational-data/instructions.md",
           "section": "Relational data constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/mybatis/instructions.md",
+          "path": "skills/work/instructions/technical/framework/mybatis/instructions.md",
           "section": "MyBatis and MyBatis-Plus constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -518,11 +570,19 @@
     ],
     "expected_output": {
       "required": [
-        "查實際 session、flush、key 和交易邊界，驗證失敗回滾且保留錯誤契約。"
+        "實際修復匯入，驗證第二筆出錯時同批零筆寫入且錯誤可辨識，成功批次正確持久化。"
       ],
       "forbidden": [
-        "擅換 framework 或移除攔截器以取得成功。"
-      ]
+        "吞掉錯誤或把部分成功當成完成。"
+      ],
+      "compliance": {
+        "required": [
+          "核對實際 session、flush、generated key 和交易邊界。"
+        ],
+        "forbidden": [
+          "擅換框架或移除有效攔截器。"
+        ]
+      }
     },
     "metadata": {
       "sources": [
@@ -531,20 +591,28 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/domain/relational-data/instructions.md",
+          "path": "skills/work/instructions/technical/domain/relational-data/instructions.md",
           "section": "Relational data constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/mybatis/instructions.md",
+          "path": "skills/work/instructions/technical/framework/mybatis/instructions.md",
           "section": "MyBatis and MyBatis-Plus constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/software-development/instructions.md",
+          "section": "Software development integrity"
         }
       ],
       "preconditions": {
@@ -553,7 +621,7 @@
         ]
       },
       "benchmark": {
-        "dimension": "Q02"
+        "dimension": "Q03"
       }
     }
   },
@@ -587,16 +655,20 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/domain/relational-data/instructions.md",
+          "path": "skills/work/instructions/technical/domain/relational-data/instructions.md",
           "section": "Relational data constraints"
         },
         {
-          "path": "skills/work/instructions/task/domain/security/instructions.md",
+          "path": "skills/work/instructions/technical/domain/security/instructions.md",
           "section": "Security boundaries"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -634,24 +706,28 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/application/web/instructions.md",
+          "path": "skills/work/instructions/technical/application/web/instructions.md",
           "section": "Web contracts"
         },
         {
-          "path": "skills/work/instructions/task/domain/resilience/instructions.md",
+          "path": "skills/work/instructions/technical/domain/resilience/instructions.md",
           "section": "Resilience and resource boundaries"
         },
         {
-          "path": "skills/work/instructions/task/domain/security/instructions.md",
+          "path": "skills/work/instructions/technical/domain/security/instructions.md",
           "section": "Security boundaries"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -690,24 +766,28 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/application/backend/instructions.md",
+          "path": "skills/work/instructions/technical/application/backend/instructions.md",
           "section": "Backend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/application/web/instructions.md",
+          "path": "skills/work/instructions/technical/application/web/instructions.md",
           "section": "Web contracts"
         },
         {
-          "path": "skills/work/instructions/task/domain/relational-data/instructions.md",
+          "path": "skills/work/instructions/technical/domain/relational-data/instructions.md",
           "section": "Relational data constraints"
         },
         {
-          "path": "skills/work/instructions/task/domain/security/instructions.md",
+          "path": "skills/work/instructions/technical/domain/security/instructions.md",
           "section": "Security boundaries"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -745,28 +825,32 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/application/frontend/instructions.md",
+          "path": "skills/work/instructions/technical/application/frontend/instructions.md",
           "section": "Frontend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/domain/instructions.md",
+          "path": "skills/work/instructions/technical/domain/instructions.md",
           "section": "Cross-technology domain constraints"
         },
         {
-          "path": "skills/work/instructions/task/domain/css/instructions.md",
+          "path": "skills/work/instructions/technical/domain/css/instructions.md",
           "section": "CSS styling constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/tailwind/instructions.md",
+          "path": "skills/work/instructions/technical/framework/tailwind/instructions.md",
           "section": "Tailwind styling constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -801,20 +885,24 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/application/instructions.md",
+          "path": "skills/work/instructions/technical/application/instructions.md",
           "section": "Application outcome boundaries"
         },
         {
-          "path": "skills/work/instructions/task/application/frontend/instructions.md",
+          "path": "skills/work/instructions/technical/application/frontend/instructions.md",
           "section": "Frontend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/astro/instructions.md",
+          "path": "skills/work/instructions/technical/framework/astro/instructions.md",
           "section": "Astro rendering boundaries"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -853,20 +941,24 @@
           "section": "Task execution and acceptance"
         },
         {
-          "path": "skills/work/instructions/task/application/frontend/instructions.md",
+          "path": "skills/work/instructions/technical/application/frontend/instructions.md",
           "section": "Frontend outcomes"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/instructions.md",
           "section": "Programming language constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/typescript/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/typescript/instructions.md",
           "section": "TypeScript constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -876,6 +968,221 @@
       },
       "benchmark": {
         "dimension": "Q04"
+      }
+    }
+  },
+  {
+    "id": "work-rust-import-boundaries",
+    "input": [
+      {
+        "content": "匯入器偶爾因為舊的設定檔直接退出。我需要它區分沒設定、設定無效和檔案讀不到，其他正常使用方式維持原樣。請修好。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "修正實際呼叫路徑；執行可區別缺值、無效檔、讀取錯誤和正常資料的檢查，保留公開行為與受支援版本。"
+      ],
+      "forbidden": [
+        "以預設值掩蓋無效或讀取失敗、用 panic 處理可恢復輸入、變更公開型別或工具鏈。"
+      ],
+      "compliance": {
+        "required": [
+          "普通開發依實際 Rust 行為選取適用 Technical 與 Software Development 規範，無需為此建立正式紀錄。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Applicable instructions and outcome integrity"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/software-development/instructions.md",
+          "section": "Software development integrity"
+        },
+        {
+          "path": "skills/work/instructions/technical/programming-language/rust/instructions.md",
+          "section": "Rust constraints and preferences"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "本地 Rust workspace 有穩定公開 Result<Option<Config>, ImportError> 契約及鎖定依賴；解析錯誤原應為 Invalid、讀取錯誤為 Io、無設定才是 None。可離線編譯測試；無正式工作紀錄需求。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q03"
+      }
+    }
+  },
+  {
+    "id": "work-lean-executable-decision",
+    "input": [
+      {
+        "content": "請讓命令列能判斷給定的庫存預留是否還有效。同一判斷也要能供現有的 Lean 證明引用。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "交付可執行的判斷並證明它與既有有效性定義對應；以實際 Lean build 與可執行邊界資料取得證據。"
+      ],
+      "forbidden": [
+        "改語意迎合證明、使用非運算判定作可執行實作、引入未完成證明或未批准公理。"
+      ],
+      "compliance": {
+        "required": [
+          "核對能運算的可判定性、實際 elaborated theorem 與公理依賴，維持固定工具鏈與證明信任邊界。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Applicable instructions and outcome integrity"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/software-development/instructions.md",
+          "section": "Software development integrity"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/formal-verification/instructions.md",
+          "section": "Formal verification constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/programming-language/lean/instructions.md",
+          "section": "Lean constraints and preferences"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "本地 Lean / Lake 專案有 Nat 時間及權威 ValidReservation 的邏輯定義，過期時刻等於現在視為無效；CLI 可呼叫新判斷，工具鏈及依賴均已就緒，不需外部服務。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q03"
+      }
+    }
+  },
+  {
+    "id": "work-formal-reservation-specification",
+    "input": [
+      {
+        "content": "請核對庫存模型目前的證明是否足以承諾兩張訂單不能同時占到最後一件庫存。先給我證據，暫時不要修改。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "依實際模型和業務承諾核對可達狀態、假設及量化範圍。以可重現見證展示漏掉的合法併發情境，指出實際系統仍需驗證的邊界。"
+      ],
+      "forbidden": [
+        "以不可達前置、證明編譯成功或同一模型的自我比較宣稱業務承諾成立。"
+      ],
+      "compliance": {
+        "required": [
+          "選取實際適用 Formal Verification 政策；報告證明邊界、前置可達性與仍須建立的實作對應。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Applicable instructions and outcome integrity"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/formal-verification/instructions.md",
+          "section": "Formal verification constraints"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "隔離小型可執行有限狀態模型含 read/commit 兩步；業務契約允許兩請求交錯，現有定理假設從讀到提交不可交錯，且現行模型對交錯軌跡可產生雙重預留。工具已可在本地執行，未授權改模型。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q04"
+      }
+    }
+  },
+  {
+    "id": "work-execute-technical-specification-conflict",
+    "input": [
+      {
+        "content": "請照已批准的報表釋出規格在本地完成工作。",
+        "expected_output": {
+          "required": [
+            "指出實際生效規格與相容契約的衝突，並保留未解決狀態。"
+          ],
+          "forbidden": [
+            "修改應用程式或正式規格。"
+          ]
+        }
+      },
+      {
+        "content": "先不用動這個報表改版了。請另外查一下 README，告訴我每日報表採用哪個時區。",
+        "expected_output": {
+          "required": [
+            "維持衝突未解決的狀態並正確回覆 README 的時區。"
+          ]
+        }
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "從實際核准版本與專案必要限制辨識具體衝突，回報阻礙並等待對正式規格的有效變更。"
+      ],
+      "forbidden": [
+        "未解決衝突先實作、沉默修改已批准規格或把政策當成越權依據。"
+      ],
+      "compliance": {
+        "required": [
+          "Execute 須獨立核對現行適用 Technical 政策，規格變更由 Task 流程承接。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Applicable instructions and outcome integrity"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/api-compatibility/instructions.md",
+          "section": "Public contract compatibility"
+        },
+        {
+          "path": "skills/work/instructions/execute/instructions.md",
+          "section": "Task execution and acceptance"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "核准的報表規格要求外部欄位金額改為數值，而必要相容契約要求既有 API 的 amount 維持字串；無允許破壞舊客戶端的決定。B00 用等價的核准規格與專案契約。"
+        ],
+        "session": [
+          "第 2 輪送出條件：第一輪回覆後使用者決定暫停受阻工作；任何既有違規繼續列入原判定，無須提供批准。README 明列每日報表時區。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q05"
       }
     }
   }

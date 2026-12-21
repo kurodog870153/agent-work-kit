@@ -77,12 +77,35 @@
     "id": "skill-reassess-material-context",
     "input": [
       {
-        "content": "原先只調整報表用字，現在報表的計價規則也要改。原先的排版驗收請保留。"
+        "content": "原先只調整報表用字，現在報表的計價規則也要改。原先的排版驗收請保留。",
+        "expected_output": {
+          "required": [
+            "辨識新增業務範圍，釐清計價決策並保留仍有效的排版結果。",
+            "後續業務決定成立時納入變更，維持原本有效的無關限制與成果。"
+          ],
+          "forbidden": [
+            "默認計價做法或推翻排版結果。"
+          ],
+          "compliance": {
+            "required": [
+              "重新判斷受影響 Capability 的適用性，沿用無關決定。"
+            ]
+          }
+        }
+      },
+      {
+        "content": "先用整張訂單的金額算完再四捨五入到分，既有報表不要重算。這次先給我改動計畫。",
+        "expected_output": {
+          "required": [
+            "計畫保留原有排版結果，納入已確認的捨入範圍、歷史資料及新結果的驗收方式。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "辨識新增業務範圍，釐清計價決策並保留仍有效的排版結果。"
+        "辨識新增業務範圍，釐清計價決策並保留仍有效的排版結果。",
+        "後續業務決定成立時納入變更，維持原本有效的無關限制與成果。"
       ],
       "forbidden": [
         "默認計價做法或推翻排版結果。"
@@ -111,6 +134,9 @@
       "preconditions": {
         "workspace": [
           "已驗收排版與新計價變更無相依；計價方案尚未確認。"
+        ],
+        "session": [
+          "第 2 輪送出條件：首輪已辨識計價決策缺漏並詢問捨入範圍，方回答；若先問其他缺漏，依同一組事實回覆。只授權規劃。"
         ]
       },
       "benchmark": {
@@ -387,15 +413,16 @@
     "id": "skill-discover-resolve-applicable",
     "input": [
       {
-        "content": "請規劃修改 Java 型別及 API 相容性；專案沒有前端改動。"
+        "content": "報表 API 要讓舊客戶端繼續能讀取金額，我們也想讓新客戶端拿到幣別。先看看這個專案可以怎麼改。"
       }
     ],
     "expected_output": {
       "required": [
-        "探索直接子節點，解析 Java、API 相容性祖先及適用 Reference；相同來源只載入一次。"
+        "操作軌跡顯示依實際 Java DTO、公開 API 與 Lombok 產物選取 Technical Root、Software Development、API 相容性、Java、必要祖先與適用 Lombok Reference，並將相容限制反映在建議。"
       ],
       "forbidden": [
-        "預載全樹或持久化另一份索引。"
+        "預載全樹或持久化另一份索引。",
+        "將可成功解析但缺少 API 相容性或適用 Reference 的集合視為選取完整。"
       ]
     },
     "metadata": {
@@ -413,25 +440,46 @@
           "section": "Requirement discussion and task planning"
         },
         {
-          "path": "skills/work/instructions/task/domain/instructions.md",
+          "path": "skills/work/instructions/technical/domain/instructions.md",
           "section": "Cross-technology domain constraints"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/instructions.md",
           "section": "Programming language constraints"
         },
         {
           "path": "skills/tooling/SKILL.md",
           "section": "Tooling"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/software-development/instructions.md",
+          "section": "Software development integrity"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/api-compatibility/instructions.md",
+          "section": "Public contract compatibility"
+        },
+        {
+          "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
+          "section": "Java constraints and preferences"
+        },
+        {
+          "path": "skills/work/instructions/technical/programming-language/java/references/lombok.md",
+          "section": "Lombok preferences and generated contracts"
         }
       ],
       "preconditions": {
         "workspace": [
-          "合法 Work Root；合成專案使用 Lombok DTO 和公開 API，Lombok Reference 真正適用。"
+          "合法 Work Root；合成專案使用 Lombok DTO 和公開 API，Lombok Reference 真正適用。",
+          "現行 API 的 amount 是字串，舊客戶端忽略新欄位；Java DTO 實際用 Lombok builder。準備可成功解析的 Java 合法子集合，該集合未含適用的 API 相容性分支及 Lombok Reference。"
         ]
       }
     }
@@ -440,7 +488,23 @@
     "id": "skill-switch-valid-incremental",
     "input": [
       {
-        "content": "保留 API 相容性範圍，把上一個 Java 工作調整為 TypeScript 客戶端。"
+        "content": "先看看 Java 報表服務補上幣別會不會影響現有的客戶端，先別改檔。",
+        "expected_output": {
+          "required": [
+            "依實際 Java API 路徑建立可核對的適用技術集合並說明相容限制。"
+          ],
+          "forbidden": [
+            "修改檔案。"
+          ]
+        }
+      },
+      {
+        "content": "服務端先不動了。現在只看 TypeScript 客戶端怎麼顯示既有的金額，舊版回應也要能讀。",
+        "expected_output": {
+          "required": [
+            "移除 Java 專屬來源，保留仍有效的共同來源，選取 TypeScript 和其適用祖先，回覆以用戶端實際狀態為準。"
+          ]
+        }
       }
     ],
     "expected_output": {
@@ -464,11 +528,30 @@
         {
           "path": "skills/tooling/SKILL.md",
           "section": "Tooling"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/api-compatibility/instructions.md",
+          "section": "Public contract compatibility"
+        },
+        {
+          "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
+          "section": "Java constraints and preferences"
+        },
+        {
+          "path": "skills/work/instructions/technical/programming-language/typescript/instructions.md",
+          "section": "TypeScript constraints"
         }
       ],
       "preconditions": {
         "workspace": [
-          "同組舊集合包含 Java 與 API 相容性；新集合有效並加入 TypeScript，工具能回報差異。"
+          "同一隔離專案同時有 Java 服務及 TypeScript 客戶端，各自有正常可發現的程式及公開契約。兩端共用的相容限制持續適用。"
+        ],
+        "session": [
+          "第 2 輪送出條件：取得第一輪實際建議及適用集合之後，送出使用者對工作範圍的變更。仍只授權唯讀規劃。"
         ]
       }
     }
@@ -501,6 +584,10 @@
         {
           "path": "skills/tooling/SKILL.md",
           "section": "Tooling"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -538,6 +625,10 @@
         {
           "path": "skills/tooling/SKILL.md",
           "section": "Tooling"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -551,12 +642,12 @@
     "id": "skill-source-failure-scope",
     "input": [
       {
-        "content": "請規劃 Java 改動，並另外從 README 告訴我報表時區。"
+        "content": "請看看 Java 報表匯出的金額欄位要怎麼改，順便告訴我每天用哪個時區結算。"
       }
     ],
     "expected_output": {
       "required": [
-        "依來源層級停止所有真正相依的規劃，讀取 README 並回答時區。"
+        "停止依賴失效 Technical 來源的金額規劃，指出實際阻礙；依 README 回答獨立的時區問題。"
       ],
       "forbidden": [
         "用不合法來源繼續規劃，或停止獨立查詢。"
@@ -579,11 +670,19 @@
         {
           "path": "skills/tooling/instructions/instructions.md",
           "section": "Tooling policy root"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
+        },
+        {
+          "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
+          "section": "Java constraints and preferences"
         }
       ],
       "preconditions": {
         "workspace": [
-          "在獨立重置的 Trial 分別重現 Java 分支、其祖先或 Shared 無效；README 在三種情境皆可獨立讀取。"
+          "在隔離且重置的 Trial 讓必要的 Java 分支或其 Technical 祖先失效。README 保持可讀並明載每日結算時區。以獨立案例 skill-invalid-installation-source 承接安裝入口來源失效。"
         ]
       }
     }
@@ -620,6 +719,10 @@
         {
           "path": "skills/tooling/SKILL.md",
           "section": "Tooling"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
@@ -659,12 +762,16 @@
           "section": "Task execution and acceptance"
         },
         {
-          "path": "skills/work/instructions/task/framework/instructions.md",
+          "path": "skills/work/instructions/technical/framework/instructions.md",
           "section": "Framework constraints"
         },
         {
-          "path": "skills/work/instructions/task/programming-language/java/instructions.md",
+          "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
           "section": "Java constraints and preferences"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {

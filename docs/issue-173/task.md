@@ -9,8 +9,8 @@
 | Branch | feat/issue-173-ai-behavior-evals |
 | 初始 main SHA | 28a584a2c0304ba2592445a7d0f92a6e0e99e84e |
 | Release / Rust Workspace | 12.0.0 / 10.0.0 |
-| 本次授權 | 方案一：新增 T09，更新 Issue 與 task.md；評量辨識力及 v13.0.0 適配規劃。未授權新模型呼叫、實作、升版或 PR |
-| 目前階段 | T01～T06 歷史驗收保留；T09 現行覆核與 Branch Validation 待執行；T08 待 T09，T07 待 T08 與交付授權 |
+| 本次授權 | 已由使用者指示執行 T09，含 Dataset、文件、離線驗證與既有 Branch Validation。T08 新模型呼叫、升版與 PR 另依授權 |
+| 目前階段 | T01～T06 歷史驗收保留；T09 已修訂 Dataset 並執行部分本地覆核，現行驗收待補；T08 待 T09，T07 待 T08 與交付授權 |
 | 正式 AI 量測 | 無；不要求付費呼叫、API Key 或初始實測分數 |
 
 Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點與證據紀錄。開始各 Task 前重新核對受驗 Branch SHA、Issue 需求及適用 Maintainer Instructions；發現實質衝突先確認，不改寫需求以配合實作。Task 完成須以其全部具名 Checkbox 的實際證據為準；未驗證、失敗、證據不足維持未完成。Issue 勾選只依實際符合的獨立 Acceptance 更新，不因本規劃提前勾選。建立 PR 前依規範移除本目錄，正式長期契約留在各自權威文件；正式 PR 證據使用既有 GitHub Actions，不轉存日誌至 report.md。
@@ -775,3 +775,12 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 2. D13 與 A10-02～04、T09-02～06、T08-02～04 已整合補充要求。一般使用者／開發者只提供自然業務需求、必要資訊、限制及授權；解法、產品特定工作流程、評量條件不提前提示。可用 L0～L4 引導程度作暫時人工審查概念，不新增 Schema 欄位或固定分布。既有 input 陣列與逐輪／整體 expected_output 不變；同一情境仍一個主要 AWBS 維度，重用證據、避免重複加權。低引導不等於刻意模糊或降低判定標準。
 3. 真實多輪依實際回覆、狀態、必要條件及授權推進，兩組資訊與授權等價、允許不同合法路徑及輪數；已合法完成不強行延續。真正跨 Session 必須新 Session；工具呼叫或文字模擬不算。效率按完整情境累計。T09 離線驗證設計，T08 才在實際授權下量測原生行為；不增加正式 Runner、模擬器或 CI。
 4. 本次僅規劃更新 Issue 與 task.md，不執行 T09，不改正式 Dataset、Schema、AWBS 權重、報告或工具，不新增或勾選驗收 ID，保留已開啟的 13 項及 A10。未呼叫模型、未升版、未建立 PR。受規劃更新前 Branch `2f96b84604ba10e8331c984d73ba79fe0fd57132`。
+
+## 19. T09 執行證據與待驗收
+
+1. 起點 `b415ad1049dad47115aae748263ad768b368c135`。GitHub main 查得 `81d7903090801f69fcb859fe99b1fbfb19f3423a`，與 v13.0.0 本地 Tag 同一 Commit。GitHub 發布項目為正式 Release。起點相對 main 為 ahead 13／behind 0。核對 Issue 目前 D13、50 項 Acceptance 及重開項，保留歷史紀錄。
+2. T09-01／03。由 v12→v13 實際 Git 差異重算，原有 89 案中 21 案的 88 筆來源引用對應 21 條搬移路徑。全數修正。現行 43 份 Runtime Markdown 皆有至少一處案例引用，418 筆來源可定位至章節或具名條文。這是來源結構證據，逐責任覆蓋仍須完成現行全量複核。
+3. v13 變更對照。Host Simulation 的 `independent_technical_selection_and_switch` 承接來源、Reference 與集合差集；`ordinary_development_technical_policies` 與 `formal_technical_policy_boundary` 承接實際 CLI 邊界。Lean `technical_sources_survive_phase_switch_and_leave_on_scope_change` 承接重用與移除條件。獨立 Host 判斷由 `skill-discover-resolve-applicable`、`skill-switch-valid-incremental`、`skill-source-failure-scope`、`work-plan-technical-scope-handoff` 及 `work-execute-technical-specification-conflict` 分別觀察漏選、切換、來源失效、正式規格與執行及衝突。普通 Rust 開發、Lean 可執行判定與 Formal Verification 的假設／可達性分三案觀察。Software Development 由上述實作案例、回歸、分頁及批次案例共同承接。CLI 成功解析只證明提交集合的有效性；完整選取、落實技術限制及可觀察交付由 Host 負責。
+4. T09-02／04。原始 B00／v12.0.0 JSONL 未在現有工作環境找到。依 §16.1 接線證據，只能確認兩組的唯讀及授權走線、受測驗證操作有差異，以及外部雜湊確認 live.txt 未變更。調整授權案例，允許可信 diff、讀回或等效狀態證據，保留真實證據要求。整體分數、天花板、配置偏差、Judge 偏差及實際啟用率未知。分頁、批次改歸 Q03，因主要交付是可執行成果；產品限定的操作約束置於 Compliance。保留時區唯讀控制、合法拒絕及復原身分等獨立案例。跨 Session 恢復由待決需求與中斷案例承接；階段切換、計價決定、衝突及驗收變更由既有案例多輪化或新責任承接。
+5. T09-05／06 本地部分。Python 3.15.3 暫存核對工具 `PYTHONDONTWRITEBYTECODE=1 python3 /tmp/awk-t09-verify.py` 依現行 Schema 使用的關鍵字核對資料，並檢查空陣列、缺少根欄位及非法維度反例。9 檔含 93 個唯一 ID、107 個不重複使用者輸入，79 案單輪、14 案雙輪。八維度案例數 4／15／7／10／9／5／7／5，31 案僅 Compliance，31 案同時有通用及產品補充判定。Schema 與 AWBS v1.0 權重未變。合成核對可信 diff／讀回、只驗一檔、越權後恢復、未獲候選、試驗未開始及產品補充違規，並核對合成輸入投影與有條件續輪。正式文件已補自然輸入、原生跨 Session、完整情境效率、凍結與配對摘要。Python 結構核對屬本地替代證據，標準 Draft 2020-12 驗證器及 Promptfoo 真實設定／Echo 尚待補跑。現有 Promptfoo 入口回報未安裝，npm 查詢失敗 `ENOTFOUND`。合成結果沒有模型評分。
+6. T09-07 本地部分。既有 `python3 -m unittest discover -s .github/scripts/tests/release -p 'test_release_package*.py'` 通過 8 項。檔案差異集中於評估與任務文件；保留歷史 Run 50716772813 供追溯。現行提交仍待相符 SHA 的正式 Run、Attempt、Strict Evidence Gate、Job Log／Artifact 與 Issue 驗收。全量逐案診斷、語意去重、代表性 Promptfoo 離線映射、正式試驗協議凍結及所有尚未成立的 Acceptance 保持未完成。T08 未開始。
