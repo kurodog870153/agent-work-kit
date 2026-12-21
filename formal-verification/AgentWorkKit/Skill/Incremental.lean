@@ -200,4 +200,27 @@ theorem replacement_is_reachable :
       [⟨1, .skill "work", .instruction ["execute"]⟩],
       [⟨1, .skill "work", .instruction ["task"]⟩], false⟩ := by decide
 
+-- The Host supplies the same applicable technical selection in both phases.
+-- Scope change is separate from phase change; source validity still governs reuse.
+theorem technical_sources_survive_phase_switch_and_leave_on_scope_change :
+    let active : Request :=
+      ⟨[⟨"work", [["task"], ["technical", "programming-language", "java"]],
+        [⟨["technical", "programming-language", "java"], "lombok.md"⟩]⟩], []⟩
+    let next : Request :=
+      ⟨[⟨"work", [["execute"], ["technical", "programming-language", "java"]],
+        [⟨["technical", "programming-language", "java"], "lombok.md"⟩]⟩], []⟩
+    let ordinary : Request := ⟨[⟨"work", [["execute"]], []⟩], []⟩
+    let technical : List Source :=
+      [⟨1, .skill "work", .instruction ["technical"]⟩,
+       ⟨1, .skill "work", .instruction ["technical", "programming-language"]⟩,
+       ⟨1, .skill "work", .instruction ["technical", "programming-language", "java"]⟩,
+       ⟨1, .skill "work", .reference ["technical", "programming-language", "java"] "lombok.md"⟩]
+    switch witnessEnvironment active next =
+      some ⟨[⟨1, .shared, .bootstrap⟩, ⟨1, .skill "work", .instruction []⟩] ++ technical,
+        [⟨1, .skill "work", .instruction ["execute"]⟩],
+        [⟨1, .skill "work", .instruction ["task"]⟩], false⟩ ∧
+    switch witnessEnvironment next ordinary =
+      some ⟨[⟨1, .shared, .bootstrap⟩, ⟨1, .skill "work", .instruction []⟩,
+        ⟨1, .skill "work", .instruction ["execute"]⟩], [], technical, false⟩ := by decide
+
 end AgentWorkKit.Skill.Incremental

@@ -71,12 +71,37 @@ def capability_boundary_scenarios(work, skill, skills_dir, root, evidence):
     sw = len(skill.calls)
     task_source = "skill(work):instructions/task/instructions.md"
     execute_source = "skill(work):instructions/execute/instructions.md"
-    check(resolve("work") == {shared, work_root}, "ordinary work needs only Work Root and Shared")
+    check(resolve("work") == {shared, work_root}, "nontechnical ordinary work needs only Work Root and Shared")
     check(resolve("work", ["task"]) == {shared, work_root, task_source},
           "Task must inherit Work Root")
     check(resolve("work", ["execute"]) == {shared, work_root, execute_source},
           "Execute must inherit Work Root without Task")
     ordinary_file_changes(work, root, evidence, skill.calls[sw:])
+
+    # The Host's scripted facts establish software development; no formal-record value
+    # and no Global activation do not excuse applicable technical policies.
+    sw, ww = len(skill.calls), len(work.calls)
+    project = root.with_name("ordinary-rust")
+    project.mkdir()
+    source = project / "lib.rs"
+    original = b"pub fn value() -> u32 { 1 }\n"
+    source.write_bytes(original)
+    loaded = resolve("work", ["technical/domain/software-development", "technical/programming-language/rust"])
+    check(loaded == {shared, work_root,
+                     "skill(work):instructions/technical/instructions.md",
+                     "skill(work):instructions/technical/domain/instructions.md",
+                     "skill(work):instructions/technical/domain/software-development/instructions.md",
+                     "skill(work):instructions/technical/programming-language/instructions.md",
+                     "skill(work):instructions/technical/programming-language/rust/instructions.md"},
+          "ordinary development omitted applicable policies or selected a formal phase")
+    check(not work.calls[ww:] and not data_root(project).exists() and source.read_bytes() == original,
+          "policy selection created formal state or changed the source")
+    scenario_evidence(evidence, "ordinary_development_technical_policies", [
+        "Ordinary Rust maintenance is applicable; no formal-record value and Global not loaded.",
+        "Select Software Development and Rust without a separate capability confirmation.",
+        "No write authorization in this selection step; preserve source and formal state.",
+    ], skill.calls[sw:], ["Exact required technical sources in this scripted context",
+                          "No formal Work call, store or source mutation"])
     mixed_capability_reply(work, root, evidence)
 
     # activate_skills_independently: no native discovery information means no other Skill source loading.
@@ -147,7 +172,7 @@ def ordinary_file_changes(work, root, evidence, source_calls):
         "Clear label changes with no formal record value, in single-file and multi-file projects.",
         "Without write permission, retain original contents. With explicit permission, edit and verify contents.",
     ], source_calls, ["Both file counts verified before and after authorization", "No Work calls or store",
-                      "Root-only Work and independent Task and Execute selections inherit the same Work Root"])
+                      "Nontechnical Root-only Work and independent Task and Execute selections inherit the same Work Root"])
 
 
 def mixed_capability_reply(work, root, evidence):

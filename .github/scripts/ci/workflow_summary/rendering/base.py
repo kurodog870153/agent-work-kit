@@ -1,5 +1,5 @@
 from .evidence import evidence_section
-from .markdown import HOSTS, heading, join, matrix, results
+from .markdown import HOSTS, heading, join, literal, matrix, results
 
 
 def hosts(platforms, names):
@@ -19,7 +19,8 @@ def base_section(data, index):
     )
     evidence, detail = evidence_section(data)
     return [join(
-        heading(3, f"{index}.1 Preflight Validation", results(base.preflight)),
+        heading(3, f"{index}.1 Preflight Validation",
+                join(f"**Pinned Lean version:** {literal(base.lean_version)}", results(base.preflight))),
         heading(3, f"{index}.2 CLI Validation", matrix(tuple(platform.cli for platform in platforms))),
         heading(3, f"{index}.3 Package Validation", package),
         heading(3, f"{index}.4 Strict Evidence Validation", evidence),

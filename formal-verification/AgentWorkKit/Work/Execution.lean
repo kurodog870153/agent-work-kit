@@ -229,7 +229,7 @@ theorem nonexistent_attempt_version_is_rejected (history : History)
       prerequisites = none := by
   simp [recordObservedAttempt, missing]
 
--- Source: skills/work/instructions/execute/instructions.md, rules 4–5.
+-- Source: skills/work/instructions/technical/domain/software-development/instructions.md, rules 12–13.
 -- Red/Green is recommended. When adopted, Red reaches the target gap and
 -- Green reaches the intended behavior with a passing result.
 inductive TestResult where

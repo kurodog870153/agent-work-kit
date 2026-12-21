@@ -71,3 +71,4 @@ class BaseValidation:
     platforms: tuple[PlatformValidation, ...]
     consistency: tuple[Comparison, ...]
     jobs: tuple[Validation, ...]
+    lean_version: str | None = None

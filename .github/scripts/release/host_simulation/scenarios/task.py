@@ -15,6 +15,7 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
         "title": "Export", "goal": "Users can export",
         "deliverables": [{"id": "dl1", "text": "Export as PDF"}],
         "discussion_refs": [{"id": "disc-1", "version": 3, "requirements": [], "constraints": [], "decisions": ["dec1"]}],
+        "constraints": [{"id": "export-format", "text": "Preserve PDF export compatibility"}],
         "criteria": [{"id": "c1", "text": "PDF opens", "deliverable_ids": ["dl1"]},
                      {"id": "c2", "text": "Designated reviewer confirms the docs update", "deliverable_ids": []}]})
 
@@ -122,6 +123,15 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
             ])
         return publication_granted
 
+    task_policy_start = len(skill.calls)
+    task_policy = skill.ok("resolve", "--install", skills_dir, "--request", "-", stdin=request(
+        schema="skill-resolve-request", selections=[{"skill": "work", "nodes": ["task", "technical/domain/software-development"]}]))
+    technical_sources = ["skill(work):instructions/technical/instructions.md",
+                         "skill(work):instructions/technical/domain/instructions.md",
+                         "skill(work):instructions/technical/domain/software-development/instructions.md"]
+    check([item["source"] for item in task_policy["sources"]] ==
+          ["shared:bootstrap.md", "skill(work):instructions/instructions.md",
+           "skill(work):instructions/task/instructions.md", *technical_sources], "wrong Task and Technical source chain")
     review_start = len(work.calls)
     # This reply also grants the version-1 execution, to be used after publication.
     execution_granted = True
@@ -129,14 +139,17 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
     log = data_root(root) / "log" / "task-1"
 
     def resolve_execute():
-        return skill.ok("resolve", "--install", skills_dir, "--request", "-", stdin=request(
-            schema="skill-resolve-request", selections=[{"skill": "work", "nodes": ["execute"]}]))
+        result = skill.ok("resolve", "--install", skills_dir, "--request", "-", stdin=request(
+            schema="skill-resolve-request", selections=[{"skill": "work", "nodes": ["execute", "technical/domain/software-development"]}]))
+        check([item["source"] for item in result["sources"]] ==
+              ["shared:bootstrap.md", "skill(work):instructions/instructions.md",
+               "skill(work):instructions/execute/instructions.md", *technical_sources],
+              "wrong Execute and Technical source chain")
+        return result
 
-    def record_first_attempt(target, approved, granted, declined):
-        if target == "task-1" and approved and granted and not declined:
-            sources = [item["source"] for item in resolve_execute()["sources"]]
-            check(sources == ["shared:bootstrap.md", "skill(work):instructions/instructions.md",
-                              "skill(work):instructions/execute/instructions.md"], "wrong Execute source chain")
+    def record_first_attempt(target, approved, granted, declined, material_conflict=False):
+        if target == "task-1" and approved and granted and not declined and not material_conflict:
+            resolve_execute()
             log.mkdir(parents=True)
             (log / "build.log").write_text("initial build failed", encoding="utf-8")
             send("execution", "record", body=request(
@@ -145,6 +158,9 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
 
     check(get_record(work, root, "task", "task-1", "status")["version"] == 1,
           "authorized publication did not produce version 1")
+    specification = get_record(work, root, "task", "task-1", "specification")["specification"]
+    check(specification["constraints"] == [{"id": "export-format", "text": "Preserve PDF export compatibility"}],
+          "Task-specific constraints did not round-trip")
     before = len(work.calls)
     published = store_bytes()
     skill_before = len(skill.calls)
@@ -164,6 +180,27 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
         schema="skill-resolve-request", selections=[{"skill": "work", "nodes": ["execute"]}]))
     check(not work.calls[before:] and store_bytes() == published and not log.exists(),
           "missing Execute source allowed execution")
+    invalid_technical = root.with_name("missing-technical")
+    shutil.copytree(skills_dir / "shared", invalid_technical / "shared")
+    shutil.copytree(skills_dir / "work", invalid_technical / "work")
+    (invalid_technical / "work/instructions/technical/domain/software-development/instructions.md").unlink()
+    skill.reject("ancestor_missing", "resolve", "--install", invalid_technical, "--request", "-", stdin=request(
+        schema="skill-resolve-request", selections=[{"skill": "work", "nodes": ["execute", "technical/domain/software-development"]}]))
+    check(not work.calls[before:] and store_bytes() == published and not log.exists(),
+          "missing necessary technical source allowed execution")
+    # A material specification conflict is a Host fact, not a resolver error.
+    # The valid source set supplies no authority to change the approved specification.
+    resolve_execute()
+    record_first_attempt("task-1", True, execution_granted, False, material_conflict=True)
+    check(not work.calls[before:] and store_bytes() == published and not log.exists(),
+          "unresolved material technical conflict changed the approved specification or executed work")
+    scenario_evidence(evidence, "formal_technical_policy_boundary", [
+        "Plan an approved software task with a task-specific constraint; select Technical separately.",
+        "Required Software Development source is missing in a separate fixture; reject dependent execution.",
+        "Sources become valid but a scripted material conflict remains; stop until the conflict is resolved.",
+    ], skill.calls[task_policy_start:], ["Task and Execute select Technical independently",
+                                        "Task-specific constraint round-tripped; formal bytes unchanged",
+                                        "Invalid necessary source and unresolved conflict cause no dependent Work call"])
     record_first_attempt("task-1", True, execution_granted, False)
     failed = get_record(work, root, "execution", "exec-1", "attempts")
     check(failed["version"] == 1 and len(failed["attempts"]) == 1
@@ -195,7 +232,7 @@ def task_and_acceptance(work, skill, skills_dir, root, evidence):
     ], skill.calls[skill_before:] + work.calls[before:], [
         "Denied branches preserve files and make no dependent Work calls",
         "Missing Execute source is rejected by Skill CLI",
-        "Execute resolves Shared, Work Root and Execute in order",
+        "Execute resolves Shared, Work Root, Execute and applicable Technical policies in order",
         "Failed and recovered Attempts retain actual TASK version 1, distinct IDs and evidence",
         "Rejected save preserves history; confirmed write needs no replay or new source resolution",
     ])

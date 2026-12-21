@@ -1,6 +1,6 @@
 ---
 name: "Programming language constraints"
-description: "Use when language or platform choices affect a TASK; not applicable to work without language-specific requirements."
+description: "Use when language or platform choices affect the work; not applicable to work without language-specific requirements."
 metadata:
   tags:
     - language-contract

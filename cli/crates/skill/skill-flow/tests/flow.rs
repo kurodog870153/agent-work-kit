@@ -172,7 +172,7 @@ fn invalid_old_sources_are_reported_as_a_full_context_reset() {
 }
 
 #[test]
-fn independent_task_dimensions_and_references_leave_context_on_switch() {
+fn independent_technical_dimensions_and_references_survive_phase_switch() {
     let mut store = store();
     let language = format!(
         "{}\n## References\n\n| Reference | Load condition |\n| --- | --- |\n| extra.md | When applicable |\n",
@@ -180,24 +180,29 @@ fn independent_task_dimensions_and_references_leave_context_on_switch() {
     );
     store.put(
         "work",
-        "instructions/task/language/instructions.md",
+        "instructions/technical/instructions.md",
+        &node("技術"),
+    );
+    store.put(
+        "work",
+        "instructions/technical/language/instructions.md",
         &language,
     );
     store.put(
         "work",
-        "instructions/task/language/references/extra.md",
+        "instructions/technical/language/references/extra.md",
         &node("補充"),
     );
     store.put(
         "work",
-        "instructions/task/domain/instructions.md",
+        "instructions/technical/domain/instructions.md",
         &node("領域"),
     );
-    let mut active = dto(&["task/language", "task/domain"]);
+    let mut active = dto(&["task", "technical/language", "technical/domain"]);
     active.selections[0]
         .references
         .push(skill_model::ReferenceDto {
-            node: "task/language".to_owned(),
+            node: "technical/language".to_owned(),
             name: "extra.md".to_owned(),
         });
 
@@ -209,21 +214,28 @@ fn independent_task_dimensions_and_references_leave_context_on_switch() {
             "shared:bootstrap.md",
             "skill(work):instructions/instructions.md",
             "skill(work):instructions/task/instructions.md",
-            "skill(work):instructions/task/language/instructions.md",
-            "skill(work):instructions/task/domain/instructions.md",
-            "skill(work):instructions/task/language/references/extra.md",
+            "skill(work):instructions/technical/instructions.md",
+            "skill(work):instructions/technical/language/instructions.md",
+            "skill(work):instructions/technical/domain/instructions.md",
+            "skill(work):instructions/technical/language/references/extra.md",
         ]
     );
 
     let found = discover(&store, "work", "execute").unwrap();
     assert!(found.children.is_empty() && found.failures.is_empty());
-    let switched = switch(&store, active, dto(&["execute"])).unwrap();
+    let mut next = active.clone();
+    next.selections[0].nodes[0] = "execute".to_owned();
+    let switched = switch(&store, active, next.clone()).unwrap();
     assert!(!switched.reset);
     assert_eq!(
         switched.reused,
         [
             "shared:bootstrap.md",
             "skill(work):instructions/instructions.md",
+            "skill(work):instructions/technical/instructions.md",
+            "skill(work):instructions/technical/language/instructions.md",
+            "skill(work):instructions/technical/domain/instructions.md",
+            "skill(work):instructions/technical/language/references/extra.md",
         ]
     );
     assert_eq!(
@@ -232,11 +244,18 @@ fn independent_task_dimensions_and_references_leave_context_on_switch() {
     );
     assert_eq!(
         switched.dropped,
+        ["skill(work):instructions/task/instructions.md"]
+    );
+    let changed_scope = switch(&store, next, dto(&["execute"])).unwrap();
+    assert!(!changed_scope.reset);
+    assert!(changed_scope.added.is_empty());
+    assert_eq!(
+        changed_scope.dropped,
         [
-            "skill(work):instructions/task/instructions.md",
-            "skill(work):instructions/task/language/instructions.md",
-            "skill(work):instructions/task/domain/instructions.md",
-            "skill(work):instructions/task/language/references/extra.md",
+            "skill(work):instructions/technical/instructions.md",
+            "skill(work):instructions/technical/language/instructions.md",
+            "skill(work):instructions/technical/domain/instructions.md",
+            "skill(work):instructions/technical/language/references/extra.md",
         ]
     );
 }

@@ -13,7 +13,9 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "release"))
 from release_install_e2e.layout import HostLayout
 from release_install_e2e.runner import exercise_package
-from release_install_e2e.verification import assert_installation, expected_skill_tree, expected_zip_skills
+from release_install_e2e.verification import (
+    assert_installation, assert_package_skill_tree, expected_skill_tree, expected_zip_skills,
+)
 
 
 class InstallationTests(unittest.TestCase):
@@ -119,6 +121,30 @@ class InstallationTests(unittest.TestCase):
                     if path.is_file():
                         package.write(path, f"skills/{path.relative_to(source).as_posix()}")
             self.assertEqual(expected, expected_zip_skills(archive))
+
+            packaged = root / "packaged-skills"
+            shutil.copytree(source, packaged)
+            self.assertEqual(assert_package_skill_tree(source, packaged), expected)
+            nested_package = packaged / "work/instructions/nested/expected.md"
+            original_package = nested_package.read_bytes()
+            nested_package.unlink()
+            with self.assertRaisesRegex(AssertionError, "packaged Skills differ"):
+                assert_package_skill_tree(source, packaged)
+            nested_package.write_bytes(b"changed")
+            with self.assertRaisesRegex(AssertionError, "packaged Skills differ"):
+                assert_package_skill_tree(source, packaged)
+            nested_package.write_bytes(original_package)
+            extra_package = nested_package.with_name("extra.md")
+            extra_package.write_bytes(b"extra")
+            with self.assertRaisesRegex(AssertionError, "packaged Skills differ"):
+                assert_package_skill_tree(source, packaged)
+            extra_package.unlink()
+            template = packaged / "work/SKILL.md"
+            template.write_bytes(b"changed template")
+            with self.assertRaisesRegex(AssertionError, "packaged Skill entry template differs"):
+                assert_package_skill_tree(source, packaged)
+            template.write_bytes((source / "work/SKILL.md").read_bytes())
+            self.assertEqual(assert_package_skill_tree(source, packaged), expected)
 
             shutil.copytree(source, layout.skills)
             for name in ("work", "tooling"):

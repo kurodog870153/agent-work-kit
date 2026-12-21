@@ -44,50 +44,54 @@ def cli_contract_smoke(work, skill, evidence):
 
 def on_demand_loading(skill, skills_dir, scratch, evidence):
     """Skills load only the requested branch, and each Skill resolves Shared on its own."""
+    start = len(skill.calls)
     root = skill.ok("discover", "--install", skills_dir, "--skill", "work")
-    check({child["node"] for child in root["children"]} == {"execute", "task"}, "Work root children")
+    check({child["node"] for child in root["children"]} == {"execute", "task", "technical"},
+          "Work root children")
     check(not root["failures"], root["failures"])
-    task = skill.ok("discover", "--install", skills_dir, "--skill", "work", "--node", "task")
-    check(not task["failures"], task["failures"])
-    check({child["node"] for child in task["children"]} ==
-          {"task/programming-language", "task/application", "task/framework", "task/domain"},
-          "Work Task dimensions")
-    execute = skill.ok("discover", "--install", skills_dir, "--skill", "work", "--node", "execute")
-    check(not execute["children"] and not execute["failures"], "Execute must be a leaf")
+    for phase in ("task", "execute"):
+        found = skill.ok("discover", "--install", skills_dir, "--skill", "work", "--node", phase)
+        check(not found["children"] and not found["failures"], f"{phase} must be a leaf")
+    technical = skill.ok("discover", "--install", skills_dir, "--skill", "work", "--node", "technical")
+    check(not technical["failures"] and {child["node"] for child in technical["children"]} ==
+          {"technical/programming-language", "technical/application", "technical/framework", "technical/domain"},
+          "Technical dimensions")
     check(not (skills_dir / "work" / "references").exists(), "legacy first-level references")
 
     common = {"shared:bootstrap.md", "skill(work):instructions/instructions.md"}
     prefix = "skill(work):instructions/"
-    nodes = ["task/programming-language/java", "task/domain/relational-data"]
+    nodes = ["technical/programming-language/java", "technical/domain/software-development",
+             "technical/domain/relational-data"]
     reference = {"node": nodes[0], "name": "lombok.md"}
-    expected_task = {prefix + "task/instructions.md",
-                     prefix + "task/programming-language/instructions.md",
-                     prefix + nodes[0] + "/instructions.md",
-                     prefix + "task/domain/instructions.md",
-                     prefix + nodes[1] + "/instructions.md"}
+    expected_technical = {prefix + "technical/instructions.md",
+                          prefix + "technical/programming-language/instructions.md",
+                          prefix + "technical/domain/instructions.md",
+                          *(prefix + node + "/instructions.md" for node in nodes)}
     ref_source = prefix + nodes[0] + "/references/lombok.md"
+    task_source = prefix + "task/instructions.md"
+    execute_source = prefix + "execute/instructions.md"
     plain = request(schema="skill-resolve-request", selections=[{"skill": "work", "nodes": nodes}])
     plain_sources = skill.ok("resolve", "--install", skills_dir, "--request", "-", stdin=plain)["sources"]
-    check({item["source"] for item in plain_sources} == common | expected_task,
-          "Task ancestors and independent dimensions; Reference not selected")
+    check({item["source"] for item in plain_sources} == common | expected_technical,
+          "Independent technical ancestors; Reference not selected")
 
     wanted = scratch / "resolve-task.json"
     wanted.write_text(request(schema="skill-resolve-request", selections=[
-        {"skill": "work", "nodes": nodes, "references": [reference]}]), encoding="utf-8")
+        {"skill": "work", "nodes": ["task", *nodes], "references": [reference]}]), encoding="utf-8")
     sources = [item["source"] for item in skill.ok("resolve", "--install", skills_dir,
                                                    "--request", wanted)["sources"]]
-    expected_task.add(ref_source)
-    check(set(sources) == common | expected_task and len(sources) == len(set(sources)),
-          "Task selected sources, Reference and deduplication")
+    expected_technical.add(ref_source)
+    check(set(sources) == common | expected_technical | {task_source} and len(sources) == len(set(sources)),
+          "Task and applicable Technical sources, Reference and deduplication")
     evidence["on_demand_sources"] = len(sources)
 
     switched = scratch / "resolve-execute.json"
-    switched.write_text(request(schema="skill-resolve-request",
-                                selections=[{"skill": "work", "nodes": ["execute"]}]), encoding="utf-8")
+    switched.write_text(request(schema="skill-resolve-request", selections=[
+        {"skill": "work", "nodes": ["execute", *nodes], "references": [reference]}]), encoding="utf-8")
     delta = skill.ok("switch", "--install", skills_dir, "--active", wanted, "--next", switched)
-    execute_source = prefix + "execute/instructions.md"
-    check(delta["reset"] is False and set(delta["reused"]) == common and set(delta["added"]) == {execute_source}
-          and set(delta["dropped"]) == expected_task, "Task to Execute switch")
+    check(delta["reset"] is False and set(delta["reused"]) == common | expected_technical
+          and set(delta["added"]) == {execute_source} and set(delta["dropped"]) == {task_source},
+          "Task to Execute retains still-applicable Technical sources")
     for active, next_input, stdin in (
         ("-", switched, wanted.read_text(encoding="utf-8")),
         (wanted, "-", switched.read_text(encoding="utf-8")),
@@ -96,19 +100,43 @@ def on_demand_loading(skill, skills_dir, scratch, evidence):
                        stdin=stdin) == delta, "Skill Switch transport changed the delta")
     skill.reject("invalid_request", "switch", "--install", skills_dir, "--active", "-", "--next", "-")
     next_sources = skill.ok("resolve", "--install", skills_dir, "--request", switched)["sources"]
-    check({item["source"] for item in next_sources} == common | {execute_source},
-          "Execute loads no Task sources")
+    check({item["source"] for item in next_sources} == common | expected_technical | {execute_source},
+          "Execute independently loads the selected Technical sources, not Task")
+    scope_change = request(schema="skill-resolve-request", selections=[{"skill": "work", "nodes": ["execute"]}])
+    dropped = skill.ok("switch", "--install", skills_dir, "--active", switched, "--next", "-", stdin=scope_change)
+    check(dropped["reset"] is False and set(dropped["reused"]) == common | {execute_source}
+          and not dropped["added"] and set(dropped["dropped"]) == expected_technical,
+          "Scope change removes inapplicable Technical policies and References")
 
-    for removed in ("missing", "execute/programming-language/java", "execute/web",
-                    "task/web", "task/programming-language/java/persistence",
-                    "task/programming-language/java/spring-boot"):
-        skill.reject("ancestor_missing", "resolve", "--install", skills_dir, "--request", "-",
-                     stdin=request(schema="skill-resolve-request",
-                                   selections=[{"skill": "work", "nodes": [removed]}]))
+    language_nodes = ["technical/programming-language/rust", "technical/programming-language/lean",
+                      "technical/domain/software-development", "technical/domain/formal-verification"]
+    language_sources = skill.ok("resolve", "--install", skills_dir, "--request", "-", stdin=request(
+        schema="skill-resolve-request", selections=[{"skill": "work", "nodes": language_nodes}]))["sources"]
+    expected_languages = common | {prefix + "technical/instructions.md",
+                                   prefix + "technical/programming-language/instructions.md",
+                                   prefix + "technical/domain/instructions.md",
+                                   *(prefix + node + "/instructions.md" for node in language_nodes)}
+    check({item["source"] for item in language_sources} == expected_languages
+          and len(language_sources) == len(expected_languages), "Independent applicable language and domain sources")
+
+    skill.reject("ancestor_missing", "resolve", "--install", skills_dir, "--request", "-",
+                 stdin=request(schema="skill-resolve-request",
+                               selections=[{"skill": "work", "nodes": ["missing"]}]))
     skill.reject("undeclared_source", "resolve", "--install", skills_dir, "--request", "-",
                  stdin=request(schema="skill-resolve-request", selections=[
                      {"skill": "work", "nodes": [nodes[0]],
                       "references": [{"node": nodes[0], "name": "swagger.md"}]}]))
+    skill.reject("undeclared_source", "resolve", "--install", skills_dir, "--request", "-",
+                 stdin=request(schema="skill-resolve-request", selections=[
+                     {"skill": "work", "nodes": ["execute"], "references": [reference]}]))
+    scenario_evidence(evidence, "independent_technical_selection_and_switch", [
+        "Host supplies applicable technical branches independently of formal work phase.",
+        "Switch from Task to Execute with unchanged technical need; then change scope.",
+        "Select applicable Rust, Lean and formal verification policies together in a separate context.",
+    ], skill.calls[start:], ["Three independent root branches and exact applicable sources",
+                             "Reference selection and ancestor deduplication",
+                             "Phase switch reuses Technical; scope change drops it",
+                             "Both transports agree; invalid requests and References reject"])
 
     # Each Skill is independently activatable with only itself and the shared Shared tree installed.
     for name in ("work", "tooling"):

@@ -1,6 +1,6 @@
 ---
 name: "Work root"
-description: "Applies to evaluating formal Work capabilities before records exist, and to formal records, planning, execution, acceptance, corrections and authorized offline record repair."
+description: "Applies to ordinary work, applicable instruction selection, formal Work capabilities, planning, execution, acceptance, corrections and authorized offline record repair."
 metadata:
   tags:
     - work-records
@@ -24,10 +24,10 @@ metadata:
 
 3. [Required] For a request to carry out or resume an approved formal TASK within granted authorization, select Execute through Shared discovery and source validation. Reuse the valid selection, sources and authorization while they still apply. The explicit request already selects Execute. If the target, approval or authorization cannot be established, resolve the missing fact before acting. Stop dependent work if a required source is invalid or a refusal conflicts with the formal obligation. Resolve the conflict before proceeding and do not bypass the obligation as ordinary work. Use Execute for independent formal acceptance when applicable, with its own authorization.
 
-## Automated test coverage
+## Applicable instructions and outcome integrity
 
-1. [Required] For ordinary work and formal TASKs under Work, identify the affected behavior, including applicable normal, boundary, rejection and failure cases. Add or update automated tests for new or changed behavior, APIs and data contracts, or identify existing cases and assertions that already cover the change. Deliver necessary tests with the code in the same logical change. For a bug fix, use a regression case that can detect the original defect and verify the fix. For a behavior-preserving refactor, confirm existing coverage and fill actual gaps. For changes without behavioral impact, use verification suited to the change.
-2. [Required] Choose test levels, fixtures, methods and order based on the project and the behavior under test. Prefer existing cases, fixtures and helpers and cost-effective levels with sufficient behavioral coverage; avoid redundant tests across levels while preserving distinct verification responsibilities. Verify that the intended assertions actually ran and report the observed results. Do not disable, weaken, skip or postpone necessary checks to obtain a pass. If execution is blocked, still write tests that can be written. If a necessary check cannot be automated, explain the concrete reason, any alternative evidence and the remaining unverified behavior. Keep unmet verification conditions open and follow applicable project and delivery requirements.
+1. [Required] Independently of formal capability decisions, discover and select all necessary applicable Technical branches and declared References through Shared for ordinary work, Task and Execute. The Host determines applicability and selection completeness from actual work, project facts, risk and confirmed requirements; reassess when these change. Ordinary policy selection needs no separate confirmation. Successful resolution of a valid subset does not establish semantic completeness. Correct omissions before dependent work; reject affected operations when necessary sources are invalid or mandatory rules cannot be satisfied. Other independent valid work may continue.
+2. [Required] Establish actual outcomes and necessary evidence against the confirmed requirements and applicable instructions. Do not misrepresent incomplete work, manipulate verification or weaken acceptance to obtain a successful conclusion. Report limitations and leave unsupported outcomes unresolved. Technical policies govern specific implementation and verification methods; formal records and operation authorization remain independent.
 
 ## Project root
 

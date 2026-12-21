@@ -271,17 +271,19 @@ theorem unsafe_required_source_rejects_resolution (e : Environment) (r : Request
 -- selection or cross-Skill inheritance is needed to activate Tooling.
 def witnessEnvironment : Environment :=
   ⟨1, ["work", "tooling"], ["failure.md"],
-    fun skill owner => if skill = "work" ∧ owner = ["task"] then ["extra.md"] else [],
+    fun skill owner => if skill = "work" ∧ owner = ["technical", "programming-language", "java"] then ["lombok.md"] else [],
     fun _ => true, fun _ => true⟩
 
 theorem leaf_and_reference_resolution_is_reachable :
     resolve witnessEnvironment
-      ⟨[⟨"work", [["task", "planning"]], [⟨["task"], "extra.md"⟩]⟩], ["failure.md"]⟩ =
+      ⟨[⟨"work", [["task"], ["technical", "programming-language", "java"]], [⟨["technical", "programming-language", "java"], "lombok.md"⟩]⟩], ["failure.md"]⟩ =
     some [⟨1, .shared, .bootstrap⟩, ⟨1, .shared, .moduleBody "failure.md"⟩,
       ⟨1, .skill "work", .instruction []⟩,
       ⟨1, .skill "work", .instruction ["task"]⟩,
-      ⟨1, .skill "work", .instruction ["task", "planning"]⟩,
-      ⟨1, .skill "work", .reference ["task"] "extra.md"⟩] := by decide
+      ⟨1, .skill "work", .instruction ["technical"]⟩,
+      ⟨1, .skill "work", .instruction ["technical", "programming-language"]⟩,
+      ⟨1, .skill "work", .instruction ["technical", "programming-language", "java"]⟩,
+      ⟨1, .skill "work", .reference ["technical", "programming-language", "java"] "lombok.md"⟩] := by decide
 
 theorem independent_skill_and_shared_dedup_are_reachable :
     resolve witnessEnvironment ⟨[⟨"tooling", [], []⟩, ⟨"work", [], []⟩], []⟩ =
@@ -292,15 +294,15 @@ theorem independent_skill_and_shared_dedup_are_reachable :
 
 theorem missing_ancestor_rejects_while_independent_skill_remains_reachable :
     let broken := {witnessEnvironment with
-      checked := fun source => decide (source ≠ ⟨1, .skill "work", .instruction ["task"]⟩)}
-    resolve broken ⟨[⟨"work", [["task", "planning"]], []⟩], []⟩ = none ∧
+      checked := fun source => decide (source ≠ ⟨1, .skill "work", .instruction ["technical"]⟩)}
+    resolve broken ⟨[⟨"work", [["technical", "programming-language", "java"]], []⟩], []⟩ = none ∧
     resolve broken ⟨[⟨"tooling", [], []⟩], []⟩ =
       some [⟨1, .shared, .bootstrap⟩, ⟨1, .skill "tooling", .instruction []⟩] := by decide
 
 theorem undeclared_and_unselected_references_are_reachable_rejections :
     resolve witnessEnvironment
-      ⟨[⟨"work", [["task"]], [⟨["task"], "unknown.md"⟩]⟩], []⟩ = none ∧
+      ⟨[⟨"work", [["technical", "programming-language", "java"]], [⟨["technical", "programming-language", "java"], "unknown.md"⟩]⟩], []⟩ = none ∧
     resolve witnessEnvironment
-      ⟨[⟨"work", [["execute"]], [⟨["task"], "extra.md"⟩]⟩], []⟩ = none := by decide
+      ⟨[⟨"work", [["execute"]], [⟨["technical", "programming-language", "java"], "lombok.md"⟩]⟩], []⟩ = none := by decide
 
 end AgentWorkKit.Skill.Resolution

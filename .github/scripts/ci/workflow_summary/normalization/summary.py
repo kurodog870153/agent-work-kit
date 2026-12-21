@@ -30,7 +30,8 @@ def _terminal(name, context, needs):
 
 
 def normalize_summary(context, generated, needs, jobs, job_sources, evidence, evidence_sources, *,
-                      attempt_record=None, evidence_issues=None, version_files=None, expected_assets=()):
+                      attempt_record=None, evidence_issues=None, version_files=None, expected_assets=(),
+                      lean_version=None):
     """Normalize source-validated records keyed by logical Workflow roles."""
     kind = context.kind
     attempt_record = attempt_record or {}
@@ -67,6 +68,7 @@ def normalize_summary(context, generated, needs, jobs, job_sources, evidence, ev
         base, base_diagnostics = normalize_base(
             base_result, jobs, job_sources, evidence, evidence_sources, evidence_issues or {},
         )
+        base = replace(base, lean_version=lean_version)
         diagnostics.extend(base_diagnostics)
         overview = (base_result,)
         comparisons = base.consistency

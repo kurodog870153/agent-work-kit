@@ -24,19 +24,19 @@ metadata:
 ### 2.1 指示協議的來源與責任
 
 1. 依 [Skill 架構](../skills/architecture.md)、[Shared Bootstrap](../../skills/shared/bootstrap.md)、各 Skill 入口、Root、適用 Node／Reference，以及啟用時的 [Global Instructions](../../instructions/global-instructions.md) 判斷義務。Global 可選；不同 Skill 獨立啟用，來源與強度不建立額外優先權。正式模型旁記錄實際來源及抽象假設，技術規範的具體正確性仍由目標專案審查與測試承接。
-2. [Skill.Obligations](../../formal-verification/AgentWorkKit/Skill/Obligations.lean) 的 `binding` 先判適用性：Required 不可自行豁免，Default 偏離須有依據、原因與影響，Recommended 不強制。`collect` 精確合併、去重來源義務；`compatible_iff_a_conforming_choice_exists` 從正向義務構造合法選擇，不預設所有規範相容。`valid_sources_do_not_prove_consistency` 明示來源驗證與語意相容不同；矛盾停止受影響操作並取得必要決策，不自行刪除義務。
+2. [Skill.Obligations](../../formal-verification/AgentWorkKit/Skill/Obligations.lean) 的 `binding` 先判適用性：Required 不可自行豁免，Default 偏離須有依據、原因與影響，Recommended 不強制。`collect` 精確合併、去重來源義務；`compatible_iff_a_conforming_choice_exists` 從正向義務構造合法選擇，不預設所有規範相容。`valid_sources_do_not_prove_consistency` 明示來源驗證與語意相容不同；矛盾停止受影響操作並取得必要決策，不自行刪除義務。`adopt` 驗證已選來源的適用性及語意相容性；Host 依 Runtime 負責辨識並選齊全部必要技術規範。模型不由有效子集推定語意完整，也不增加 Host 適用性集合模型。
 3. [Skill.Protocol](../../formal-verification/AgentWorkKit/Skill/Protocol.lean) 承接功能評估、同情境決策重用、來源載入偏序及重新驗證；缺少恢復證據不推定同意。原生 Discovery 的推薦分支有自身前置條件，不套用為使用者直接選取 Skill 的限制。功能選取、候選批准與操作授權獨立。切換重用 [Skill.Incremental](../../formal-verification/AgentWorkKit/Skill/Incremental.lean)：有效新集合可替換失效舊集合；reset 時 Host 丟棄整個舊上下文並完整載入新正文，新集合無效仍拒絕。相同來源身分不能證明正文未變或仍適用。
 4. [Skill.ToolPolicy](../../formal-verification/AgentWorkKit/Skill/ToolPolicy.lean) 分開組合 Capability、Interface 與 Family 政策；工具名稱不推出其他政策或授權。`admissible` 檢查實際目標／效果授權、來源綁定、適用性、完整性及不明效果後的觀察；未知效果不能視為唯讀。Workspace、Project、實際路徑、Revision、Session、Parser／Index 的抽象身分須由外部證據解釋，不要求產品新增全域版本或指紋。工具輸出不能改寫權限，完整回報欄位也不證明內容真實。
 5. [Global.Clarification](../../formal-verification/AgentWorkKit/Global/Clarification.lean) 區分先查明事實、詢問必要決策、取得衝突決策與依明確需求繼續。Host 的 `properQuestion` 在共用 `QuestionShape` 上另要求一次一題、編號、非空選項、推薦與非空理由。[Work.Discussion](../../formal-verification/AgentWorkKit/Work/Discussion.lean) 重用共用的非空欄位、選項去重及推薦成員條件，保留 Work 的 Question、Answer 與正式歷史，允許空選項與省略推薦。普通 Host 釐清可在正式 Work 紀錄之外進行。
 6. [Global.Authorization](../../formal-verification/AgentWorkKit/Global/Authorization.lean) 以外部授權為必要條件，啟用 Global 時另限制高風險破壞與機密處理。[Global.Changes](../../formal-verification/AgentWorkKit/Global/Changes.lean) 在啟用時另要求事前唯讀檢查、完整範圍與保留既有內容。`afterWrite` 對不明結果先觀察，部分寫入須在歸屬已知且取得安全恢復授權時才可完成或還原，完整寫入則驗證並回報，包含驗證失敗。Global 啟用與實際授權、歸屬、結果均由 Host 或外部證據提供。
 7. [Work.Protocol](../../formal-verification/AgentWorkKit/Work/Protocol.lean) 描述適用目的所需的里程碑偏序，允許依目的選用步驟。合法初始狀態、任意合法歷程、拒絕與等待／恢復須一起核對。有限進展依賴有限且相依封閉的目的與可用外部 Gate。實質變更撤除直接及間接受影響的當前證據，保留歷史。
 8. [Work.Planning](../../formal-verification/AgentWorkKit/Work/Planning.lean) 的候選儲存模型以 [CLI 架構 §5](../cli/architecture.md#5-交易與資料一致性) 的內容 CAS 與個別 ID 隔離為規格來源。Digest 與 Canonical Content 的對應是外部假設，SHA-256 的碰撞性質及實體 IO 由模型範圍外的契約界定。[Work.ReviewProtocol](../../formal-verification/AgentWorkKit/Work/ReviewProtocol.lean) 的批准生命週期以 [Task 規範](../../skills/work/instructions/task/instructions.md#requirement-discussion-and-task-planning) 為準，須涵蓋原樣重存、實質變更與 Host 已知的失效事件。模型對未觀察的歷程只能使用當前內容及外部提供的批准事實。`submit` 將候選清單交給既有 Apply，`domainGate` 另檢查實際 Execution／Acceptance／完成條件。未知／部分發布先觀察，僅在原候選、批准、來源與授權仍有效時重試，保留已發布歷史。
-9. [Work.Execution](../../formal-verification/AgentWorkKit/Work/Execution.lean) 承接 Attempt、執行與驗收證據，並以 `redGreenEvidence` 判定選擇採用 Red／Green 時的觀察。[Work.Repair](../../formal-verification/AgentWorkKit/Work/Repair.lean) 承接本機 Validate／Seal 與離線替換邊界。`replacementReady` 要求明確修復授權、原始備份、寫入隔離，以及語意、固定歷史和跨紀錄一致性驗證。這些前提由外部提供，本機 Seal 無法授予替換權限。
+9. [Work.Execution](../../formal-verification/AgentWorkKit/Work/Execution.lean) 承接 Attempt、執行與驗收證據，並依 [Software Development](../../skills/work/instructions/technical/domain/software-development/instructions.md) 以 `redGreenEvidence` 判定選擇採用 Red／Green 時的觀察。[Work.Repair](../../formal-verification/AgentWorkKit/Work/Repair.lean) 承接本機 Validate／Seal 與離線替換邊界。`replacementReady` 要求明確修復授權、原始備份、寫入隔離，以及語意、固定歷史和跨紀錄一致性驗證。這些前提由外部提供，本機 Seal 無法授予替換權限。
 10. 條款的自然語言解釋、適用性、使用者回覆歸屬、實際工具觀察與驗收判斷均為外部責任。Lean Kernel 驗證明列假設下的模型性質。維護時須明示這些輸入，並核對現行 Runtime、CLI 與具名 Host Simulation。Host Simulation 驗證具名情境，真實 Host 語意與原生實作／交付各有獨立的驗證責任。
 
 ## 3. 工具鏈與建置
 
-1. `lean-toolchain` 固定 Elan 使用的 Lean 與隨附 Lake，`lakefile.toml` 固定 Mathlib 與 CSLib 的直接依賴版本。目前 Lean 為 4.36.0，兩個直接依賴均為 v4.36.0；以已提交配置為版本權威。解析後的 `lake-manifest.json` 由 Git 忽略。升級時一併驗證工具鏈與依賴的相容性。
+1. `lean-toolchain` 固定 Elan 使用的 Lean 與隨附 Lake，`lakefile.toml` 固定 Mathlib 與 CSLib 的直接依賴版本。Lean、Mathlib 與 CSLib 目前均固定為 v4.37.1，以已提交配置為版本權威。解析後的 `lake-manifest.json` 由 Git 忽略。升級時一併驗證工具鏈與依賴的相容性。
 2. 在 `formal-verification/` 從乾淨 checkout 執行 `lake update` 與 `lake build`。正式 CI 由共用 L01 Ubuntu Preflight 執行。使用可信的相容上游快取時，仍須乾淨建置專案本身。
 
 ## 4. 定理重用與證明完整性
@@ -88,7 +88,7 @@ metadata:
 4. Review `inspected_partial_publication_can_resume_the_same_approved_candidate` 的實際兩筆候選、中斷後已發布／未發布狀態及恢復結果；核對 [Host planning scenarios](../../.github/scripts/release/host_simulation/scenarios/planning.py) 的 `verify_interrupted_apply`，以及 [Host capability scenarios](../../.github/scripts/release/host_simulation/scenarios/capability.py) 的 `review_exact_task_candidate`、`reassess_material_changes`。這些情境不證明使用者回覆或實體 IO 真實性；CLI 的既有交易、Digest、鎖與 Parser 測試仍須保留。
 5. `complete_domain_gated_task_history_is_reachable` 從空排程構造完整有序合法路徑，逐一證明同一 `exampleBoundary` 的實際 domain Gate，而非直接假設全部 Gate 成立。此例的 `True` 外部輸入是合成的真正決策／觀察假設；一般化進展定理仍有明示外部可用條件。不得用此 witness 宣稱真實批准、執行、驗收或任意 AI 皆可完成。
 6. 一般檔案變更的失敗與恢復對照 Global.Changes 的 `afterWrite`，正式發布重試則對照上述 Work 協議。離線替換另依 Work.Repair 的 `replacementReady` 檢查外部前提。
-7. Red／Green 為 Execute 建議方法。採用時，Work.Execution 的 `redGreenEvidence` 要求 Red 到達目標行為並重現缺口，Green 到達同一目標行為並通過。可核對 `unrelated_failure_is_not_red`、`success_without_reached_behavior_is_not_green` 與 `actual_gap_and_verified_fix_are_nonempty_evidence`。實際到達的行為與結果仍須由執行證據確認。
+7. Red／Green 為 Software Development 的建議方法，獨立於正式執行階段。採用時，Work.Execution 的 `redGreenEvidence` 要求 Red 到達目標行為並重現缺口，Green 到達同一目標行為並通過。可核對 `unrelated_failure_is_not_red`、`success_without_reached_behavior_is_not_green` 與 `actual_gap_and_verified_fix_are_nonempty_evidence`。實際到達的行為與結果仍須由執行證據確認。
 
 ## 7. CI、證據與交付
 
