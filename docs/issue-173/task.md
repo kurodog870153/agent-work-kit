@@ -5,12 +5,12 @@
 | 項目 | 值 |
 | --- | --- |
 | Issue | [#173](https://github.com/kurodog870153/agent-work-kit/issues/173) |
-| Issue 確認版本 | updated_at 2026-12-18T06:58:31Z；15 項決策、42 項 Acceptance，遠端已勾選 A01-01～04 |
+| Issue 確認版本 | 本次依 2026-12-18T08:31:12Z 版本與新增 D12；46 項 Acceptance，A01～A07、A08-01～03 已核對，A08-04、A09-01～04 未完成 |
 | Branch | feat/issue-173-ai-behavior-evals |
 | 初始 main SHA | 28a584a2c0304ba2592445a7d0f92a6e0e99e84e |
 | Release / Rust Workspace | 12.0.0 / 10.0.0 |
-| 本次授權 | 已執行使用者依序指定的 T02～T04，並維護本地驗收紀錄 |
-| 目前階段 | T06 本地驗證已執行；正式 Branch Validation 與依賴該證據的最終驗收待完成 |
+| 本次授權 | 覆核 T02～T06、同步 Issue 與離線工具例外、規劃 PR 前首次正式實測報告；尚未授權付費呼叫、升版或 PR |
+| 目前階段 | T01～T06 完成適用驗收；T08 首次正式實測待執行，T07 待 T08 與交付授權 |
 | 正式 AI 量測 | 無；不要求付費呼叫、API Key 或初始實測分數 |
 
 Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點與證據紀錄。開始各 Task 前重新核對受驗 Branch SHA、Issue 需求及適用 Maintainer Instructions；發現實質衝突先確認，不改寫需求以配合實作。Task 完成須以其全部具名 Checkbox 的實際證據為準；未驗證、失敗、證據不足維持未完成。Issue 勾選只依實際符合的獨立 Acceptance 更新，不因本規劃提前勾選。建立 PR 前依規範移除本目錄，正式長期契約留在各自權威文件；正式 PR 證據使用既有 GitHub Actions，不轉存日誌至 report.md。
@@ -85,7 +85,8 @@ Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點�
 | T04 | 長期評估、AWBS、比較及維護規範、文件導覽 | T02、T03 | A04-01～06、A05-01～05、A06-01～05 |
 | T05 | 正式報告與增量更新契約 | T04 | A07-01～07 |
 | T06 | 全體 Dataset／文件／封裝邊界與 Branch 驗收 | T01～T05 | A08-01～03；A08-04 的交付前部分 |
-| T07 | 獨立授權之交付準備及 PR 建立 | T06、交付授權 | A08-04 的任務文件生命週期及 PR 前部分 |
+| T08 | 首次正式 AI 演進評估與報告（本次 PR 前） | T06、確認實測範圍與資源授權 | A09-01～04 |
+| T07 | 獨立授權之交付準備及 PR 建立 | T06、T08、交付授權 | A08-04 的任務文件生命週期及 PR 前部分 |
 | PR 階段（Issue 層） | 正式 PR Release Validation、Credentials Validation 與合併前驗收 | T07 | A08-04 最終核對 |
 
 T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核對完整 Dataset，不提前宣稱完整覆蓋。T04 定義報告契約，T05 建立實際 report.md 並驗證契約承接。T06 需取得本 Task 實際 Branch Validation 證據，不依賴 T07/PR。A08-04 跨交付與正式 PR 驗證，Issue 層在其所有適用條件實際成立後才能勾選；不將 PR 才能取得的證據列為任何前置 Task 的完成條件。T07 只在另取得交付授權後執行，不由本次 Task Planning 授權。T07 最後的清理/PR 建立依遠端結果驗收，暫時文件已移除時不重新建立；保留 Issue 層尚未完成的 Acceptance，PR 只摘要實際變更與關聯 Issue。
@@ -153,22 +154,32 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 目標：完成正式資源一致性、全量資料驗證與既有交付邊界的實際驗收。前置 T01～T05，必要本地工具與正式 Branch Workflow 可用。
 
 - [x] T06-01 全量重驗 JSON parse/Schema、ID 唯一、語意有效、來源、分類與八維度，覆核 T01→最終案例追蹤，處理缺口與等義重複。驗證：實際執行結果及具名審查，無新增正式驗證程式；第三方代表性映射若受後續變更影響，重做必要驗證。
-- [ ] T06-02 逐條對照 Issue D01～D11/C01～C05、Dataset、使用指引、Architecture、README、report.md 與既有引用，核對結構與內容相容、AWBS 權重及報告例外、真實評估選用。驗證：完整可追溯核對及實際連結/檔案檢查，所有已確認需求承接，未執行模型不宣稱通過。
+- [x] T06-02 逐條對照 Issue D01～D11/C01～C05、Dataset、使用指引、Architecture、README、report.md 與既有引用，核對結構與內容相容、AWBS 權重及報告例外、真實評估選用。驗證：完整可追溯核對及實際連結/檔案檢查，所有已確認需求承接，未執行模型不宣稱通過。
 - [x] T06-03 比較實際 diff 與 T01 保留清單，核對 source/package 取用路徑、Release ZIP 資源、Rust Workspace/Lean/Runtime/Installer、CI/Secrets/Status Check 及既有證據邊界。驗證：實際 tracked path/引用與既有封裝完整性檢查；不以無程式修改自動推定部署邊界，無 Evals 進入產品或新 CI。
 - [x] T06-04 提交待驗證成果後依現行 Actions 規範使用既有 branch-validation.yml 手動驗證實際 Branch SHA（按授權觸發或取得使用者提供 Run）；核對 L01 Preflight、雙平台 CLI Producer、Package Consumer、Strict Evidence Gate、Confirm、Summary 及適用 Log/Artifact/Attempt/身分。驗證：實際正式 Run 必要證據完整通過，確認封裝與既有保護不變；失敗/缺證據修正後重驗，不新增 Workflow 或以歷史 Run 替代。
-- [ ] T06-05 核對全部 42 項 Issue Acceptance，逐項記錄有效證據或剩餘原因；符合條件才依授權同步 Issue，A08-04 仍待正式交付及 PR 證據，不以 Branch 通過視為 PR 通過。驗證：A01～A07 與 A08-01～03 具足證據；T06 自身全部完成；不提前升版、刪除 task.md 或建立 PR。若證據紀錄另成 Commit，記錄其 SHA 與受驗 SHA 差異，不宣稱該 Commit 已被同一 Run 測試。
+- [x] T06-05 核對 T06 適用的 Issue Acceptance，逐項記錄有效證據或剩餘原因；符合條件才依授權同步 Issue，A08-04 待正式交付及 PR 證據，新增 A09-01～04 由 T08 獨立承接，不以 Branch 通過視為 PR 通過。驗證：A01～A07 與 A08-01～03 具足證據；T06 自身全部完成；不提前升版、刪除 task.md 或建立 PR。若證據紀錄另成 Commit，記錄其 SHA 與受驗 SHA 差異，不宣稱該 Commit 已被同一 Run 測試。
+
+### T08 — 首次正式 AI 演進評估與報告（PR 前）
+
+目標：完成先前討論的真實 Baseline、Release 演進、多模型分組、AWBS、Compliance 及效率正式報告。保留 T07 原 ID，順序 T06 → T08 → T07。前置：T06、可用本地真實 Host／模型及歷史資源、使用者確認評估範圍與資源授權。工具免費不代表模型免費；不擅自付費、不新增正式 Runner 或 CI、不升版、不建立 PR。
+
+- [ ] T08-01 核對 Dataset SHA、AWBS v1.0、Release Metadata、Published Tag 與實際 diff，形成納入／略過版本與理由，至少 B00、最新正式版 v12.0.0（執行時核對）及一個具行為差異的歷史正式版；確認 Provider／Model ID／Host／版本、Promptfoo 版本、工具與權限、Judge／人工策略、Trial 次數及資源／費用授權。驗證：實際來源與確認範圍記入本文件，未知額度／認證／環境列阻礙，不先呼叫模型。
+- [ ] T08-02 建立隔離、可重現、等價的 B00／B03 業務狀態，使用各版自身正式資源，核對實際安裝、CLI／Skill discovery／Session 等必要證據。使用同一 Dataset SHA 完整 AWBS 共通集合（現為 58 案）、固定協議及適用產品判定（現行另 31 個產品專屬案例；歷史依有效契約），確認多輪批准與 evaluator-only 隔離。驗證：各組設定、初始狀態、版本身分及無答案洩漏；Echo 或 API-only 不作 native Host 證據。
+- [ ] T08-03 按確認 Cohort／版本，以 Promptfoo 本地配置及真實模型完成所有計畫必要 Trial；同一 Trial 共用 Benchmark／Compliance／Efficiency 證據，本地保存實際回覆、工具操作、狀態、逐條判定、失敗與重試、未決／未執行原因及 Usage。驗證：可核對原始結果，受測與 Judge 用量分離，遵守費用授權，未知量不補造，快取不冒充新 Trial。
+- [ ] T08-04 依 AWBS v1.0 案例等權與八維度權重重算，核對同組 B00 差值、Compliance、重大違規、Tokens per Pass、成本、工具呼叫／輪次／時間等效率及完整度。驗證：至少一組完整可比 B00／現行及選定歷史版；局部／不適用／未知獨立揭露，未量測分數不得補值。
+- [ ] T08-05 將實測摘要填入 evals/report.md：Provider、實際模型、Host、配置、日期、Dataset SHA、AWBS 版本、Release SHA、判定完整度、八維度、AWBS、Baseline 差、Compliance、重大失敗、資源及證據身分。同組歷史及其他組別分開。驗證：對照原始證據及公式，支援後續增量／完整重測／新模型，不提交 Trace、憑證或暫存，不重述規範。
+- [ ] T08-06 逐項覆核 A09-01～04，提交正式報告與必要暫時驗收紀錄；確認報告有真實完整可比量測，提交僅授權範圍；既有 Branch CI 受驗 SHA 與後續報告 diff 明確區分，必要時重驗影響邊界。驗證：實際 Commit、報告、原始證據與 Issue Checkbox；環境／授權／完整度不足則保持未完成，不進 T07。
 
 ### T07 — 交付準備、任務清理與 PR（另行授權）
 
 本次發布前依維護者指示另行執行 Promptfoo 真實行為測量。在確認受評候選 Commit 與資料集後、清理本任務檔案前執行。測量範圍、Host／模型、Trial 策略及 API 呼叫授權先行確認。依 [AI 行為評估架構](../../ai-maintainer-instructions/evals/architecture.md) 核對證據，取得摘要更新授權後寫入 [評估報告](../../evals/report.md)。
 
-- [ ] T07 測量檢查點：完成本次約定的發布前實測，核對受評 SHA、案例與 Trial 完整度、判定及限制。
 
-目標：在 T06 完成後，依使用者另行確認的 Release/Workspace 版本策略及交付授權準備 PR，不包含合併或發布。
+目標：在 T06 及新增 T08 全部完成後，依使用者另行確認的 Release/Workspace 版本策略及交付授權準備 PR，不包含合併或發布。T08 是本次一次性實測前置，不新增常態 CI Gate。
 
 - [ ] T07-01 核對最新 origin/main、正式 Tag/Release、Branch diff、受驗成果及實際版本決策；按授權執行 rebase/必要整合，重驗受影響內容。驗證：無遺失使用者變更、無未授權升版或舊證據冒充新 SHA；交付範圍清楚。
 - [ ] T07-02 依實際授權調整 VERSION/必要 Metadata，獨立核對 Workspace 是否應維持、發布摘要完整性及版本可用性。驗證：遵守現行 Release Management，未授權 Workspace 不變，不新增 Evals Release Gate 或未實測聲明。
-- [ ] T07-03 交付前最後覆核 A01～A08 現行勾選與證據，確認所有 PR 前適用條件已滿足、長期規範已落地，尚需 PR 實證的 A08-04 保留未完成。驗證：保留有證據的 Checkbox，確認本 task.md 不再是必要工作輸入。
+- [ ] T07-03 交付前最後覆核 A01～A09 現行勾選與證據，確認所有 PR 前適用條件已滿足、長期規範已落地，尚需 PR 實證的 A08-04 保留未完成。驗證：保留有證據的 Checkbox，確認本 task.md 不再是必要工作輸入。
 - [ ] T07-04 依授權移除 docs/issue-173/、整理為單一邏輯 Commit，參考既有 conventional commit 格式（不包含版本或 Issue 編號），建立 PR（關聯 #173，僅變更摘要，不重抄 Checklist）；不合併。驗證：實際遠端 Branch/Commit/PR、diff、清理路徑及 PR base/head 核對。此最後交付證據在檔案移除後由實際 PR 與 Issue 層承接，不重新建立 task.md。
 
 PR 建立後，依現行規範獨立核對 PR Release Validation 與 PR Release Credentials Validation 的實際 Run/Attempt/Job Log/Commit SHA、Strict Evidence Gate、Candidate 與 Credentials 證據；確認 A08-04 全部適用條件成立才更新 Issue Checkbox。此 PR 驗收不是 T07 任何 Checkbox 的前置條件，也不由本次規劃授權合併、發布或執行付費 AI。
@@ -219,6 +230,10 @@ PR 建立後，依現行規範獨立核對 PR Release Validation 與 PR Release 
 | A08-02 | T06-02 |
 | A08-03 | T06-03、T06-04 |
 | A08-04 | T06-04～05、T07、正式 PR 階段 |
+| A09-01 | T08-01、T08-02 |
+| A09-02 | T08-02、T08-03 |
+| A09-03 | T08-04、T08-05 |
+| A09-04 | T08-06 |
 
 ## 8. 執行證據管理
 
@@ -708,3 +723,11 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 2026-12-18 使用者採用方案 1（Promptfoo 為優先參考工具）。核對當前 Branch HEAD `b20db3002c046daeaacbd4109268f914e7419cac`，T02～T04 已有本地驗收紀錄；保留 §10～12 原有實證與 Checkbox，不回溯聲稱已經驗證 Promptfoo。Issue 仍維持原 42 項 Acceptance，A02-05、A04-06、A07-04 新增工具映射部分待 T05-06 實際核對。此補充決策不修改 AWBS 權重、Dataset Schema、既有案例或 Release/Runtime 契約。
 
 已查核官方文件： [MIT License](https://github.com/promptfoo/promptfoo/blob/main/LICENSE)、[Codex SDK](https://www.promptfoo.dev/docs/providers/openai-codex-sdk/)、[Claude Agent SDK](https://www.promptfoo.dev/docs/providers/claude-agent-sdk/)、[CLI](https://www.promptfoo.dev/docs/usage/command-line/)、[Assertions](https://www.promptfoo.dev/docs/configuration/expected-outputs/)、[Output formats](https://www.promptfoo.dev/docs/configuration/outputs/)。支援本地 Agent Provider、斷言、Session 與結果匯出；Codex persistent threads 須防不同案例共用上下文，不能以無快取旗標代替 Session/工作區隔離；Claude resume 須使用合法實際 Session；固定順序不能代替條件式批准。SDK/Host、認證、模型額度及可觀測證據仍由實際環境決定。Promptfoo Cost 欄位可能是估計而非帳單，Skill 偵測亦不一定是確切指令載入次數。優先在本地配置，避免不必要的雲端分享或憑證外洩。此次僅選型、規劃與文件參考，未安裝 Promptfoo、未執行其配置驗證、未進行 AI 評估，不勾選新增 T05-06。
+
+## 15. 2026-12-21 遠端驗收收尾與 PR 前首次正式實測任務
+
+1. 固定遠端 SHA `55108eb378d8d44d0e3ace42e65d290378024a18`，main `28a584a2c0304ba2592445a7d0f92a6e0e99e84e`。實際重新取得並解析 9 份 Dataset、89 個唯一 ID、96 個輸入、362 個來源定位（實體路徑與章節非空），58 共通、31 產品專屬，Q01～Q08 = 4／17／3／9／8／5／7／5。沿用 §10～12、T05／T06 已記錄的實際離線 Schema、Promptfoo 0.128.0、Echo／合成 Trace、算例及語意證據；此次未在本地重跑 Promptfoo、Ajv 或模型，原始本地合成匯出由使用者保管，不宣稱獨立重跑。
+2. 讀取 `evals/tools/promptfoo/run.py`、說明、Evals Architecture 與 report.md，核對標準函式庫、Repo 外暫存、外部 validate／Echo、cache/write/telemetry 設定及計數檢查；不呼叫真實模型、不生成分數與報告。依既有 task.md 記載的使用者同意同步 D01/D02/D10 窄例外，不擴大為正式 Runner、CI、付費呼叫或產品依賴。正式 report.md 仍「尚無實測」，T05 是工具及報告契約離線驗收。
+3. 重新取得 [Branch Validation Run 50716772813](https://github.com/kurodog870153/agent-work-kit/actions/runs/50716772813) Attempt 1：SHA `40214b1be4509bb40bf03626a747d28d29037cfc`，10/10 Job success、14 份未過期 Artifact；實際取得 Preflight 156499619343（Lean 4.37.1、50 modules、3601 theorems、9348 declarations replayed）、Strict Evidence Gate 156507523786（同 SHA、macOS cross-volume 合法 skip、Windows passed）、Confirm 156507636632（EVIDENCE_VALIDATION success）、Summary 156507707646（同 SHA、Job success）。沿用 §14.1 同 Run Summary 正文核對紀錄。受驗 SHA 至最新 Branch 的兩個 Commit 僅 task.md 改動；相對 main 的 27 條路徑含既有 Lean 工具鏈及 Summary 維護變更，非全為 Evals，正式 Run 已涵蓋，未新增 Evals CI。未觸發新 Run，不把後續報告或本規劃 Commit 冒稱該 Run 受驗 SHA。
+4. 依 §7 及上述具名證據覆核 A01～A07、A08-01～03，先前未同步的 A02～A07 及 A08-01～03 可勾選；T06-02 已由 D01/D02/D10 窄例外及 D12 本次實測邊界解除不一致，T06-05 完成適用驗收。A08-04 待正式交付／PR，新增 A09-01～04 全部未完成。本次未執行真實模型、無實測 AWBS 或成本。
+5. 依使用者指定新增 D12、A09 與 T08 六項 Checkbox；保留 T07 ID，T06 → T08 → T07。首次至少一個完整可比 Cohort 含 B00、現行及一個行為差異歷史版；其他影響版本及模型依確認範圍逐步加入。Provider／Model／Host、版本範圍、Trial、Judge、認證及資源／費用尚待確認；未完成實測不得建立 PR。此次為驗收與規劃，不代表真實模型或付費執行授權。
