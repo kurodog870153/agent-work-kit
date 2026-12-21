@@ -625,7 +625,7 @@ fn the_declared_request_contract_matches_the_serde_type() {
         ("default", REQUEST),
         (
             "reference",
-            r#"{"schema":"skill-resolve-request","selections":[{"skill":"work","nodes":["task/programming-language/java"],"references":[{"node":"task/programming-language/java","name":"lombok.md"}]}]}"#,
+            r#"{"schema":"skill-resolve-request","selections":[{"skill":"work","nodes":["technical/programming-language/java"],"references":[{"node":"technical/programming-language/java","name":"lombok.md"}]}]}"#,
         ),
     ] {
         let value: ContractValue = serde_json::from_str(text).unwrap();

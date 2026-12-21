@@ -65,6 +65,20 @@ def expected_skill_tree(skills):
     return skill_expectation(directories, files)
 
 
+def assert_package_skill_tree(source, packaged):
+    """Compare actual extracted resources against the independent checkout tree."""
+    expected = expected_skill_tree(source)
+    actual = expected_skill_tree(packaged)
+    if actual != expected:
+        raise AssertionError("packaged Skills differ from repository resources")
+    for relative in ENTRY_TEMPLATES:
+        if (source / relative).read_bytes() != (packaged / relative).read_bytes():
+            raise AssertionError(f"packaged Skill entry template differs: {relative}")
+    if {path.name for path in packaged.iterdir()} != set(SKILL_ROOTS):
+        raise AssertionError("unexpected packaged Skill roots")
+    return expected
+
+
 def expected_zip_skills(archive):
     """Use the verified transfer archive's members without extracting it again."""
     directories = set()

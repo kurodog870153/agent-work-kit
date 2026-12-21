@@ -412,9 +412,9 @@ theorem independent_authorization_survives_review_changes :
   | refl => simp at seed
   | tail previous edge => simp [prerequisites] at edge
 
--- Task technical nodes hand off only applicable material constraints to the
--- formal specification; Execute consumes that specification, not Task bodies.
--- Semantic applicability and sufficiency of wording remain source review.
+-- Task preserves material, task-specific constraints in the formal specification.
+-- Execute independently selects applicable Technical policies and preserves the
+-- approved specification. Completeness of policy selection and wording are Host facts.
 def carriedConstraints (constraints : List (String × Bool)) : List String :=
   (constraints.filter fun c => c.2).map Prod.fst
 

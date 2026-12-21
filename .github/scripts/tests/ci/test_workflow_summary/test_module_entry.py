@@ -1,4 +1,5 @@
 """Exercise the production module entry and writer in a subprocess."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ from unittest.mock import patch
 
 from . import CI_SCRIPTS
 from .fixtures import run_env
+from workflow_summary.normalization.summary import normalize_summary
+from workflow_summary.rendering.document import render_summary
 from workflow_summary.context import read_context
 from workflow_summary.generate import generate
 from workflow_summary.models.context import WorkflowKind
@@ -45,6 +48,8 @@ class EntryTests(unittest.TestCase):
         }}}
 
         def committed_text(context, filename, *, baseline=False):
+            if filename == "formal-verification/lean-toolchain":
+                return Record(data="leanprover/lean4:v4.36.0\r\n")
             if filename.startswith(".github/workflows/"):
                 return Record(data=(context.repository_root / filename).read_text(encoding="utf-8"))
             return Record()
@@ -63,6 +68,10 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(evidence, {})
         self.assertTrue(all(call.args[0].platform == "macos-arm64" for call in read.call_args_list))
         self.assertEqual(options["evidence_issues"]["windows-x64-msvc", "rust-tests"], "Unresolved Producer Attempt")
+        markdown = render_summary(normalize_summary(
+            context, datetime.now(timezone.utc), needs, jobs, job_sources, evidence, sources, **options,
+        ))
+        self.assertIn("**Pinned Lean version:** v4.36.0", markdown)
 
     def test_four_module_entrypoints_write_one_document_with_formal_failure(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -79,6 +88,8 @@ class EntryTests(unittest.TestCase):
                     self.assertEqual(sum(line.startswith("# ") for line in markdown.splitlines()), 1)
                     self.assertIn("Failed", markdown)
                     self.assertIn("Incomplete", markdown)
+                    if kind != "credentials":
+                        self.assertIn("**Pinned Lean version:** Unavailable", markdown)
 
     def test_argument_context_and_writer_errors(self):
         with tempfile.TemporaryDirectory() as directory:

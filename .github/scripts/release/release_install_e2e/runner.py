@@ -16,7 +16,7 @@ from .scenarios.configuration import (
 from .scenarios.installation import exercise_cli_entries, install_package
 from .scenarios.recovery import verify_first_install_rollback, verify_update_recovery
 from .scenarios.source_install import verify_source_install
-from .verification import expected_skill_tree
+from .verification import assert_package_skill_tree
 
 
 def exercise_package(package, root, platform, info, expected_skills, host_evidence, zip_path, default, custom):
@@ -93,7 +93,7 @@ def run(args):
             register_windows_e2e_clis(package / "bin/work.exe", package / "bin/skill.exe")
             verify_cli_entries(package, args.platform)
             packages[host], infos[host], archives[host] = package, info, archive
-            skill_trees[host] = expected_skill_tree(package / "skills")
+            skill_trees[host] = assert_package_skill_tree(repository / "skills", package / "skills")
         shared_home = root / "custom installation"
         shared_home.mkdir()
         shared_base = root / "自訂 custom target"

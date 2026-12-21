@@ -148,11 +148,15 @@ skills/
 │   └── instructions/
 │       ├── instructions.md
 │       ├── task/
-│       │   ├── instructions.md
-│       │   └── <category>/instructions.md
-│       └── execute/
+│       │   └── instructions.md
+│       ├── execute/
+│       │   └── instructions.md
+│       └── technical/
 │           ├── instructions.md
-│           └── <category>/instructions.md
+│           ├── programming-language/
+│           ├── application/
+│           ├── framework/
+│           └── domain/
 └── tooling/
     ├── SKILL.md
     └── instructions/
@@ -234,18 +238,19 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 
 | 節點 | 職責 |
 | --- | --- |
-| Root | 正式紀錄前的功能適用性與實質價值評估、Discussion／TASK／Execution／Acceptance／Correction／Record repair 功能摘要；正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
-| Task | 單一需求討論、成果導向規劃、Preview 審查及修訂入口；其技術節點保存具有實質價值的偏好、限制、風險及驗收要求。 |
-| Execute | 僅保留 Execute Root；依正式 TASK 及必要按需查詢自主執行、驗證、紀錄及驗收。 |
+| Root | 一般工作、必要規範選取與成果完整性、正式紀錄前的功能適用性與實質價值評估、Discussion／TASK／Execution／Acceptance／Correction／Record repair 功能摘要；正式資料須經 Work CLI 管理、保存已確認需求／決策及工作紀錄、不得擅改需求與驗收條件、正式操作所需批准。 |
+| Task | 單一需求討論、成果導向規劃、Preview 審查及修訂；僅負責正式規劃流程與規格。 |
+| Execute | 依正式 TASK、適用規範及必要按需查詢自主執行、驗證、紀錄及驗收；僅負責正式執行流程。 |
+| Technical | 獨立管理技術偏好、限制、安全、風險及驗證政策，不管理正式資料或工作階段。 |
 
-1. Task、Execute 為同一 Root 的子節點，不另建特殊 `general/`。
-2. Task 技術規範按程式語言、應用、框架及跨技術領域等獨立維度分類，由 Host 選取及組合；只建立有實際規範的節點。跨技術規範使用獨立 Node，特定節點的條件式補充使用其直接 Reference，不新增跨節點路由或技術 Registry。
-3. Execute 無技術子節點；正式 TASK 保存適用的必要技術限制、決策及驗收條件，執行只載入 Shared、Work Root、Execute Root 與必要正式資料查詢，不重新載入 Task 技術指令；仍可按需讀取目標專案規範及技術證據。
+1. Task、Execute、Technical 為同一 Root 的獨立子節點；Task 與 Execute 無技術子節點，不另建特殊中間層。
+2. Technical 技術規範按程式語言、應用、框架及跨技術領域等獨立維度分類，由 Host 選取及組合；只建立有實際規範的節點。跨技術規範使用獨立 Node，特定節點的條件式補充使用其直接 Reference，不新增跨節點路由或技術 Registry。
+3. Host 依實際工作、需求、風險及專案事實選齊全部必要適用 Technical 規範及宣告 Reference，一般工作、Task、Execute 均適用；不需另行能力確認。依 Shared 重新評估及切換，重用仍有效且適用的來源，移除不再適用者。Skill CLI 驗證已選來源與結構，不判斷自然語言適用性；合法子集不證明語意完整。必要來源失效或強制規範無法滿足時停止相依操作。正式 TASK 保存任務特有需求、重要限制、已確認決策及可觀察 Criteria，不重抄通用技術政策；現行政策與批准規格衝突時不得擅改規格。
 4. Revise、Correction 是正式資料功能；Correction 共用規範集中 Work Root，Task 處理需求與規格修訂，Execute 判斷實質影響及重新驗收，不另建獨立 Node、預建 Reference 或固定流程；不提供資料 Migration。
 5. Host 依各正式功能的實質紀錄價值與 CLI 契約選擇操作；無正式紀錄價值的一般工作依適用規範、授權及必要驗證處理，不以任務規模或固定風險門檻強制流程，也不豁免既有正式義務。不使用固定操作角色事件映射；CLI 狀態查詢不決定下一步。
 6. 明確要求執行或續作已批准且已授權的正式 TASK 時，Host 依 Work Root 與 Shared 選取 Execute，沿用有效來源、選取及授權。必要事實不明、來源失效或與有效拒絕衝突時停止相依操作，先處理缺口。
 
-7. [Work Root 的測試覆蓋規範](../../skills/work/instructions/instructions.md#automated-test-coverage) 適用於啟用 Work 後的一般工作與正式 TASK。Task 與 Execute 依祖先鏈繼承。Task 保存具實質價值的限制與驗收條件，Execute 核對實際 Criteria、保存證據並提供 Red／Green 建議。測試層級、方法與順序由 Host 依實際行為及目標專案選擇。
+7. [Software Development](../../skills/work/instructions/technical/domain/software-development/instructions.md) 管理適用軟體工作的防取巧、測試及 Red／Green，並不以正式 TASK 為前提。Rust、Lean 各屬語言節點，Formal Verification 另屬獨立領域；依實際需求選取，不因語言自動套用形式化驗證。Work Root 保存通用成果與驗證完整性，Task 保存任務特有驗收要求，Execute 核對實際證據。
 
 ### 4.2 正式資料邊界
 
@@ -308,7 +313,7 @@ Node 下的 `references/` 按需建立。以上為儲存庫及套件邏輯結構
 3. **執行紀錄**
    1. 不要求逐一記錄每次指令、工具操作或驗證步驟，也不事前綁定每次工具操作。Host 自主決定實質 Execution／Attempt 粒度、實作及安全重試；未知結果先確認實際狀態，未確認的實質規格或授權變更須先處理。
    2. Host 在適用階段結束、安全暫停或回報前，以實際 TASK 版本保存並確認有意義的成果、失敗或可觀察的中斷。保存失敗或未知時如實回報並查核正式狀態。中斷後依可驗證證據及當前授權恢復，保留歷史且避免重複 Attempt。一般工作及沒有實際執行的獨立驗收無須建立 Execution。
-   3. Red/Green 為建議策略，不是固定 TDD 流程。保留必要測試、有效 Red、回歸及真實證據；額外驗證記錄於 Execution，不新增 Optional Criterion 或測試管理機制。
+   3. 適用的開發驗證方法依第 4.1 節 Technical 規範；額外驗證記錄於 Execution，不新增 Optional Criterion 或測試管理機制。
 4. **完成與驗收**
    1. AI／Host 或指定使用者提出驗收結論，Work 保存結論與來源，不自行判斷外部執行或驗收結果的真實性。
    2. Open TASK 所有目前有效 Criteria 通過且前置成果可用才允許完成；歷史 Completed 不自動代表目前有效。

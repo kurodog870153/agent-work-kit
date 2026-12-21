@@ -46,11 +46,18 @@ class ReleasePackageTests(unittest.TestCase):
                 with self.subTest(host=host):
                     entries = verify_zip(path)
                     self.assertEqual(set(entries), expected)
-                    self.assertFalse(any(
-                        part in {"formal-verification", ".lake", "ai-maintainer-instructions"}
+                    # The runtime domain shares its name with the repository's Lean project.
+                    self.assertIn(
+                        "skills/work/instructions/technical/domain/formal-verification/instructions.md",
+                        entries,
+                    )
+                    maintainer_entries = [name for name in entries if
+                        Path(name).parts[0] == "formal-verification" or any(
+                        part in {".lake", "ai-maintainer-instructions"}
                         or part.endswith((".lean", ".olean"))
                         or part in {"lean-toolchain", "lakefile.toml", "lake-manifest.json"}
-                        for name in entries for part in Path(name).parts))
+                        for part in Path(name).parts)]
+                    self.assertEqual(maintainer_entries, [])
                     verify_binary_identity(path, identity)
                     with zipfile.ZipFile(path) as archive:
                         self.assertEqual(set(archive.namelist()), expected | {"SHA256SUMS"})

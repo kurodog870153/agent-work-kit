@@ -11,7 +11,7 @@ use crate::port::SourceStore;
 /// Metadata of one direct child node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Child {
-    /// Node path from the Root, such as `task/planning`.
+    /// Node path from the Root, such as `technical/programming-language`.
     pub node: String,
     pub frontmatter: Frontmatter,
 }

@@ -179,6 +179,9 @@ def collect_summary(context, needs):
     job_sources = {role: source for role, job in jobs.items()
                    if (source := producer_source(context, job).value) is not None}
     version_files, version, issues = _versions(context)
+    lean_toolchain = read_commit_text(context, "formal-verification/lean-toolchain").data
+    lean_match = re.fullmatch(r"leanprover/lean4:(v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)",
+                              lean_toolchain.strip()) if isinstance(lean_toolchain, str) else None
     evidence, evidence_sources = {}, {}
 
     def store(key, record):
@@ -198,4 +201,5 @@ def collect_summary(context, needs):
     return (jobs, job_sources, evidence, evidence_sources), {
         "attempt_record": run_attempt(context), "evidence_issues": issues,
         "version_files": version_files, "expected_assets": expected,
+        "lean_version": lean_match[1] if lean_match else None,
     }

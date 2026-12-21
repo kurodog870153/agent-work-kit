@@ -21,22 +21,31 @@ Agent Work Kit（`agent-work-kit`）提供 Work 與 Tooling 兩個 Skill，協�
 
 ## 3. 使用方式
 
-在專案中開啟 Codex 或 Claude Code，直接描述想完成的工作。Codex 使用 `$work`，Claude Code 使用 `/work`。Host 依各功能的適用性與正式紀錄價值推薦；啟用 Work 不代表每個工作都要建立 Discussion 或 TASK，也不授予操作權限。
+### 3.1 第一次使用 Work
 
-以下為使用情境，並非固定模式或必經流程：
+安裝後，在要工作的專案目錄開啟 Codex 或 Claude Code，依你使用的工具輸入下列其中一個指令。
 
-1. **一般工作**：例如 `$work 修正設定頁的明確拼字錯誤`。不需要正式紀錄時，依既有授權直接處理、驗證及回報，不必先建立 TASK。
-2. **正式討論**：例如 `$work 討論並記錄快取失效策略的需求與決策`。需要正式歷史時保存 Discussion；必要釐清一次問一題，明確需求不強制問答。之後可從同一份 Discussion 恢復，不必立即建立 TASK。
-3. **正式任務規劃**：例如 `$work 根據已確認需求規劃聯絡表單的交付成果及驗收條件`。需要正式規格時，保存、審查並明確批准由內容摘要識別的實際候選，取得發布授權後才發布 TASK。原樣重存可沿用仍有效的批准。
-4. **正式任務執行與續作**：指定已批准的正式 TASK 並授權執行。Host 按需選取 Execute，依實際規格、前置成果及驗收條件工作，在適用階段結束、安全暫停或回報前保存並確認實際成果及證據。
+1. **Codex**　`$work 修正設定頁的拼字錯誤`
+2. **Claude Code**　`/work 修正設定頁的拼字錯誤`
 
-目前適用且有實質價值的多項功能可以同次推薦，由使用者獨立選擇。候選批准與發布、執行授權也可以在審查實際候選後同次明確給予，但各自獨立，未授權的操作不執行；既有有效授權不必重複取得。正式 TASK 的必要驗收及完成條件不因互動簡化而改變。
+把範例文字換成自己的目標即可。像拼字修正這類範圍明確的小事，AI 可在你授權的範圍內直接處理、驗證並回報。需要保留正式紀錄時，可以直接在指令中說明，也可以在 AI 提出建議時再選擇。
 
-Host AI 會透過安裝入口與內建契約探索所需操作；使用者只需描述目標與授權範圍。CLI 的契約與探索設計見 [CLI 架構](ai-maintainer-instructions/cli/architecture.md#4-公開契約與資料流)，Host 的使用責任見 [Skill 架構](ai-maintainer-instructions/skills/architecture.md#35-cli-契約)。
+### 3.2 保存正式紀錄或續作
 
-Tooling 是獨立的 Skill，不依賴 Work 或 Global Instructions，可以單獨使用；Work 的操作需要工具規範時，Host 依原生 Skill Discovery 與使用者有效決定，按需獨立啟用 Tooling。載入 Tooling 不代表授權執行工具。
+1. **保留需求與決策**。例如「討論快取失效策略，並把需求與決策記到 Discussion」。之後可以請 AI 從同一份 Discussion 繼續。
+2. **規劃交付與驗收**。例如「根據這份 Discussion 規劃聯絡表單的交付成果與驗收條件」。AI 會準備 TASK 候選供你審查。確認實際候選後，再明確批准該版本並授權發布。
+3. **執行或接續既有 TASK**。例如「接續執行 TASK `<ID>`，完成後記錄驗收結果」。提供 TASK ID 和執行授權，AI 會依正式規格與前置成果執行，並保存結果及驗收證據。必要驗收全部通過後，TASK 才能完成。
 
-Work 的 Task 按需組合適用技術規範，將必要限制、決策及驗收標準保存至正式 TASK；Execute 以正式 TASK 為依據自主執行、驗證與記錄，不重新載入 Task 技術指令。Work／Skill CLI 保持正式資料與指令來源的既有責任邊界。
+候選批准、發布授權與執行授權各自獨立。在各項前置條件都滿足時，可以在同一則回覆中分別給予。詳細流程見 [Skill 架構的 Work 章節](ai-maintainer-instructions/skills/architecture.md#4-work-skill)。
+
+### 3.3 單獨使用 Tooling
+
+只想確認某項操作適用的工具規範時，可以單獨啟用 Tooling。這也適用於未啟用 Global Instructions 的安裝。例如，請 AI 先確認透過 MCP 讀取專案檔案時應遵守哪些規範。
+
+1. **Codex**　`$tooling 先確認透過 MCP 讀取這個專案檔案時適用的工具規範`
+2. **Claude Code**　`/tooling 先確認透過 MCP 讀取這個專案檔案時適用的工具規範`
+
+AI 會依操作目標與目前可用的工具選擇規範。實際操作仍須符合你在 Codex 或 Claude Code 中給予的授權。
 
 ## 4. 正式紀錄離線修復
 
