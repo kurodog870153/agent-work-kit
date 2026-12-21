@@ -11,6 +11,7 @@
 | [cli/](cli/) | Rust Workspace 架構、crate 職責、公開契約、資料流及測試。 |
 | [formal-verification/](formal-verification/) | Lean 業務與指示協議規格、規則變更範例、證明完整性、工具鏈與 CI／交付邊界，以及形式化與實作驗證的責任邊界及測試承接。 |
 | [skills/](skills/) | Skill 架構、共用文件契約、規範載入及 Work／Tooling 責任邊界。 |
+| [evals/](evals/) | AI 行為案例、本地評估、AWBS、跨 Release 比較及正式實測摘要。 |
 
 ## 2. 規範載入
 

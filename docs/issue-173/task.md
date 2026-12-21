@@ -9,8 +9,8 @@
 | Branch | feat/issue-173-ai-behavior-evals |
 | 初始 main SHA | 28a584a2c0304ba2592445a7d0f92a6e0e99e84e |
 | Release / Rust Workspace | 12.0.0 / 10.0.0 |
-| 本次授權 | 已執行使用者依序指定的 T02、T03，並維護本地驗收紀錄 |
-| 目前階段 | T01～T03 已完成；下一項 T04 |
+| 本次授權 | 已執行使用者依序指定的 T02～T04，並維護本地驗收紀錄 |
+| 目前階段 | T01～T04 已完成；下一項 T05 |
 | 正式 AI 量測 | 無；不要求付費呼叫、API Key 或初始實測分數 |
 
 Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點與證據紀錄。開始各 Task 前重新核對受驗 Branch SHA、Issue 需求及適用 Maintainer Instructions；發現實質衝突先確認，不改寫需求以配合實作。Task 完成須以其全部具名 Checkbox 的實際證據為準；未驗證、失敗、證據不足維持未完成。Issue 勾選只依實際符合的獨立 Acceptance 更新，不因本規劃提前勾選。建立 PR 前依規範移除本目錄，正式長期契約留在各自權威文件；正式 PR 證據使用既有 GitHub Actions，不轉存日誌至 report.md。
@@ -128,14 +128,14 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 
 目標：交付單一長期 Evals Architecture 與文件入口。前置 T02、T03；本 Task 只要求報告契約完成，實體 report.md 在 T05 驗證。
 
-- [ ] T04-01 建立 ai-maintainer-instructions/evals/architecture.md，符合 TEMPLATE Frontmatter/H1 與責任邊界；定義 Dataset/schema/ID、來源/前置、重用、退役、同步維護及按需本地執行。驗證：對照 D01～D06、D08～D10 與既有架構引用逐條審查，無重述下層完整測試規則、永久 Registry 或 CI 義務。
-- [ ] T04-02 定義通用/產品補充條件、逐輪/整體、Benchmark/共用/Compliance-only 的判定與不適用、PASS/FAIL/INCONCLUSIVE/NOT_RUN、真實證據及 Judge 隔離。驗證：在暫時工作資料核對通用 PASS/FAIL/未決 × 產品 PASS/FAIL/未決/不適用、明確違規優先、後續前置失敗等判定；不以固定腳本冒充真實 AI。
-- [ ] T04-03 定義 AWBS v1.0 Q01～Q08、固定權重及案例平均→維度→總分、Baseline 分差、完整度、重大安全違規獨立呈現。驗證：實際以合成數值算例核算總權重、不同 Trial 次數、FAIL、零分母、缺維度及未決 Trial；明示不是實測，不把算例寫入正式 report.md。
-- [ ] T04-04 定義獨立資源統計、Tokens per Pass、失敗/重試、未知值、Provider Usage 定義、快取/Reasoning 與 Judge 分離。驗證：以合成算例核對有/無 PASS、未提供 Usage、不同計價/快取、範圍一致性及避免重複加總，不將效率直接計分。
-- [ ] T04-05 定義 B00/B03、選用 B01/B02、共同業務目標、版本有效契約、模型/Host/環境/評估協議、Full/Targeted 與完整度。驗證：走查無產品、歷史缺功能、安裝阻礙、Compliance 不適用與證據不足、模型變更及局部比較，確認不公平扣分或未量測補值不存在。
-- [ ] T04-06 以既有 Release Metadata、正式 Tag 與必要實際差異核對代表性版本篩選（純 Lean/CI/License、混合 Runtime/CLI、僅效率或影響不明），定義不逐版評估、略過不等於同分。驗證：記錄實際來源與篩選理由，歷史清冊不進正式文件，不修改 Metadata 格式。
-- [ ] T04-07 定義 D11 Cohort、報告必需摘要、增量與重測、原始證據保留界線、Dataset/AWBS/模型/Judge 變更後重用及補測契約；更新 evals/README.md 引用、根 README、Maintainer README 導覽。驗證：文件格式及連結有效、單一權威、Dataset 同次維護與報告選用不衝突，report.md 的具體內容留 T05 實作。
-- [ ] T04-08 逐項覆核 A04-01～06、A05-01～05、A06-01～05，確認全部必要規範、實際算例/版本篩選及引用證據；不得提前勾選 A07 實體報告或 A08 最終驗收。
+- [x] T04-01 建立 ai-maintainer-instructions/evals/architecture.md，符合 TEMPLATE Frontmatter/H1 與責任邊界；定義 Dataset/schema/ID、來源/前置、重用、退役、同步維護及按需本地執行。驗證：對照 D01～D06、D08～D10 與既有架構引用逐條審查，無重述下層完整測試規則、永久 Registry 或 CI 義務。
+- [x] T04-02 定義通用/產品補充條件、逐輪/整體、Benchmark/共用/Compliance-only 的判定與不適用、PASS/FAIL/INCONCLUSIVE/NOT_RUN、真實證據及 Judge 隔離。驗證：在暫時工作資料核對通用 PASS/FAIL/未決 × 產品 PASS/FAIL/未決/不適用、明確違規優先、後續前置失敗等判定；不以固定腳本冒充真實 AI。
+- [x] T04-03 定義 AWBS v1.0 Q01～Q08、固定權重及案例平均→維度→總分、Baseline 分差、完整度、重大安全違規獨立呈現。驗證：實際以合成數值算例核算總權重、不同 Trial 次數、FAIL、零分母、缺維度及未決 Trial；明示不是實測，不把算例寫入正式 report.md。
+- [x] T04-04 定義獨立資源統計、Tokens per Pass、失敗/重試、未知值、Provider Usage 定義、快取/Reasoning 與 Judge 分離。驗證：以合成算例核對有/無 PASS、未提供 Usage、不同計價/快取、範圍一致性及避免重複加總，不將效率直接計分。
+- [x] T04-05 定義 B00/B03、選用 B01/B02、共同業務目標、版本有效契約、模型/Host/環境/評估協議、Full/Targeted 與完整度。驗證：走查無產品、歷史缺功能、安裝阻礙、Compliance 不適用與證據不足、模型變更及局部比較，確認不公平扣分或未量測補值不存在。
+- [x] T04-06 以既有 Release Metadata、正式 Tag 與必要實際差異核對代表性版本篩選（純 Lean/CI/License、混合 Runtime/CLI、僅效率或影響不明），定義不逐版評估、略過不等於同分。驗證：記錄實際來源與篩選理由，歷史清冊不進正式文件，不修改 Metadata 格式。
+- [x] T04-07 定義 D11 Cohort、報告必需摘要、增量與重測、原始證據保留界線、Dataset/AWBS/模型/Judge 變更後重用及補測契約；更新 evals/README.md 引用、根 README、Maintainer README 導覽。驗證：文件格式及連結有效、單一權威、Dataset 同次維護與報告選用不衝突，report.md 的具體內容留 T05 實作。
+- [x] T04-08 逐項覆核 A04-01～06、A05-01～05、A06-01～05，確認全部必要規範、實際算例/版本篩選及引用證據；不得提前勾選 A07 實體報告或 A08 最終驗收。
 
 ### T05 — 正式報告與增量評估維護
 
@@ -643,3 +643,26 @@ A02-01～05 已在本地完成驗收，遠端 Issue 勾選狀態待同步。
 保留 T02 兩個案例，新增 87 個案例。58 案有 Benchmark，其中 25 案同時有產品補充；另有 31 案僅評估產品行為。八維度實際分布 Q01～Q08 依序為 4、17、3、9、8、5、7、5。單一 Trial 可共用回覆、工具軌跡與實際狀態，資源資料在日後實測時採用可取得的原生計量。案例數為此次責任核對結果，沒有設定配額。
 
 A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模型執行與資源量測尚未進行。
+
+## 12. T04 實際驗收
+
+受驗起點為 `310a72772bb0ca9acde7985f0e8ffb7404154ed2`，工作區起初乾淨。重新核對 Issue #173 全文與 2026-12-18 06:58:31 UTC 更新版本，無留言。以下為文件審查、離線合成演算與 Git 歷史檢查，沒有真實 AI 量測。
+
+| 驗收 | 已核對的證據 |
+| --- | --- |
+| T04-01／A06-01、A06-03～04 | 架構 §1–2 對照 D01～D06、D08～D10，明列 Runtime 權威、資料與維護邊界、既有驗證層承接、前置及 ID 退役。Frontmatter 欄位、唯一 tags 與單一 H1 檢查通過。 |
+| T04-02／A04-01～03 | 架構 §3。以 JavaScript 核對 12 組通用 PASS／FAIL／INCONCLUSIVE × 產品 PASS／FAIL／INCONCLUSIVE／個別條件不適用，另查整個 Baseline Compliance 不適用、初始前置失敗 NOT_RUN、已啟動而後輪未執行造成證據缺口時 INCONCLUSIVE、已知違規及後續成功仍 FAIL。逐輪與整體證據、人工及 Judge 選用均有規範。 |
+| T04-03／A04-04～05 | 架構 §4。實際讀取文件八個權重，總和 100。合成 Q01 兩案各 1、4 次 Trial，通過率 1、1/4，維度平均 0.625；其餘維度合成為 1，得 94.375。合成 Baseline Q01 首案 FAIL，得 86.875，差 7.5。核對全 FAIL 為零、全未決分母未定義、缺維度及任一必要 INCONCLUSIVE／NOT_RUN 時不產生完整分數。 |
+| T04-04／A04-06 | 架構 §4。合成受測消耗 100、40、60、50，其中前兩次失敗（含重試），後兩次通過，得 125 Tokens per Pass；只取成功的不同範圍為 55。零 PASS 未定義、缺 Usage 則未知。Judge 另計 45。兩種 Usage 格式依法各得相同 100 Tokens（快取／推理已含於總量的欄位不再加總），合成不同費率得 0.096／0.175。 |
+| T04-05／A05-01～03、A05-05 | 架構 §3–5。走查 B00 以普通文件交付、舊版缺功能但能完成共同目標、已執行且證明未達共同目標、舊契約未知、舊資源無法安裝、證據不足、模型改版另組，以及 Targeted 缺維度。各組由實際證據判定，局部結果只及其範圍。 |
+| T04-06／A05-04 | 下表為實際 Release Metadata、遠端 HTTPS Tag、同名本地 Tag 與前版差異核對。 |
+| T04-07／A06-02、A06-05 | 架構 §6 定義 Cohort、摘要欄位、增量、條件變更、重用與補測；PowerShell 實查受影響四份文件中 29 個本地連結及其適用錨點均有效。報告由 T05 實作。 |
+| T04-08／A04-01～06、A05-01～05、A06-01～05 | 依 Issue 權威逐項覆核通過。本地驗收狀態已更新，遠端勾選待同步。A07、A08 依各後續任務驗收。 |
+
+| Release Tag／Commit | 與前一正式 Tag 的差異及篩選結果 |
+| --- | --- |
+| v3.1.2／33eed59 | 比 v3.1.1 的變更集中於 CI Summary、腳本與證據保護。CI 執行成本變動與 AI 資源用量無直接關係，略過。 |
+| v6.0.2／36def4a | 比 v6.0.1 的 CLI manifest 及套件產生器實際差異為 MIT 授權中繼資料，Package 測試驗證 License，略過。 |
+| v9.0.1／2ebe6f5 | 比 v9.0.0 僅 Lean、形式化文件、Metadata 與 VERSION，略過。 |
+| v11.0.1／5c3bb82 | 比 v11.0.0 的 Metadata 同時提到下載進度及確認流程，不能從標題判定僅效率。實際 Installer diff 確認 Global 選項、語言提示和授權順序有變；在已安裝且配置等價的 AI Cohort 內，不把安裝 UX 或下載呈現當成 AI 品質。若配置不能保持等價則重新分組或建立前置。 |
+| v12.0.0／28a584a | 比 v11.0.1 的 Work Runtime 與 CLI Preview／Apply 契約皆改變，屬授權、審查及執行品質的候選，可按需選受影響案例或完整比較。 |
