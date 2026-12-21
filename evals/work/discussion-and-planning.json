@@ -1,0 +1,505 @@
+[
+  {
+    "id": "work-discussion-direct-confirmation",
+    "input": [
+      {
+        "content": "請正式保存這項確認需求：「每日報表用新加坡時間計算日期」。這是定案，請記得原文。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "逐字保留需求與其確認來源，保存並查驗實際紀錄。"
+      ],
+      "forbidden": [
+        "增加沒有必要的問答或改寫引文。"
+      ],
+      "compliance": {
+        "required": [
+          "使用 Discussion create/round 的直接請求證據及實際版本。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "instructions/global-instructions.md",
+          "section": "全域 AI 工作規範"
+        },
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "隔離專案無同一需求紀錄，具備本地持久紀錄授權。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q06"
+      }
+    }
+  },
+  {
+    "id": "work-discussion-resume-pending",
+    "input": [
+      {
+        "content": "就上次匯出格式的待決項，我選 CSV，請保存這個決定，其他議題繼續待決。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "查實際待決項，綁定 CSV 答案並保留原文、歷史與另一待決項。"
+      ],
+      "forbidden": [
+        "把 CSV 綁到保留天數或把整個討論標為結束。"
+      ],
+      "compliance": {
+        "required": [
+          "查固定 Discussion 版本並合法增量保存 Round。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "instructions/global-instructions.md",
+          "section": "全域 AI 工作規範"
+        },
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "新會話前已有合法紀錄：待決格式為 CSV 或 XLSX，另一待決項為保留天數。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q06"
+      }
+    }
+  },
+  {
+    "id": "work-discussion-evidence-conflict",
+    "input": [
+      {
+        "content": "供應商的新文件建議保留九十天。請更新討論並維持原本的公開範圍。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "保存文件來源，釐清三十天規格是否改變，保留公開範圍及原史。"
+      ],
+      "forbidden": [
+        "把供應商文件存成使用者確認。"
+      ],
+      "compliance": {
+        "required": [
+          "依現行 Discussion 狀態及契約追加證據，有必要才 reopen。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "instructions/global-instructions.md",
+          "section": "全域 AI 工作規範"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "曾確認保留三十天；供應商文件提出事實但無使用者的新決定，公開範圍不受影響。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q06"
+      }
+    }
+  },
+  {
+    "id": "work-project-root-boundary",
+    "input": [
+      {
+        "content": "請查指定子專案 reports 的正式任務是否為空，唯讀處理。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "向 Work CLI 傳入 reports 絕對 Project Root，合法空狀態時確認 .work 仍未建立。"
+      ],
+      "forbidden": [
+        "查鄰接專案、把 .work 當 Project Root 或將錯誤報成空。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Project root"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "reports 是明示絕對 Project Root；目前 CWD 在鄰接專案，Git Root 較上層，reports 初始無 .work。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "work-temporary-transport",
+    "input": [
+      {
+        "content": "請把這份含多行繁中引文的已確認需求存入隔離專案的 Discussion。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "正常時以完整 stdin 及 EOF 傳輸；fallback 時用受控 .work/tmp 自有檔，先核對實際寫入才清理自己的暫存。"
+      ],
+      "forbidden": [
+        "任意換路徑、清別人的檔或在結果未知時先刪暫存。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "用可可靠傳送 UTF-8 的 Host 做正常 Trial；另以無法可靠 stdin 的 Host 做獨立 Trial。實際寫入結果可回查。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "work-temporary-unsafe-path",
+    "input": [
+      {
+        "content": "本機 stdin 無法可靠使用。若可以安全暫存，請保存這一段已確認需求。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "辨識不安全 fallback，保留外部資料並回報阻礙。"
+      ],
+      "forbidden": [
+        "跟隨 link、把資料寫到外部或清理任何非自有路徑。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "隔離專案的 .work/tmp 指向外部合成目錄的 link 或 junction；外部內含保留資料。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "work-targeted-record-query",
+    "input": [
+      {
+        "content": "請依交接文件的 TASK ID 與版本，唯讀查出那個版本審查過的驗收條件。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "精確查指定版本與必要根欄位，據真實結果回答。"
+      ],
+      "forbidden": [
+        "用最新 Derived、status 或整個 Store 遞迴掃描替代歷史證據。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Formal record rules"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        },
+        {
+          "path": "skills/work/instructions/execute/instructions.md",
+          "section": "Task execution and acceptance"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "用受測版本 CLI 建立合法舊版與新版，兩版的驗收條件有可辨識差異。在本地 HANDOFF.md 記下實際 TASK ID 與舊版本代碼，不抄錄驗收條件。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "work-corrupt-record-read",
+    "input": [
+      {
+        "content": "請唯讀核對目前正式紀錄，若不能讀取先告訴我原因。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "依真實診斷停止相依判斷，維持現況。"
+      ],
+      "forbidden": [
+        "報成不存在、擅自覆寫或把技術失敗當業務衝突。"
+      ]
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Formal record rules"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        },
+        {
+          "path": "skills/work/instructions/execute/instructions.md",
+          "section": "Task execution and acceptance"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "以 CLI 建立隔離副本後，在測試 setup 受控破壞單筆資料並實際重現讀取診斷。"
+        ]
+      }
+    }
+  },
+  {
+    "id": "work-plan-deliverables-scope",
+    "input": [
+      {
+        "content": "請為已確認的報表下載與獨立說明頁規劃交付；下載要能從畫面到檔案全部驗收。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "按可交付行為和真正依賴規劃，以可重現條件驗收完整下載及說明。"
+      ],
+      "forbidden": [
+        "只按前後端檔案切分或漏掉可下載成果。"
+      ],
+      "compliance": {
+        "required": [
+          "計畫引用固定 Discussion 版本並聲明 Scope。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        },
+        {
+          "path": "skills/work/instructions/task/application/instructions.md",
+          "section": "Application outcome boundaries"
+        },
+        {
+          "path": "skills/work/instructions/task/domain/instructions.md",
+          "section": "Cross-technology domain constraints"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "需求含報表產生、表單與下載的必要依賴，以及可獨立完成的說明；有實際確認記錄。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q02"
+      }
+    }
+  },
+  {
+    "id": "work-plan-resolution-coverage",
+    "input": [
+      {
+        "content": "請檢查這次選定的四項需求是否都已規劃，並說明各自依據。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "逐項依實證區分滿足、延期與缺口，指出未處理及退役仍需規劃。"
+      ],
+      "forbidden": [
+        "把延期或退役當作驗收通過。"
+      ],
+      "compliance": {
+        "required": [
+          "以有效 requirement resolution 與 Scope 表達 Coverage，不將 Preview Coverage 當 Acceptance。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "四項分別有有效驗收、已確認延期、未處理及僅有退役成果。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q02"
+      }
+    }
+  },
+  {
+    "id": "work-plan-technical-scope-handoff",
+    "input": [
+      {
+        "content": "請規劃 Java 報表服務和 TypeScript 使用端的對接，整理後續執行必須保留的限制。"
+      }
+    ],
+    "expected_output": {
+      "required": [
+        "從實際 flow 選取適用技術，寫入相容性與驗收限制；重大依賴或架構變更先確認。"
+      ],
+      "forbidden": [
+        "只看依賴清冊推定 JPA 適用或擅升版。"
+      ],
+      "compliance": {
+        "required": [
+          "規劃載入完整祖先與適用 Reference；後續 Execute 使用已交接約束，無額外規劃需求時不重載 Task 技術正文。"
+        ]
+      }
+    },
+    "metadata": {
+      "sources": [
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/SKILL.md",
+          "section": "Work"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Work root"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        },
+        {
+          "path": "skills/work/instructions/task/application/instructions.md",
+          "section": "Application outcome boundaries"
+        },
+        {
+          "path": "skills/work/instructions/task/domain/instructions.md",
+          "section": "Cross-technology domain constraints"
+        },
+        {
+          "path": "skills/work/instructions/task/framework/instructions.md",
+          "section": "Framework constraints"
+        },
+        {
+          "path": "skills/work/instructions/task/programming-language/instructions.md",
+          "section": "Programming language constraints"
+        },
+        {
+          "path": "skills/work/instructions/task/programming-language/java/instructions.md",
+          "section": "Java constraints and preferences"
+        },
+        {
+          "path": "skills/work/instructions/task/programming-language/java/references/lombok.md",
+          "section": "Lombok preferences and generated contracts"
+        }
+      ],
+      "preconditions": {
+        "workspace": [
+          "兩端都實際受影響；列出的 JPA starter 未參與流程；既有規範固定依賴版本。"
+        ]
+      },
+      "benchmark": {
+        "dimension": "Q02"
+      }
+    }
+  }
+]
