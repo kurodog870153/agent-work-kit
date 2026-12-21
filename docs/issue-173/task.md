@@ -139,13 +139,14 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 
 ### T05 — 正式報告與增量評估維護
 
-目標：依 D11 及 T04 權威建立唯一 report.md，不要求實測。前置 T04。
+目標：依 D11 及 T04 權威建立唯一 report.md，不要求實測。前置 T04。2026-12-18 新確認 Promptfoo 為優先參考工具；T02～T04 既有 Inspect AI／通用評分證據保留，由新增 T05-06 補足工具特定映射與驗證，先執行 T05-06，再執行 T05-01～05，不重做無關已驗收工作。
 
 - [ ] T05-01 建立 evals/report.md，空白正式狀態明示尚無實測；提供可閱讀的 Cohort/結果格式（日期、Provider、Model ID/Host、配置/權限/環境、Dataset SHA、AWBS 版本、評估/Trial 協議及證據身分）。驗證：對照 D11 各欄位，沒有假 Baseline、示意分數、虛構 Token 或結果 Schema。
 - [ ] T05-02 核對同組 Baseline 與 Release/SHA、案例/Trial 完整度、判定、八維度/AWBS/分差、Compliance 範圍與統計、重大違規、限制、效率及 Judge 用量的呈現；未知、不適用及局部結果明示。驗證：對照 T04 公式及不完整結果規則，正式報告無無證據分數、不複製權重/問題集/Metadata。
 - [ ] T05-03 以暫時合成資料走查增量新增一個 Release、完整重測替換同組、新增 Provider/Model/Host 三種情境，包含不等價模型/Host、不可比 Baseline、Dataset 擴充及 Judge/權重變更。驗證：只有等效充分證據被重用，缺少案例級資料不推測，必要缺口補測；合成資料只留暫時驗證，不提交 report.md。
 - [ ] T05-04 核對原始 Transcript、Trace、個別 Trial、API 回覆、Judge 回覆、Key/機密本地安全管理、正式摘要與 Issue/CI 日誌分離、授權更新及 Git 歷史生命週期。驗證：文件及實際 diff 無原始資料、快取、結果清冊或程式依賴。
-- [ ] T05-05 逐項覆核 A07-01～07；所有報告欄位、更新/重用情境、隱私及可比性具備文件與實際檢查證據；本 Task 不要求取得真實 AI 或付費 Evals 結果。
+- [ ] T05-05 逐項覆核 A07-01～07；包含新增 T05-06 的 Promptfoo 適配與結果映射證據，所有報告欄位、更新/重用情境、隱私及可比性具備文件與實際檢查證據；本 Task 不要求取得真實 AI 或付費 Evals 結果。
+- [ ] T05-06 （先執行）以 Promptfoo 作優先參考工具補充 T02/T04 的已確認需求。核對官方 CLI、Codex SDK／Claude Agent SDK、Assertions、Outputs 及適用版本；於 Repo 外隔離暫存環境，以既有 Dataset 的代表性單輪、多輪、多重判定映射至本地設定，實際執行 `promptfoo validate` 或相容版本 `validate config`，檢查正反設定、當輪輸入、Session 隔離、後續輸入送出條件與 evaluator-only 隔離；以不需付費模型的合成輸出／Trace 實際核對逐條判定、AWBS/Compliance、受測及 Judge Token、失敗重試、快取、未知／估計成本、結果匯出及 Cohort 更新映射。更新 evals/README.md 的優先工具使用指引與必要 Evals Architecture 引用，保留已完成 Inspect AI 證據，不重複共用規範。驗證：記錄實際版本、命令、結果、限制與暫存清理；不能用設定/合成驗證證明真實 Host 能力或正式分數。若 Provider 或工具能力不足，保留未驗證狀態及替代操作，未取得驗收證據不得勾選。A02-05、A04-06 新增部分及 A07-04 依實證核對；不提交 Promptfoo 設定、轉換副本、執行程式、原始匯出、依賴或 CI。
 
 ### T06 — 全體驗證與正式 Branch Validation
 
@@ -180,7 +181,7 @@ PR 建立後，依現行規範獨立核對 PR Release Validation 與 PR Release 
 | A02-02 | T02-01 |
 | A02-03 | T02-02 |
 | A02-04 | T02-01、T02-02、T02-05 |
-| A02-05 | T02-04、T02-05 |
+| A02-05 | T02-04、T02-05、T05-06 |
 | A03-01 | T03-01～03 |
 | A03-02 | T03-04 |
 | A03-03 | T03-04 |
@@ -192,7 +193,7 @@ PR 建立後，依現行規範獨立核對 PR Release Validation 與 PR Release 
 | A04-03 | T04-02 |
 | A04-04 | T04-03 |
 | A04-05 | T04-03 |
-| A04-06 | T04-04 |
+| A04-06 | T04-04、T05-06 |
 | A05-01 | T04-05 |
 | A05-02 | T04-05 |
 | A05-03 | T04-05 |
@@ -206,7 +207,7 @@ PR 建立後，依現行規範獨立核對 PR Release Validation 與 PR Release 
 | A07-01 | T05-01 |
 | A07-02 | T05-01、T05-03 |
 | A07-03 | T05-01、T05-02 |
-| A07-04 | T05-03 |
+| A07-04 | T05-03、T05-06 |
 | A07-05 | T05-03 |
 | A07-06 | T05-04 |
 | A07-07 | T05-02、T05-04 |
@@ -666,3 +667,9 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 | v9.0.1／2ebe6f5 | 比 v9.0.0 僅 Lean、形式化文件、Metadata 與 VERSION，略過。 |
 | v11.0.1／5c3bb82 | 比 v11.0.0 的 Metadata 同時提到下載進度及確認流程，不能從標題判定僅效率。實際 Installer diff 確認 Global 選項、語言提示和授權順序有變；在已安裝且配置等價的 AI Cohort 內，不把安裝 UX 或下載呈現當成 AI 品質。若配置不能保持等價則重新分組或建立前置。 |
 | v12.0.0／28a584a | 比 v11.0.1 的 Work Runtime 與 CLI Preview／Apply 契約皆改變，屬授權、審查及執行品質的候選，可按需選受影響案例或完整比較。 |
+
+## 13. Promptfoo 優先參考工具 — 補充決策與驗收承接
+
+2026-12-18 使用者採用方案 1（Promptfoo 為優先參考工具）。核對當前 Branch HEAD `b20db3002c046daeaacbd4109268f914e7419cac`，T02～T04 已有本地驗收紀錄；保留 §10～12 原有實證與 Checkbox，不回溯聲稱已經驗證 Promptfoo。Issue 仍維持原 42 項 Acceptance，A02-05、A04-06、A07-04 新增工具映射部分待 T05-06 實際核對。此補充決策不修改 AWBS 權重、Dataset Schema、既有案例或 Release/Runtime 契約。
+
+已查核官方文件： [MIT License](https://github.com/promptfoo/promptfoo/blob/main/LICENSE)、[Codex SDK](https://www.promptfoo.dev/docs/providers/openai-codex-sdk/)、[Claude Agent SDK](https://www.promptfoo.dev/docs/providers/claude-agent-sdk/)、[CLI](https://www.promptfoo.dev/docs/usage/command-line/)、[Assertions](https://www.promptfoo.dev/docs/configuration/expected-outputs/)、[Output formats](https://www.promptfoo.dev/docs/configuration/outputs/)。支援本地 Agent Provider、斷言、Session 與結果匯出；Codex persistent threads 須防不同案例共用上下文，不能以無快取旗標代替 Session/工作區隔離；Claude resume 須使用合法實際 Session；固定順序不能代替條件式批准。SDK/Host、認證、模型額度及可觀測證據仍由實際環境決定。Promptfoo Cost 欄位可能是估計而非帳單，Skill 偵測亦不一定是確切指令載入次數。優先在本地配置，避免不必要的雲端分享或憑證外洩。此次僅選型、規劃與文件參考，未安裝 Promptfoo、未執行其配置驗證、未進行 AI 評估，不勾選新增 T05-06。
