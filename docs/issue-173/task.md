@@ -155,7 +155,7 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 - [x] T06-01 全量重驗 JSON parse/Schema、ID 唯一、語意有效、來源、分類與八維度，覆核 T01→最終案例追蹤，處理缺口與等義重複。驗證：實際執行結果及具名審查，無新增正式驗證程式；第三方代表性映射若受後續變更影響，重做必要驗證。
 - [ ] T06-02 逐條對照 Issue D01～D11/C01～C05、Dataset、使用指引、Architecture、README、report.md 與既有引用，核對結構與內容相容、AWBS 權重及報告例外、真實評估選用。驗證：完整可追溯核對及實際連結/檔案檢查，所有已確認需求承接，未執行模型不宣稱通過。
 - [x] T06-03 比較實際 diff 與 T01 保留清單，核對 source/package 取用路徑、Release ZIP 資源、Rust Workspace/Lean/Runtime/Installer、CI/Secrets/Status Check 及既有證據邊界。驗證：實際 tracked path/引用與既有封裝完整性檢查；不以無程式修改自動推定部署邊界，無 Evals 進入產品或新 CI。
-- [ ] T06-04 提交待驗證成果後依現行 Actions 規範使用既有 branch-validation.yml 手動驗證實際 Branch SHA（按授權觸發或取得使用者提供 Run）；核對 L01 Preflight、雙平台 CLI Producer、Package Consumer、Strict Evidence Gate、Confirm、Summary 及適用 Log/Artifact/Attempt/身分。驗證：實際正式 Run 必要證據完整通過，確認封裝與既有保護不變；失敗/缺證據修正後重驗，不新增 Workflow 或以歷史 Run 替代。
+- [x] T06-04 提交待驗證成果後依現行 Actions 規範使用既有 branch-validation.yml 手動驗證實際 Branch SHA（按授權觸發或取得使用者提供 Run）；核對 L01 Preflight、雙平台 CLI Producer、Package Consumer、Strict Evidence Gate、Confirm、Summary 及適用 Log/Artifact/Attempt/身分。驗證：實際正式 Run 必要證據完整通過，確認封裝與既有保護不變；失敗/缺證據修正後重驗，不新增 Workflow 或以歷史 Run 替代。
 - [ ] T06-05 核對全部 42 項 Issue Acceptance，逐項記錄有效證據或剩餘原因；符合條件才依授權同步 Issue，A08-04 仍待正式交付及 PR 證據，不以 Branch 通過視為 PR 通過。驗證：A01～A07 與 A08-01～03 具足證據；T06 自身全部完成；不提前升版、刪除 task.md 或建立 PR。若證據紀錄另成 Commit，記錄其 SHA 與受驗 SHA 差異，不宣稱該 Commit 已被同一 Run 測試。
 
 ### T07 — 交付準備、任務清理與 PR（另行授權）
@@ -678,6 +678,14 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 4. T06-03／A08-03 本地部分。相對 `origin/main` 的 17 條變更路徑限 README、Evals 與維護／任務文件。CI、Rust、Lean、Runtime、Installer、發布 Metadata 均無路徑變動。封裝、workflow 及產品路徑無 Evals 引用。執行既有 `test_release_package*.py` 共 8 項通過，含以正式 allowlist 產出兩種 Host 的 Windows 測試 ZIP 並核對封裝內容；初次在沙箱內有 Python 暫存 ACL 錯誤，核准後以原測試重跑通過。
 5. T06-04／A08-03 正式部分：本次未取得正式 Run 證據。L01、Windows／macOS CLI Producer、Package Consumer、Strict Evidence Gate、Confirm、Summary、必要 Log／Artifact 與 Attempt 身分留待正式 Run 核對。
 6. T06-05：依 §7 逐項映射，A01-01～04 已在 Issue 勾選；A02-01～05、A03-01～06 由 §10～11 與本次重驗承接，A04-01～06、A05-01～05、A06-01～05 由 §12 及本次文件核對承接，A07-01～07 由 §13 T05 離線結果承接。A08-01 已有本地證據，A08-02 待 D01／D02 同步，A08-03 待正式 Run，A08-04 待正式交付及 PR 證據。遠端 Checkbox 維持既有狀態，T06 最終驗收維持未完成。
+
+### 14.1 正式 Branch Validation 複核（2026-12-21）
+
+1. 使用者觸發的 [Branch Validation Run 50716772813](https://github.com/kurodog870153/agent-work-kit/actions/runs/50716772813) Attempt 1 通過。受驗 SHA 為 `40214b1be4509bb40bf03626a747d28d29037cfc`，含後續 Lean 工具鏈與 Summary 變更。前述 17 條變更路徑的盤點對應先前 SHA。
+2. 10 個 Job 均成功，包含 Preflight、雙平台 CLI Producer、套件與安裝驗證、Checksum、Strict Evidence Gate、Confirm Base 及 Summary 生成。同 Run 的 14 份 Artifact 均屬受驗 SHA 及 Attempt 1，雙平台正式證據由 Strict Gate 核對通過。[Strict Evidence Gate](https://github.com/kurodog870153/agent-work-kit/actions/runs/50716772813/job/156507523786)
+3. Lean 兩個必要 Step 均成功，Preflight Log 確認實際使用 Lean `4.37.1`，完整性檢查涵蓋 50 個模組、3,601 個定理及 9,348 項重播宣告。[Preflight](https://github.com/kurodog870153/agent-work-kit/actions/runs/50716772813/job/156499619343)
+4. 依使用者提供的同 Run Summary 正文核對 SHA 與 Attempt，確認 Validation Result 為 Passed、Summary Completeness 為 Complete、Pinned Lean version 為 `v4.37.1`，Lean Toolchain 與 Lean Proofs and Integrity 均為 Passed。四份 Host ZIP 的 Producer → Package → Installed 身分均為 Matched。macOS Cross-volume Recovery 因 Runner 無獨立 Home volume，符合既有環境例外。[Summary Job](https://github.com/kurodog870153/agent-work-kit/actions/runs/50716772813/job/156507707646)
+5. T06-04 完成，A08-03 的正式 CI 證據已齊。T06-05 仍待 D01／D02 同步及整體 Acceptance 收尾，A08-04 仍待正式交付及 PR 證據。
 
 ### T05 正式摘要與離線驗收
 
