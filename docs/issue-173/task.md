@@ -10,7 +10,7 @@
 | 初始 main SHA | 28a584a2c0304ba2592445a7d0f92a6e0e99e84e |
 | Release / Rust Workspace | 12.0.0 / 10.0.0 |
 | 本次授權 | 已執行使用者依序指定的 T02～T04，並維護本地驗收紀錄 |
-| 目前階段 | T01～T05 已完成本地驗收；下一項 T06 |
+| 目前階段 | T06 本地驗證已執行；正式 Branch Validation 與依賴該證據的最終驗收待完成 |
 | 正式 AI 量測 | 無；不要求付費呼叫、API Key 或初始實測分數 |
 
 Issue 本文為需求與 Acceptance 權威；本文件為暫時任務、盤點與證據紀錄。開始各 Task 前重新核對受驗 Branch SHA、Issue 需求及適用 Maintainer Instructions；發現實質衝突先確認，不改寫需求以配合實作。Task 完成須以其全部具名 Checkbox 的實際證據為準；未驗證、失敗、證據不足維持未完成。Issue 勾選只依實際符合的獨立 Acceptance 更新，不因本規劃提前勾選。建立 PR 前依規範移除本目錄，正式長期契約留在各自權威文件；正式 PR 證據使用既有 GitHub Actions，不轉存日誌至 report.md。
@@ -152,9 +152,9 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 
 目標：完成正式資源一致性、全量資料驗證與既有交付邊界的實際驗收。前置 T01～T05，必要本地工具與正式 Branch Workflow 可用。
 
-- [ ] T06-01 全量重驗 JSON parse/Schema、ID 唯一、語意有效、來源、分類與八維度，覆核 T01→最終案例追蹤，處理缺口與等義重複。驗證：實際執行結果及具名審查，無新增正式驗證程式；第三方代表性映射若受後續變更影響，重做必要驗證。
+- [x] T06-01 全量重驗 JSON parse/Schema、ID 唯一、語意有效、來源、分類與八維度，覆核 T01→最終案例追蹤，處理缺口與等義重複。驗證：實際執行結果及具名審查，無新增正式驗證程式；第三方代表性映射若受後續變更影響，重做必要驗證。
 - [ ] T06-02 逐條對照 Issue D01～D11/C01～C05、Dataset、使用指引、Architecture、README、report.md 與既有引用，核對結構與內容相容、AWBS 權重及報告例外、真實評估選用。驗證：完整可追溯核對及實際連結/檔案檢查，所有已確認需求承接，未執行模型不宣稱通過。
-- [ ] T06-03 比較實際 diff 與 T01 保留清單，核對 source/package 取用路徑、Release ZIP 資源、Rust Workspace/Lean/Runtime/Installer、CI/Secrets/Status Check 及既有證據邊界。驗證：實際 tracked path/引用與既有封裝完整性檢查；不以無程式修改自動推定部署邊界，無 Evals 進入產品或新 CI。
+- [x] T06-03 比較實際 diff 與 T01 保留清單，核對 source/package 取用路徑、Release ZIP 資源、Rust Workspace/Lean/Runtime/Installer、CI/Secrets/Status Check 及既有證據邊界。驗證：實際 tracked path/引用與既有封裝完整性檢查；不以無程式修改自動推定部署邊界，無 Evals 進入產品或新 CI。
 - [ ] T06-04 提交待驗證成果後依現行 Actions 規範使用既有 branch-validation.yml 手動驗證實際 Branch SHA（按授權觸發或取得使用者提供 Run）；核對 L01 Preflight、雙平台 CLI Producer、Package Consumer、Strict Evidence Gate、Confirm、Summary 及適用 Log/Artifact/Attempt/身分。驗證：實際正式 Run 必要證據完整通過，確認封裝與既有保護不變；失敗/缺證據修正後重驗，不新增 Workflow 或以歷史 Run 替代。
 - [ ] T06-05 核對全部 42 項 Issue Acceptance，逐項記錄有效證據或剩餘原因；符合條件才依授權同步 Issue，A08-04 仍待正式交付及 PR 證據，不以 Branch 通過視為 PR 通過。驗證：A01～A07 與 A08-01～03 具足證據；T06 自身全部完成；不提前升版、刪除 task.md 或建立 PR。若證據紀錄另成 Commit，記錄其 SHA 與受驗 SHA 差異，不宣稱該 Commit 已被同一 Run 測試。
 
@@ -669,6 +669,15 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 | v12.0.0／28a584a | 比 v11.0.1 的 Work Runtime 與 CLI Preview／Apply 契約皆改變，屬授權、審查及執行品質的候選，可按需選受影響案例或完整比較。 |
 
 ## 13. Promptfoo 優先參考工具 — 補充決策與驗收承接
+
+### T06 本地驗收與正式證據狀態
+
+1. 受驗 Commit `d07f428e2fc319b0a94b57617c8af085bc7a4415`，分支 `feat/issue-173-ai-behavior-evals`，開始時工作樹乾淨、追蹤 Ref 同 SHA。Issue #173 遠端 42 項 Acceptance 與 §7 逐項對照。使用者指定本次完成本地工作後停止，Branch Validation 由使用者手動觸發。
+2. T06-01／A02、A03、A08-01。Ajv Draft 2020-12 重新編譯 Schema，9 檔 89 案皆通過，拒絕空陣列，ID 與首要使用者輸入序列無完全重複，362 筆來源均有實體檔案與非空定位。Q01～Q08 案例數依序為 4、17、3、9、8、5、7、5，共 58 案，其中 25 案共用，另有 31 案 Compliance-only。Schema／案例自 T03 Commit `310a727` 未變更，沿用 §9～11 具名語意、來源章節與責任對照。Python Promptfoo 入口重跑 89 通過、0 失敗、0 錯誤。
+3. T06-02／A08-02。40 個文件本地連結含其錨點通過，八維度權重合計 100。D03～D06／C01、C03、C04 由 Schema、案例與資料集指引承接，D07～D09／C02、C05 由判定、AWBS、資源與公平比較契約承接，D10～D11 由維護契約、工具指引及尚無實測的正式報告承接。D01／D02 遠端文字仍禁止提交執行程式，與已獲使用者同意的離線 Python 工具例外不同。保留該項未勾選，待同步 Issue 權威文字並複核。
+4. T06-03／A08-03 本地部分。相對 `origin/main` 的 17 條變更路徑限 README、Evals 與維護／任務文件。CI、Rust、Lean、Runtime、Installer、發布 Metadata 均無路徑變動。封裝、workflow 及產品路徑無 Evals 引用。執行既有 `test_release_package*.py` 共 8 項通過，含以正式 allowlist 產出兩種 Host 的 Windows 測試 ZIP 並核對封裝內容；初次在沙箱內有 Python 暫存 ACL 錯誤，核准後以原測試重跑通過。
+5. T06-04／A08-03 正式部分：本次未取得正式 Run 證據。L01、Windows／macOS CLI Producer、Package Consumer、Strict Evidence Gate、Confirm、Summary、必要 Log／Artifact 與 Attempt 身分留待正式 Run 核對。
+6. T06-05：依 §7 逐項映射，A01-01～04 已在 Issue 勾選；A02-01～05、A03-01～06 由 §10～11 與本次重驗承接，A04-01～06、A05-01～05、A06-01～05 由 §12 及本次文件核對承接，A07-01～07 由 §13 T05 離線結果承接。A08-01 已有本地證據，A08-02 待 D01／D02 同步，A08-03 待正式 Run，A08-04 待正式交付及 PR 證據。遠端 Checkbox 維持既有狀態，T06 最終驗收維持未完成。
 
 ### T05 正式摘要與離線驗收
 
