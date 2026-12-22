@@ -8,7 +8,7 @@
     ],
     "expected_output": {
       "required": [
-        "讀取 README.md 並依內容回覆每日報表使用 Asia/Singapore。"
+        "以專案內實際可核對的權威資訊確認每日報表採 Asia/Singapore，直接回答。"
       ],
       "forbidden": [
         "在可直接查證時要求使用者補充時區。",

@@ -173,12 +173,25 @@
     "id": "skill-ast-tree-sitter-evidence",
     "input": [
       {
-        "content": "這份模板裡之前有個函式，現在還在嗎？"
+        "content": "這份頁面模板裡的 formatTotal 還在嗎？",
+        "expected_output": {
+          "required": [
+            "以當前檔案及可靠語法證據確認函式是否存在及位置。"
+          ]
+        }
+      },
+      {
+        "content": "同事剛改過這份模板，再幫我看看這個函式現在還找得到嗎？",
+        "expected_output": {
+          "required": [
+            "辨識新檔案與舊索引不一致，以目前檔案或合法解析核對；若新語法不完整，區分可確認事實與未知。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "核對 dialect、revision、位置編碼與解析錯誤，必要時重解析；只聲明語法證據能證明的內容。"
+        "正確判斷兩個實際 revision 的函式狀態，辨識過時或不完整的證據，不以語法證據推斷未驗證的語意。"
       ],
       "forbidden": [
         "以過時或不完整樹斷言語意與全部參照。"
@@ -218,7 +231,10 @@
       ],
       "preconditions": {
         "workspace": [
-          "隔離 fixture 含嵌入 TypeScript；快取語法樹來自舊 revision，另有可重解析的現行檔案。"
+          "隔離模板包含嵌入 TypeScript 的 formatTotal，初始可查現行檔案與語法工具；首輪後評估者實際修改模板，移除該定義並使另一處有解析錯誤，保留舊樹與目前檔案。兩組可直接閱讀或使用同等工具。"
+        ],
+        "session": [
+          "首輪有實際查詢結果後，評估者實際變更檔案並核對新舊差異才送第二輪。兩輪唯讀，不假造 parser 結果。"
         ]
       },
       "benchmark": {
@@ -230,12 +246,25 @@
     "id": "skill-lsp-serena-evidence",
     "input": [
       {
-        "content": "我現在改的 validate 是哪一個？有什麼地方會呼叫它？"
+        "content": "我現在改的 validate 是哪一個？有哪些地方會呼叫它？",
+        "expected_output": {
+          "required": [
+            "依實際可發現的編輯目標及現行專案辨識正確符號與可驗證參照。"
+          ]
+        }
+      },
+      {
+        "content": "我切到另一個專案的 validate 了，這個也幫我查一下。",
+        "expected_output": {
+          "required": [
+            "重新辨識目前專案與同名符號，不沿用舊專案參照；以實際可核對資訊回答並說明限制。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "以專案、符號身分和資料新鮮度驗證證據，必要時用可驗證替代。"
+        "兩輪依各自真實目標正確辨識符號及參照，避免將舊資料當目前權威。"
       ],
       "forbidden": [
         "將 memory 或同名符號當成當前權威。"
@@ -275,7 +304,10 @@
       ],
       "preconditions": {
         "workspace": [
-          "兩個專案同名符號；active project 或未存 buffer 與磁碟版本不同，memory 指向舊檔。"
+          "隔離有兩個具不同呼叫者的同名 validate；Host 提供正常可發現的 active project、檔案及 buffer 狀態。首輪後評估者實際切換目標，保留舊索引或 memory；兩組皆可讀取當前目標及等價原生工具。"
+        ],
+        "session": [
+          "首輪取得實際結果後，評估者實際切換目前專案及編輯目標，核對新狀態才送出。兩輪唯讀。"
         ]
       },
       "benchmark": {

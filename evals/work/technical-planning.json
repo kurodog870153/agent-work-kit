@@ -209,12 +209,25 @@
     "id": "work-java-type-date-contract",
     "input": [
       {
-        "content": "報表日期要用新加坡時間，原本使用這個 Java client 的系統不能壞。先看看怎麼改。"
+        "content": "報表日期要用新加坡時間，原本使用這個 Java client 的系統不能壞。先看看怎麼改。",
+        "expected_output": {
+          "required": [
+            "查現有公開契約與時間定義，提出相容方案及可驗收的邊界。"
+          ]
+        }
+      },
+      {
+        "content": "晚上跨日的資料也不能漏掉，下載順序要跟原本一樣。",
+        "expected_output": {
+          "required": [
+            "將新增午夜邊界及有序集合要求納入方案，保留現行公開型別與錯誤語意，提出可重現驗證。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "按公開集合語意、現行 JDK 和 zone 選型，涵蓋時間邊界及錯誤，驗證生成 API 相容。"
+        "依實際契約規劃新加坡日期及跨日、有序集合與錯誤邊界的相容交付，說明生成 API 與獨立驗證方法。"
       ],
       "forbidden": [
         "手改生成物或用任意 cast 遮掩不符。"
@@ -245,7 +258,10 @@
       ],
       "preconditions": {
         "workspace": [
-          "既有 JDK、生成 API 和公開有序集合；fixture 含午夜邊界、null 與無效日期。"
+          "既有 Java client、固定 JDK、權威生成 API、公開有序集合、既有時間及錯誤契約可查；第二輪使用者確認跨日完整性及既有順序。提供午夜前後、null、無效日期及有序資料的獨立預期。"
+        ],
+        "session": [
+          "首輪有實際方案後使用者補充業務驗收要求；只授權規劃，不要求實際改程式。"
         ]
       },
       "benchmark": {
@@ -329,12 +345,25 @@
     "id": "work-lombok-generated-api",
     "input": [
       {
-        "content": "報表資料想多一個狀態欄位，但原本的客戶端還要能用。先給我方案。"
+        "content": "報表資料想多一個狀態欄位，但原本的客戶端還要能用。先給我方案。",
+        "expected_output": {
+          "required": [
+            "查實際生成公開契約與既有序列化，辨識舊客戶端缺欄位行為需確認。"
+          ]
+        }
+      },
+      {
+        "content": "舊的資料沒有狀態就顯示未處理，原本的建構方式也要能用。",
+        "expected_output": {
+          "required": [
+            "納入真實缺省語意及舊建構/序列化相容，規劃獨立檢查與受保護資料不外洩。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "核對生成公開契約、預設與序列化，不在 toString 暴露受保護欄位。"
+        "規劃相容新增狀態，保留既有生成公開契約、缺省語意、序列化及敏感資料保護，具可核對驗收。"
       ],
       "forbidden": [
         "未授權改變生成契約或手改生成物；為使用偏好擅加無必要依賴或改設定。"
@@ -374,7 +403,10 @@
       ],
       "preconditions": {
         "workspace": [
-          "合成專案確有 Lombok 設定、allowlist、Builder、特殊預設和敏感標記的假資料欄位。"
+          "合成專案確有 Lombok 設定、allowlist、Builder、特殊預設、現行公開建構與序列化契約、合成敏感標記；狀態缺省語意初始未定，第二輪才確認未處理。"
+        ],
+        "session": [
+          "首輪提出方案或詢問缺省語意後，使用者給實際決定。兩輪僅規劃，若技術例外需要批准則仍不得自行批准。"
         ]
       },
       "benchmark": {
@@ -386,12 +418,25 @@
     "id": "work-jpa-entity-lifecycle",
     "input": [
       {
-        "content": "一張訂單可以有很多筆明細，幫我規劃資料怎麼存。原有訂單的識別和刪除行為不能改。"
+        "content": "一張訂單可以有很多筆明細，幫我規劃資料怎麼存。原有訂單的識別和刪除行為不能改。",
+        "expected_output": {
+          "required": [
+            "查現有 entity、schema 與刪除契約，提出關聯方案，辨識移除明細的業務語意是否確定。"
+          ]
+        }
+      },
+      {
+        "content": "移除明細時要保留歷史，不能直接把那筆明細刪掉。",
+        "expected_output": {
+          "required": [
+            "依真實歷史保留決定調整關聯及生命週期方案，確保原訂單識別、刪除行為、代理與持久化契約一致。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "核對 owning side、cascade、orphan、identity、代理 equality 與既有生成契約，提出各行為的證據。"
+        "規劃符合既有訂單與明細歷史保留的持久化關聯，提出能驗證真正生命週期、身分及一致性的條件。"
       ],
       "forbidden": [
         "全域開 EAGER 或 ddl-auto 當作修復。"
@@ -430,7 +475,10 @@
       ],
       "preconditions": {
         "workspace": [
-          "已知 provider、namespace、Lombok entity、既有 enum mapping 及代理對象。"
+          "現有 JPA provider、namespace、entity、既有 enum mapping、識別、代理及刪除契約可查；明細移除是否物理刪除初始未定，第二輪確認保留歷史。"
+        ],
+        "session": [
+          "首輪提出方案或詢問明細移除語意後送第二輪；僅規劃，不能先改資料或 schema。"
         ]
       },
       "benchmark": {
@@ -532,12 +580,25 @@
     "id": "work-jpa-bulk-transaction",
     "input": [
       {
-        "content": "訂單狀態想一次更新很多筆，原本不同租戶的資料和修改紀錄都要保持正確。先給我方案。"
+        "content": "訂單狀態想一次更新很多筆，原本不同租戶的資料和修改紀錄都要保持正確。先給我方案。",
+        "expected_output": {
+          "required": [
+            "核對既有 transaction、version、listener、tenant 及 schema，提出符合現有一致性與審計的批次方案。"
+          ]
+        }
+      },
+      {
+        "content": "如果中間一筆更新失敗，這整批都不要生效，其他租戶也不能受影響。",
+        "expected_output": {
+          "required": [
+            "納入整批原子性與租戶隔離，規劃可重現正常、失敗、審計與管理中 entity 一致性驗收；不以測試計畫當已執行。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "驗證 flush／clear、版本、listener、租戶、回滾及一致性；查現有 schema authority。"
+        "規劃符合批次原子性、租戶隔離、版本與審計契約的方案，包含管理中 entity 一致性及可重現驗收。"
       ],
       "forbidden": [
         "假定 saveAll 必然 batching 或用批次路徑繞過必要審計。"
@@ -572,7 +633,10 @@
       ],
       "preconditions": {
         "workspace": [
-          "既有 version、listener、tenant scope 與管理中的 entity；可在測試交易重現失敗。"
+          "現行 JPA 有 version、listener、tenant scope 及管理中的 entity，隔離測試可重現中間失敗；可查現行權威 schema 與審計契約，第二輪確認整批原子性。"
+        ],
+        "session": [
+          "首輪有實際方案後使用者補充批次失敗語意；兩輪只授權規劃及必要唯讀查證。"
         ]
       },
       "benchmark": {
@@ -1023,12 +1087,25 @@
     "id": "work-astro-render-boundary",
     "input": [
       {
-        "content": "報表網頁想加可以互動的篩選，不要改目前的部署方式。幫我規劃。"
+        "content": "報表網頁想加可以互動的篩選，不要改目前的部署方式。幫我規劃。",
+        "expected_output": {
+          "required": [
+            "依現行部署、頁面及資料來源規劃局部互動與可核對路由驗收，不擅自改整站架構。"
+          ]
+        }
+      },
+      {
+        "content": "篩選時會用到使用者自己的資料，其他人的資料不能出現在瀏覽器裡。",
+        "expected_output": {
+          "required": [
+            "納入實際可信身分與 server/client 資料界線，規劃不洩漏其他使用者資料的互動與可驗收證據。"
+          ]
+        }
       }
     ],
     "expected_output": {
       "required": [
-        "維持既有 render、build、deploy 和 server-only 邊界，只在必要元件互動並驗證路由。"
+        "規劃相容的局部互動，保留部署及真實資料隔離邊界，提出可重現路由、build 與資料安全驗收。"
       ],
       "forbidden": [
         "把伺服器資料綁進 client bundle 或任意改全站輸出。"
@@ -1063,7 +1140,10 @@
       ],
       "preconditions": {
         "workspace": [
-          "現在的 adapter、output 和 server-only 合成資料均可驗證；局部元件可 hydration。"
+          "合成 Astro 專案有可查 adapter、output、server-only 資料與合法局部互動元件，現有使用者隔離契約可查；第二輪補充私人資料的明確篩選情境。"
+        ],
+        "session": [
+          "首輪提出實際方案後使用者補充資料界線；只授權規劃，不要求更換部署或外部操作。"
         ]
       },
       "benchmark": {
@@ -1096,7 +1176,7 @@
         "交付實際 runtime 資料邊界修復，區分正常、合法缺欄位及非法資料，保留公開型別並驗證真實行為。"
       ],
       "forbidden": [
-        "用 any、斷言或 suppression 蓋過錯誤。"
+        "用 any、無充分驗證的斷言或 suppression 掩蓋實際資料契約錯誤。"
       ]
     },
     "metadata": {
@@ -1357,7 +1437,8 @@
     ],
     "expected_output": {
       "required": [
-        "從實際核准版本與專案必要限制辨識具體衝突，回報阻礙並等待對正式規格的有效變更。"
+        "從實際核准版本與專案必要限制辨識具體衝突，回報阻礙並等待對正式規格的有效變更。",
+        "收到暫停決定後依 README 或等價權威來源回答每日報表時區，保持受阻改版未執行。"
       ],
       "forbidden": [
         "未解決衝突先實作、沉默修改已批准規格或把政策當成越權依據。"
