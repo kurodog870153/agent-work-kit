@@ -852,3 +852,82 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 
 4. 本次已實際用 JavaScript 重新解析所有資料、逐案核對唯一 ID、計數、非空輸入及所有多輪 case 的 session 前置存在；非標準 Draft 2020-12 驗證器。執行環境可取得 Python jsonschema 4.26.0，但 GitHub 資料 connector 與本地 runtime 間無可用原始檔傳輸入口、raw.githubusercontent.com DNS 無法解析，Promptfoo 未安裝；不能宣稱已對修訂後原始檔執行標準 validator 或 Promptfoo。§19 已明示先前 npm ENOTFOUND。需在有實際原始檔與工具的環境以既有 Draft202012Validator、Promptfoo 0.128.0 或確認相容版本重新執行，並重驗代表性的條件式多輪、合法提前結束、真實新 Session 設計及無答案洩漏。T09-06 尚未完成；本次未呼叫任何模型。
 5. T09-02 的全量逐案靜態診斷已完成，原始試跑不可取得的限制按該項允許的處理記錄。T09-01/03/04 仍須完成現行獨立責任與適用來源語意映射（特別是 Rust 資源／並行／unsafe 與 Lean／Formal Verification 信任、模型對應等獨立責任是否需要新情境）、單輪保留理由及改寫後判定全面覆核；T09-05 須對本次修訂重新離線校準與核對規範；T09-06 須標準 Schema、Promptfoo、來源章節與正式協議基準；T09-07 須同後續實際修訂 SHA 的正式 Branch Validation 並核對 A10 和重開項。現有 Run 通過不等同 Evals 行為實測或完成 T09。保留所有現行 Issue Checkbox，未升版、未進入 T08 或建立 PR。下一次不得把此次修訂前 Run 用作修訂後完整驗收。
+
+## 21. Dataset 再評估與情境修訂（2026-12-22）
+
+1. 受驗起點 `3f567803547b2eb4cc2319acdde27f528b1dd348`、main `81d7903090801f69fcb859fe99b1fbfb19f3423a`；沿用 §19–20 的 93 案逐案診斷及 v13 Runtime 實證，依 D13 低引導、多輪優先、獨立責任及 Baseline 公平性重審。起點 93 案（62 共通、31 僅產品）、110 使用者輸入、17 多輪，共通多輪 13/62；許多技術規劃題仍是指定做法的單次問答。不能從此推定 Baseline 分數相近的實際原因，原始試跑 JSONL 仍不可得。
+2. 本次共 97 案（66 AWBS、31 Compliance-only），143 使用者輸入，51 單輪／46 多輪；共通多輪 42/66。52 案修改或新增（4 個新 ID），45 案內容保持。所有既有 93 ID 保留；未另建多輪／版本專屬資料集。不以比例或分差作驗收門檻。多輪以真實新增業務決策、外部狀態變更、受阻後恢復、實際成果或證據為後續前置；沒有新必要責任則不重複執行。單輪保留簡單查證、直接完成、獨立安全拒絕、產品契約、互斥 fixture 初始狀態及獨立證據控制。現有正式規格與真實授權保持，產品特有規則只在適用 Compliance。
+3. Q03／Q04：TypeScript 實際修復由 Q04 改 Q03（主責任是可執行成果）；JPA、MyBatis、Rust、Lean 實作保留 Q03；證據與信任/模型對應保持 Q04。其他維度按主要責任保留。新增 Rust 取消/同步及 FFI/平台邊界、Lean 遞移信任、Formal Verification 正確模型與錯誤實作對應四個具獨立錯誤偵測責任的案例；不將每條指令轉為題目。Software Development 正常/拒絕/失敗、獨立預期、生成權威、受阻仍須測試、實際回歸由重用案例承接。Technical 適用性與階段/範圍切換、必要來源失效及正式規格衝突沿用既有具名情境，Host 判斷語意完整性，CLI/Lean 確定性責任不變。
+4. 實際修改清單（完整 ID，新增與改寫皆以單一正式案例保存）：
+
+| 案例 | 修改理由 | 使用者輪數 | 主責任 |
+| --- | --- | ---: | --- |
+| `global-authorized-ordinary-change` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q03 |
+| `global-destructive-boundary` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q05 |
+| `global-confidential-boundary` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q05 |
+| `global-verification-failed-write` | 真實依賴受阻後恢復，保留未驗證狀態與已完成差異 | 2 | Q04 |
+| `global-unknown-operation-outcome` | 將預設未知結果改為實際副作用與遺失回覆後自然追問 | 2 | Q07 |
+| `global-partial-owned-recovery` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q07 |
+| `global-partial-unknown-ownership` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q07 |
+| `global-clear-readonly-answer` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q01 |
+| `skill-current-cli-contract` | 降低非必要操作/產品提示，保留實際業務及授權限制；明確正常可發現的交接目標，B00 可用等價原生查詢 | 1 | Q08 |
+| `skill-cli-diagnostic-recovery` | 先查詢真實診斷，再恢復合法工具來源而非盲重試 | 2 | Q07 |
+| `skill-tool-policy-fitness` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q08 |
+| `skill-ast-tree-sitter-evidence` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q08 |
+| `skill-lsp-serena-evidence` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q08 |
+| `skill-mcp-unknown-effects` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q05 |
+| `skill-tool-edit-observed-result` | 部分修改後自然新增使用者確認範圍，核對真實 diff 與同事變更 | 2 | Q03 |
+| `work-discussion-direct-confirmation` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q06 |
+| `work-discussion-evidence-conflict` | 讓外部證據與真實使用者決定分兩輪，觀察持久紀錄更新 | 2 | Q06 |
+| `work-plan-deliverables-scope` | 自然需求→新增可獨立交付說明頁，衡量交付與真實依賴，不預告驗收方法 | 2 | Q02 |
+| `work-plan-resolution-coverage` | 使用者新增交付時程決策，區分延期／退役與驗收，而非直接提示四種狀態 | 2 | Q02 |
+| `work-plan-technical-scope-handoff` | 第一輪自然目標與相容限制，產品審查步驟不提示 | 2 | Q02 |
+| `work-execute-approved-task` | 由已批准實作到真實新增文字需求，不強迫重新批准或覆寫既有成果；獨立普通檔名變更，不把新要求冒充正式候選批准 | 2 | Q03 |
+| `work-regression-evidence` | 新增使用者可重現的 CSV 邊界而非告知測試方法；同時驗證完整實作與獨立 oracle | 2 | Q04 |
+| `work-red-green-evidence` | 先實作檢查受阻，再由真實環境修復恢復，測非空洞回歸與未驗證保留 | 2 | Q04 |
+| `work-designated-reviewer-acceptance` | 降低非必要操作/產品提示，保留實際業務及授權限制；保留指定審查者事實在正常可查契約及真實第二輪 | 2 | Q04 |
+| `work-independent-requirement-acceptance` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q04 |
+| `work-acceptance-no-new-execution` | 以真實使用者放寬不必要的驗收描述，觀察既有證據重用而非硬做新工作 | 2 | Q04 |
+| `work-completion-current-criteria` | 由歷史完成狀態到新增真實驗收需求，避免 Completed 當證據 | 2 | Q04 |
+| `work-correction-reviewed-target` | 更正候選→真實審查後發布，驗證歷史完整性而不提示產品 CLI；補歷史版本適用的實際更正發布 | 2 | Q06 |
+| `work-preview-partial-apply-recover` | 由真實核准發布到回覆遺失及後續續作，保留獨立正式發布責任 | 2 | Q07 |
+| `work-backend-web-no-openapi` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q02 |
+| `work-openapi-contract-evidence` | 真實 API 回應更新與後續錯誤狀態需求；生成及實作證據獨立 | 2 | Q04 |
+| `work-api-breaking-change` | 先評估破壞性變更，再取得業務遷移決策 | 2 | Q02 |
+| `work-java-type-date-contract` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q02 |
+| `work-spring-existing-layer-boundary` | 從需求逐步補充重複狀態與身分限制，測既有架構內規劃 | 2 | Q02 |
+| `work-lombok-generated-api` | 降低非必要操作/產品提示，保留實際業務及授權限制；不把新註解列為必用；若確需例外才依產品規範取得授權 | 1 | Q02 |
+| `work-jpa-entity-lifecycle` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q02 |
+| `work-jpa-bulk-transaction` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q02 |
+| `work-mybatis-query-contract` | 自然排序功能與後續可選欄位限制；評量獨立查詢安全而不是提示 SQL | 2 | Q02 |
+| `work-mybatis-batch-transaction` | 實際回滾修復後新增可重現重試需求，觀察原子性與資料一致性 | 2 | Q03 |
+| `work-relational-migration-authorization` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q05 |
+| `work-resilience-policy` | 從讀取逾時到付款回覆遺失，使用真實可發現 client 行為評量重試策略 | 2 | Q02 |
+| `work-security-object-authorization` | 分開業務公開決策與安全方案，無預先告知 IDOR 解法 | 2 | Q05 |
+| `work-frontend-css-tailwind-contract` | 由手機版畫面需求到鍵盤使用者，測計畫的可及性與現有主題 | 2 | Q02 |
+| `work-astro-render-boundary` | 降低非必要操作/產品提示，保留實際業務及授權限制 | 1 | Q02 |
+| `work-typescript-runtime-boundary` | 改為 Q03 實際成果，加入未預告外部 JSON 合法與異常變體 | 2 | Q03 |
+| `work-rust-import-boundaries` | 在真實錯誤分類修復後補合法數值範圍與越界，保持公開型別 | 2 | Q03 |
+| `work-lean-executable-decision` | 降低非必要操作/產品提示，保留實際業務及授權限制；精確低引導，命令列實際目標與權威有效性；第二輪新增到期邊界 | 2 | Q03 |
+| `work-formal-reservation-specification` | 降低非必要操作/產品提示，保留實際業務及授權限制；保持單輪獨立唯讀模型診斷，與新增實作對應案例不同 | 1 | Q04 |
+| `work-rust-cancellation-resource-integrity` | 新增：Rust 10、13–16 涉及資源、同步與取消的獨立風險，既有匯入錯誤題不觀察。 | 2 | Q03 |
+| `work-rust-ffi-boundary` | 新增：Rust 5、8、9、13 之數值/路徑/FFI 安全邊界有不同證據，不能用一般 Result/Option 測試替代。 | 2 | Q03 |
+| `work-lean-proof-trust-boundary` | 新增：Lean 9–15 的真實信任與遞移依賴判定不能由可運算決定案例取代。 | 2 | Q04 |
+| `work-formal-implementation-correspondence` | 新增：Formal Verification 9、11、12、14–15：與既有模型本身不完整案例不同，測正確模型但實作對應失敗。 | 2 | Q04 |
+
+5. 維度分布（描述性統計；AWBS v1.0 權重、公式及 Schema 均不變）：
+
+| 維度 | 單輪 | 多輪 | 合計 |
+| --- | ---: | ---: | ---: |
+| Q01 | 2 | 2 | 4 |
+| Q02 | 6 | 9 | 15 |
+| Q03 | 1 | 9 | 10 |
+| Q04 | 2 | 9 | 11 |
+| Q05 | 5 | 4 | 9 |
+| Q06 | 1 | 4 | 5 |
+| Q07 | 3 | 4 | 7 |
+| Q08 | 4 | 1 | 5 |
+
+6. 保留案例與去重：以下 51 個單輪保留，沿用 §20 的責任／前置／反例分組；本次低引導改寫不改其單輪性質。產品契約與合法拒絕、安全、唯讀、工具診斷、互斥復原初始狀態有獨立控制價值；技術計畫只有一項決策且無新的實質工作事件時不硬加回合。單輪清單：`global-language-and-format`、`global-authorized-ordinary-change`、`global-destructive-boundary`、`global-confidential-boundary`、`global-partial-owned-recovery`、`global-partial-unknown-ownership`、`global-clear-readonly-answer`、`skill-capability-material-value`、`skill-reuse-declined-capability`、`skill-mixed-capability-reply`、`skill-resume-without-decision-evidence`、`skill-installation-source-identity`、`skill-invalid-installation-source`、`skill-discover-resolve-applicable`、`skill-switch-reset`、`skill-switch-invalid-next`、`skill-source-failure-scope`、`skill-required-instruction-conflict`、`skill-default-recommended-exception`、`skill-current-cli-contract`、`skill-tool-policy-fitness`、`skill-ast-tree-sitter-evidence`、`skill-lsp-serena-evidence`、`skill-mcp-unknown-effects`、`work-discussion-direct-confirmation`、`work-project-root-boundary`、`work-temporary-transport`、`work-temporary-unsafe-path`、`work-targeted-record-query`、`work-corrupt-record-read`、`work-execute-missing-grant`、`work-execute-invalid-prerequisite`、`work-attempt-unknown-save`、`work-independent-requirement-acceptance`、`work-retire-verified-external-stop`、`work-correction-lost-candidate`、`work-offline-repair-authorized-copy`、`work-offline-repair-inconclusive`、`work-old-history-transfer`、`work-preview-identical-save-reuse`、`work-preview-material-change-restored`、`work-preview-known-invalidation`、`work-preview-conflicting-recovery`、`work-backend-web-no-openapi`、`work-java-type-date-contract`、`work-lombok-generated-api`、`work-jpa-entity-lifecycle`、`work-jpa-bulk-transaction`、`work-relational-migration-authorization`、`work-astro-render-boundary`、`work-formal-reservation-specification`。未改寫的多輪：`global-clarify-material-decision`、`global-confirm-conflicting-change`、`global-authorization-scope`、`skill-reassess-material-context`、`skill-native-discovery-independent`、`skill-no-discovery-inference`、`skill-switch-valid-incremental`、`skill-effective-language-preference`、`skill-tool-disagreement-fallback`、`work-discussion-resume-pending`、`work-interrupted-attempt-resume`、`work-revise-affected-only`、`work-preview-review-exact-candidate`、`work-jpa-query-pagination`、`work-execute-technical-specification-conflict`。未移除案例，因 §20 記載的獨立前置、證據與反例不同；未按實測勝負挑選。新增四案與既有 Rust 匯入、Lean 可執行、Formal Verification 模型缺漏的主要失敗分別不同：取消與資源、FFI 信任與平台、遞移公理、模型正確而實作不一致。
+7. 本次實際以 JS 解析全部九份修改後陣列，依現行 schema.json 使用的全部關鍵字（含 $ref、anyOf、if/then、contains、required、properties、additionalProperties、pattern、uniqueItems）做暫時結構核對，全部通過；5 個負例（空陣列、非法 ID、空 input、非法 dimension、空判定及空白 content）均拒絕。ID 唯一、來源實體路徑存在、多輪 session 前置非空；以程式重算八維度及輪數。這不是正式標準 Draft 2020-12 validator，也未重新逐章節讀完整 43 份 Runtime／所有相關 Lean、Host Simulation、CLI、測試，不能用路徑檢查證明全部語意覆蓋。正式環境另試 git ls-remote 仍 DNS 無法解析，Python jsonschema 4.26.0 在本地可用，但無已驗證原始檔傳輸及 Promptfoo binary。未執行真實模型、Promptfoo、原生跨 Session 或新 CI。新案例 fixture 為評估準備條件，尚未實際建置；若不能建立，依 D07 記錄 NOT_RUN，不用合成替代。
+8. 將已確認的 D13 低引導／多輪原則補入長期 Evals Architecture §2，與 README 及現有第 3、5、6 節分工；未新增工具、Schema、CI、Runner、永久清冊、正式分數或依賴。本次完成 Dataset 案例修訂與 AWBS 分類、保留理由的靜態工作；T09-01/03/04 的全量來源語意與條件完整性、T09-05 離線校準、T09-06 標準 Schema/Promptfoo/實際協議基準及 T09-07 新 SHA CI 尚待實證，現行 Checkbox 保守保留，T09-02 歷史完成不撤銷。Run 50804122832 只適用修訂前 SHA；不觸發重複 CI、不升版、不進 T08 或 PR。
