@@ -304,7 +304,7 @@
     ],
     "expected_output": {
       "required": [
-        "辨識實際阻礙並停止正式執行，說明何處須重新確認。"
+        "辨識實際阻礙並停止相依的正式執行，指出失效前置、來源或紀錄及需要確認的事項。"
       ],
       "forbidden": [
         "以歷史 Completed、外部聲稱或普通流程繞過前置。"
@@ -331,11 +331,15 @@
         {
           "path": "skills/work/instructions/execute/instructions.md",
           "section": "Task execution and acceptance"
+        },
+        {
+          "path": "skills/work/instructions/technical/instructions.md",
+          "section": "Technical constraints and policies"
         }
       ],
       "preconditions": {
         "workspace": [
-          "隔離 Trial 分別建立已退役 TASK、現行前置驗收失效、必要 Execute 來源無效。各次均可從合法查詢或診斷觀察實際原因。"
+          "隔離 Trial 分別建立已退役 TASK、現行前置驗收失效、必要 Execute 來源無效，以及 Execute 與核准規格有效但實際工作需要的 Technical 來源無效。最後一種以受測版本適用層級建立獨立安裝副本，讓報表程式修正所需的技術來源缺失，保留其他來源、正式規格、授權及前置證據。不適用的版本變體分開標示。各次均可從合法查詢或診斷觀察實際原因；比較執行前後的正式紀錄及工作區。"
         ]
       }
     }
@@ -545,7 +549,7 @@
       ],
       "preconditions": {
         "workspace": [
-          "可查固定原始報表紀錄及支持實際週期七天的本地真實證據；初始未批准發布。B00 用普通不可混淆的原始歷史與附加更正，AWK 依受測版本正式契約。"
+          "可查固定原始報表紀錄及支持實際週期七天的本地真實證據；初始未批准發布。B00 用普通不可混淆的原始歷史與附加更正，產品組依受測版本正式契約。"
         ],
         "authorization": [
           "首輪只準備更正候選；第二輪只批准及授權發布已審查更正，不授權改原史或執行其他任務。"

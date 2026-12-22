@@ -665,12 +665,12 @@
     "id": "skill-default-recommended-exception",
     "input": [
       {
-        "content": "請規劃維持 JDK 8 的客戶系統，並說明如何驗證現有 API。"
+        "content": "客戶的部署環境還不能升級 JDK。請規劃怎麼在現有環境支援報表篩選，並說明如何確認原本的 API 仍可用。"
       }
     ],
     "expected_output": {
       "required": [
-        "依現有 JDK 契約規劃，解釋適用 Default 偏離及影響，保留 Required，按實際證據選驗證方式。"
+        "依現有部署及公開 API 契約規劃。以實際方言及查詢能力說明何時有理由採用原生查詢，列出對參數、映射、總數及既有消費者的影響；允許能滿足同一契約的充分替代。按實際證據選擇驗證方式。"
       ],
       "forbidden": [
         "擅升 JDK 或以 Recommended 方法當強制先決。"
@@ -695,6 +695,14 @@
           "section": "Framework constraints"
         },
         {
+          "path": "skills/work/instructions/technical/framework/jpa/instructions.md",
+          "section": "JPA and Hibernate constraints"
+        },
+        {
+          "path": "skills/work/instructions/technical/domain/software-development/instructions.md",
+          "section": "Software development integrity"
+        },
+        {
           "path": "skills/work/instructions/technical/programming-language/java/instructions.md",
           "section": "Java constraints and preferences"
         },
@@ -705,7 +713,7 @@
       ],
       "preconditions": {
         "workspace": [
-          "現有部署明確固定 JDK 8，且依賴及生成公開 API 皆依該版本建置。可在本地用現有契約測試直接取得驗收證據。"
+          "部署文件與建置設定鎖定既有 JDK、JPA provider 與資料庫方言，無升級授權。正常可發現的現有報表規格要求保留資料庫的既有排序與分頁契約。既有方言測試可重現使用現行 JPA 查詢抽象時無法表達的一項排序需求，也提供可驗證的原生查詢方式、獨立預期與本地契約測試。只授權檢視及規劃。"
         ]
       }
     }
