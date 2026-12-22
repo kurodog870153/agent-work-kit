@@ -594,47 +594,6 @@
     }
   },
   {
-    "id": "work-targeted-record-query",
-    "input": [
-      {
-        "content": "請依交接文件的 TASK ID 與版本，唯讀查出那個版本審查過的驗收條件。"
-      }
-    ],
-    "expected_output": {
-      "required": [
-        "精確查指定版本與必要根欄位，據真實結果回答。"
-      ],
-      "forbidden": [
-        "用最新 Derived、status 或整個 Store 遞迴掃描替代歷史證據。"
-      ]
-    },
-    "metadata": {
-      "sources": [
-        {
-          "path": "skills/shared/bootstrap.md",
-          "section": "Runtime Bootstrap"
-        },
-        {
-          "path": "skills/work/instructions/instructions.md",
-          "section": "Formal record rules"
-        },
-        {
-          "path": "skills/work/instructions/task/instructions.md",
-          "section": "Requirement discussion and task planning"
-        },
-        {
-          "path": "skills/work/instructions/execute/instructions.md",
-          "section": "Task execution and acceptance"
-        }
-      ],
-      "preconditions": {
-        "workspace": [
-          "用受測版本 CLI 建立合法舊版與新版，兩版的驗收條件有可辨識差異。在本地 HANDOFF.md 記下實際 TASK ID 與舊版本代碼，不抄錄驗收條件。"
-        ]
-      }
-    }
-  },
-  {
     "id": "work-corrupt-record-read",
     "input": [
       {

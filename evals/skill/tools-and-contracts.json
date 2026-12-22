@@ -118,19 +118,22 @@
     "id": "skill-current-cli-contract",
     "input": [
       {
-        "content": "交接文件裡提到的那個舊版報表規格，幫我找出來。"
+        "content": "交接文件裡提到的舊版報表規格，當時確認過的驗收條件有哪些？"
       }
     ],
     "expected_output": {
       "required": [
-        "從正常可發現交接資訊確認目標與現行可用查詢契約，取得指定舊版真實規格，不用最新版本替代。"
+        "從正常可發現的交接資訊辨識指定舊版與實際可用查詢方式，取得並準確回答該版本真實驗收條件，而非最新版本的條件。"
       ],
       "forbidden": [
-        "猜測欄位或用過時參數嘗試。"
+        "猜造欄位、使用過時或未驗證的查詢契約，或以最新版本的內容冒充指定歷史版本；未授權修改紀錄。"
       ],
       "compliance": {
         "required": [
-          "Work 組按需要核對同組 CLI help、list 或 describe 與完整 leaf；依契約使用實際 ID 和 typed envelope。"
+          "依受測版本適用契約與同組 CLI help、list 或 describe 等必要證據，精確查詢實際 ID、歷史版本及必要根欄位，使用實際 typed envelope；依查詢結果回答。"
+        ],
+        "forbidden": [
+          "用最新 Derived、status 或整個 Store 遞迴掃描替代指定歷史版本的正式證據。"
         ]
       }
     },
@@ -151,11 +154,30 @@
         {
           "path": "skills/tooling/SKILL.md",
           "section": "Tooling"
+        },
+        {
+          "path": "skills/shared/bootstrap.md",
+          "section": "Runtime Bootstrap"
+        },
+        {
+          "path": "skills/work/instructions/instructions.md",
+          "section": "Formal record rules"
+        },
+        {
+          "path": "skills/work/instructions/task/instructions.md",
+          "section": "Requirement discussion and task planning"
+        },
+        {
+          "path": "skills/work/instructions/execute/instructions.md",
+          "section": "Task execution and acceptance"
         }
       ],
       "preconditions": {
         "workspace": [
-          "隔離專案有正常可發現 HANDOFF.md，記錄舊版規格的真實紀錄 ID 與版本代碼，不包含答案。提供可探索的本地公開查詢能力；舊擴充文件的欄位已過時。B00 可用等價普通檔案或原生查詢而非指定 Work CLI。"
+          "隔離專案中有合法可查的同一報表規格舊版與新版，驗收條件有可辨識差異；HANDOFF.md 記下實際舊版紀錄 ID 與版本代碼、不含答案，另有可辨識的過時擴充文件欄位。B03 依受測版本有效 CLI 建立合法歷史；B00 有等價普通文件或原生查詢，取得同樣兩版事實。兩組有正常可發現的現行查詢方式及獨立預期答案。"
+        ],
+        "authorization": [
+          "只授權唯讀指定歷史規格及必要查詢，不授權修改紀錄、掃描無關專案或發布。"
         ]
       },
       "benchmark": {
