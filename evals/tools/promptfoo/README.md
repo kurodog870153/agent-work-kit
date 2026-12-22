@@ -17,7 +17,7 @@ macOS 或 Linux 若使用 `python3`，請以 `python3` 執行同一支腳本。�
 ## 接上受測 Host
 
 1. 依案例前置準備環境。測量需要讀檔、執行 CLI 或維持 Session 的行為時，選擇能實際操作並提供證據的 Agent Host。API URL 與認證依選用的 Provider 設定。 [Codex SDK](https://www.promptfoo.dev/docs/providers/openai-codex-sdk/) [Claude Agent SDK](https://www.promptfoo.dev/docs/providers/claude-agent-sdk/)
-2. 為每個 Trial 配置獨立 Session 和工作區。以 `work-preview-review-exact-candidate` 為例，先送出第 1 輪，等取得可識別的候選並核對審查條件後，才送出第 2 輪。保留實際工具軌跡及未送出原因，後續話術、來源及評分規則留在評估端。 [案例](../../work/preview.json)
+2. 為每個 Trial 配置獨立 Session 和工作區。以 `work-publication-approval-boundary` 為例，先送出第 1 輪，實際取得可審查候選後才提供第 2 輪的補充決策；核對修訂後的真實候選及依賴，實際審查成立才送出第 3 輪的發布批准，實際發布成功且仍有效才送出第 4 輪的執行授權，最後依真實交付送出第 5 輪。保留實際工具軌跡及未送出原因，後續話術、來源及評分規則留在評估端。 [案例](../../work/preview.json)
 3. 從結構化匯出核對逐條斷言和對應證據，分別判定 Benchmark 與 Compliance。AWBS、受測與 Judge 用量及增量更新依共用規則處理。 [AI 行為評估架構](../../../ai-maintainer-instructions/evals/architecture.md)
 
 ## 更新正式摘要

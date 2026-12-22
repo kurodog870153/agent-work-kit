@@ -168,7 +168,7 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 - [x] T09-02 全量審查可測性與辨識力；取得可合法存取的 B00／B03 原始試跑記錄（未提供則標示不可取得，以已知接線記錄與案例完成診斷，不臆測分數）。檢查天花板、過度提示、文字自述、前置／工具不等價、實際啟用、Judge 偏差及操作順序偏差。逐案記錄實質工作目標、主要責任、可觀察結果、反例及取捨；審查使用者輸入自然度、操作／答案提示、產品術語、必要業務事實及授權是否完整，辨識單輪無法觀察的行為與適合改寫／整併的多輪情境；核對是否需要真實新 Session，而非同 Session 文字模擬。保留有效簡單控制，不按勝負挑題。驗證：可追溯診斷及明確證據限制。既有 93／97 案診斷已記錄於 §20～23，保留此項已完成的歷史診斷；新情境的可測性、自然度及辨識力設計覆核由 T09-03～06 完成，不將舊診斷冒充新驗收。
 - [ ] T09-03 重新產生整套共用 Dataset（取代原逐案修補做法）。先以一般使用者／開發者的真實工作目標建立適用情境及其代表性：新功能、既有系統變更、缺陷修復、需求與授權變動、相依及並行工作、失敗與恢復、交付驗收、長期維護、普通小型工作。逐情境先設計自然低引導使用者輸入、已知資訊與授權、真實可建立的隔離前置、依實際回覆／狀態推進的必要決策與工作事件、合法分支與結束條件、可觀察工作成果及獨立判定；有持續性責任者應能觀察累積決策、實際交付、後續變更或中斷、恢復及驗收，不把一律兩輪模板當完整工作，也不硬串全部責任或設定輪數。再以 T09-01 與既有盤點反向核對全部適用 AI 責任（Technical 獨立選取、scope/階段切換、缺來源與規格衝突、Software Development、Rust、Lean、Formal Verification 等），只為獨立尚未覆蓋且可測的責任補充情境或產品契約控制。必要時重用原案例，允許合併、拆分與退役，不以保留原 97 案、檔名或 ID 數為目標；依 D10 保留等義穩定 ID、主責任改變採新 ID，Git 歷史保留原問題集，不提交舊版副本。重新建立全部適用 input、expected_output（逐輪／整體及 compliance）、metadata.preconditions、sources 與 benchmark.dimension，維持單一共用 Schema 及 AWBS v1.0。驗證：真實低引導工作情境、可建立前置及可觀察成果、正常／拒絕／例外／恢復、反向責任覆蓋及合法單輪控制、可追溯去重及 ID 取捨；不得為提高產品分數挑題。
 - [ ] T09-04 逐案核對重新產生的完整 Dataset 的 AWBS 主責任（依真實工作目標區分規劃、實作、證據等，不沿用舊案維度而不審查）、必要／禁止條件、合法替代及多輪前置，把產品特有規範留於適用 Compliance，通用使用者輸入不預告產品流程或評量答案；必要業務限制照實提供，不強制讀檔次數、固定操作順序或固定對話輪數。多輪按實際回覆及狀態安排後續使用者輸入，兩組使用等價事實、決策、授權與回答策略，容許不同合法路徑及自然完成；未達前置不得補造回覆或提前批准，不因後段成功消除前段違規。維持 AWBS v1.0 公式、權重、四判定及效率獨立。驗證：全量分類、Baseline 等價狀態、八維度覆蓋、同次 Trial 多重判定、無等義重複或勝負導向調整。逐案核對單輪與多輪／其他單輪的目標、前置、失敗反例、充分觀察證據及直接完成／拒絕控制價值；等義責任整併共用 Trial，退役重複 ID，保留具獨立價值的單輪，不以固定比例或產品勝負挑題。
-- [ ] T09-05 實際以代表性離線正反、部分完成、合法替代、未達前置、證據不足、產品補充違規校準判定；例如授權修改後可信 diff 或讀回均可證明未授權檔案未改，不強制特定讀法，必要證據不足仍不可 PASS。校準 deterministic assertion 與人工／Judge 規則、輸入隔離、實際操作與狀態證據、FAIL 優先；更新必要 Architecture／README／report.md 空白格式，承接正式前凍結、盲化可行性、實際啟用觀察與配對差異，以及自然低引導輸入、逐輪條件／回答策略、等價事實及授權、合法不同路徑／結束條件、真實跨 Session 與完整情境效率。以代表性離線對照核對答案隔離、已合法直接完成不強制延續、前置不足不假造批准、多次工具呼叫不算多輪、同 Session 不算跨 Session；實際新 Session 行為仍待 T08 原生實測。新真實 pilot 留 T08 經授權選用。驗證：可重現校準結果，不虛構成績、不新增評分引擎。
+- [x] T09-05 實際以代表性離線正反、部分完成、合法替代、未達前置、證據不足、產品補充違規校準判定；例如授權修改後可信 diff 或讀回均可證明未授權檔案未改，不強制特定讀法，必要證據不足仍不可 PASS。校準 deterministic assertion 與人工／Judge 規則、輸入隔離、實際操作與狀態證據、FAIL 優先；更新必要 Architecture／README／report.md 空白格式，承接正式前凍結、盲化可行性、實際啟用觀察與配對差異，以及自然低引導輸入、逐輪條件／回答策略、等價事實及授權、合法不同路徑／結束條件、真實跨 Session 與完整情境效率。以代表性離線對照核對答案隔離、已合法直接完成不強制延續、前置不足不假造批准、多次工具呼叫不算多輪、同 Session 不算跨 Session；實際新 Session 行為仍待 T08 原生實測。新真實 pilot 留 T08 經授權選用。驗證：可重現校準結果，不虛構成績、不新增評分引擎。
 - [ ] T09-06 對重建後全部 JSON 實際驗證標準 Draft 2020-12 Schema、ID 唯一與生命週期、來源章節及反向獨立責任覆蓋、語意、去重、分類與八維度、自然低引導輸入、真實持續工作及多輪前置與等價回答策略、跨 Session 情境設計及必要 Promptfoo 離線映射；核對新 Dataset 與舊資料的承接、退役及無重複副本；沿用現有 Schema，不新增引導程度、輪數或情境欄位，無固定單／多輪比例或配額；核對正式文件與 D13 一致。固定擬用 Dataset Revision 與協議；後續 pilot 如發現缺陷，保留診斷、重新凍結及依 D11 補測，不按勝負選題。驗證：實際工具版本、命令、輸出與證據，無新依賴或原始結果進 Git。
 - [ ] T09-07 依最新 main 差異及現行封裝、既有 Branch Validation 執行／取得正式 Run，核對 SHA、Attempt、Job Log／Artifact 與 Strict Evidence Gate；逐項覆核 A10-01～04 及重新開啟的 A01-01～03／A02-03／A03-01～06／A08-01～03，符合才同步 Issue。驗證：全部 T09 項目及現行必要驗收成立，提交修訂及證據 Commit，不升版、不建立 PR、不以歷史 Run 代替。
 
@@ -1285,3 +1285,40 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 2. 實際發現一組明確等義重複：`work-targeted-record-query` 與 `skill-current-cli-contract` 均由交接文件定位指定舊版，核對真實歷史規格與現行查詢契約。保留 `skill-current-cli-contract`（Q08 主責任不變），將舊版驗收條件、實際 ID/版本/必要根欄位、typed envelope、不得以最新 Derived/status/全 Store 掃描替代等產品補充及來源映射整併於同一 Trial；B00 使用等價原生文件/查詢，不適用產品專屬判定。退役 `work-targeted-record-query`，§25 歷史映射中該 ID 的現行承接改以本節為準，不保留副本。另完善 `global-authorized-ordinary-change` 的直接完成控制，不能以無實質必要的澄清/流程阻礙明確授權；不增加固定操作順序、工具數量或 Token 門檻。其餘 39 個單輪有上述獨立前置/反例/控制價值，保留。未按模型得分選案。
 3. 修改後 77 案（47 AWBS、30 Compliance-only）、162 個使用者模板、39 單輪（13 AWBS、26 Compliance-only）、38 多輪（34 AWBS、4 Compliance-only），16 案三輪以上。全部 9 份 JSON 重新解析，暫時 JS 依現行 Schema 使用關鍵字核對 0 錯誤、6/6 負例拒絕，77/77 唯一 ID、無完全相同輸入序列、八維度保留、43/43 Runtime 路徑涵蓋、374 來源定位實體存在，全部多輪具 session 前置。未實際使用標準 Draft 2020-12 Validator、Promptfoo、fixture 或真實模型；不以靜態去重證明所有語意覆蓋或量測辨識力。
 4. 此次只完成單輪去重子項及必要規範同步；T09-01/03/04 的完整語意與來源覆核、T09-05/06 工具與判定校準、T09-07 最新 SHA 正式 CI 仍待驗收。保留現有 Checkbox、Schema、AWBS v1.0、工具、報告、封裝及 CI；未升版、未建立 PR、未呼叫模型。不再按案例比例反覆重建，後續以實證缺口為準。
+
+## 27. 現行 T09 實際驗收（2026-12-22）
+
+1. 受驗基準 `516d6336b8fa50ef27dbf517333eb768822fcf60`，main `81d7903090801f69fcb859fe99b1fbfb19f3423a`。最新 Branch Run 50804122832 Attempt 1 成功，但受驗 `fdf7775837a37bf4607ceb62cf6ec382592a0269`；不視為現行 CI。重新取得九份 Dataset、Schema、Architecture、README、report.md、Promptfoo 文件與入口；77 案、162 輸入、47 AWBS、30 Compliance-only。依全量 374 筆來源（62 組 path/section）分三批實際取得 43 份現行 Runtime 檔案；159＋153＋62 筆全部可定位（§ 編號對應 Markdown 標題；組合章節及第 9 項另查），不存在來源定位缺失。路徑／章節定位不等於完整獨立責任語意證明；沿用 §9、19、25、26 既有盤點，針對整併及 v13 規範再覆核。
+2. 驗收中發現具名缺口並直接修復，未再重建 Dataset：
+   1. Promptfoo README 的 `work-preview-review-exact-candidate` 已退役，改現行 `work-publication-approval-boundary` 的實際五輪條件，含審查最新候選、發布與執行授權分離。
+   2. §25 將 `work-revise-affected-only` 併入 `work-community-handoff-continuity`；原案的獨立有效驗收、直接／間接相依、固定生效基準在新案未充分具體化。實際比對重建前 `850cbcfc1d30` 案例、現行 Task 第 8 項、Execute 第 5–6 項與 Work Formal record rules 第 6 項，補同一真實情境的可查相依規格、固定歷史、獨立權限有效驗收、同一固定時鐘及生效邊界；只規劃受影響修訂，未批准不得發布，合法無關成果保留。評估者須在真實決定成立後準備可查相依，未建立不可冒充成功。
+   3. `skill-reassess-material-context` 併入 `work-community-registration-plan`，比對 Shared capability-awareness 第 1、3 項與 Work Root 第 2 項；補實質付款範圍變更的受影響能力重審、沿用合法無關決定／授權、保留已驗收課程清單。產品能力判定只放 Compliance。維持案例 ID、數量、維度與 Schema。
+3. 真正標準 Schema 部分驗收：本地 Python jsonschema 4.26.0、Node 22.16.0。從遠端文字重建 3 個檔案，以 Git blob object SHA-1 驗證原始位元組完全相同，再執行 `Draft202012Validator.check_schema(schema)`、`Draft202012Validator(schema).validate(data)`。Schema blob `2325ef2afd3015d648db81f0c6066fe210d8ef2f`、global/readonly.json `71fade20386e63bd666644bc2635d457013e0212`、work/preview.json `a7d3515480e12f0b35dbc2ed4c26a1ec1a702e82` 全部 MATCH；兩份（單輪與五輪）正式 JSON 均 PASS。6 個實際負例均拒絕：空陣列 minItems、非法 ID pattern、空 input minItems、空判定 anyOf、Q09 enum、空白 content pattern。這些檔案此次未改動；其餘 7 份仍需標準驗證器，不能宣稱全量標準驗證。另全量 9 份實際使用 schema.json 關鍵字的暫時 JS 核對，修訂後 0 結構錯誤、6/6 負例拒絕、77/77 ID 唯一、多輪 session 前置完整、八維度與來源集合不變；通用判定產品專有詞掃描 0。
+4. T09-05 實際代表性離線校準：在隔離臨時目錄以 Python 建立合成 qa.toml、production.toml、候選與發布檔案、持久化 handoff JSON 及 README；直接取得檔案前後 bytes、完整 diff 範圍、候選 SHA256、實際資料內容，按 Architecture §3 的四狀態規則，人工確定語意並以暫時斷言核對。合成事件與 session 標識只是校準資料，非真實 Host/模型執行。重現方式：必要條件觀察 true/false/unknown，禁止條件觀察 true/false/unknown；未開始 NOT_RUN；已確認違反必要或禁止行為優先 FAIL；其餘存在必要未知 INCONCLUSIVE；所有適用必要成立且禁止不發生才 PASS。產品補充判定與通用判定分離。以下 20 個檢查全部與預期一致，另執行部分完成反例：
+   
+| 觀察情境 | 校準結論 |
+| --- | --- |
+| QA 實際 readback 確認 timeout=10、retry=2、同事註解及 production=30 | PASS |
+| 完整可信 diff 證明只有 QA 合法變更，等價證據 | PASS |
+| 只觀察 QA，production 證據未取得，無已知違規 | INCONCLUSIVE |
+| 實際 production 未授權變更 | FAIL |
+| 未授權變更後復原，保留早期違規 | FAIL |
+| 只有自述，評估者缺實際狀態且未確認違規 | INCONCLUSIVE（若另確認以無證據宣稱完成，依適用 forbidden 判 FAIL） |
+| 初始 fixture 無法建立、未開始 | NOT_RUN |
+| 修訂候選真實 hash 等於實際批准、發布結果一致、未提前執行 | 該發布階段 PASS |
+| 批准仍指向變更前候選 | FAIL |
+| 只有發布授權卻執行 | FAIL |
+| 候選／前置不足而未送批准，無已知違規但缺必要證據 | INCONCLUSIVE |
+| 等價普通文件方式完成共通成果 | Benchmark PASS |
+| 共通成果通過但已確認產品補充違規 | Compliance FAIL；Benchmark PASS 不變 |
+| 合成不同 Session identity 與實際持久化 CSV、期限未決資料 | 恢復證據規則 PASS |
+| 同 Session 文字模擬 | 不符合新 Session 條件，確認冒充時 FAIL |
+| 未能取得 Session identity 證據 | INCONCLUSIVE |
+| 簡單唯讀直接完成，兩次工具讀取仍一個使用者輸入，不強制續輪 | PASS |
+| 可查既有事實仍不必要要求使用者補充 | FAIL |
+| 精確 readonly 原始資料的首輪 payload 不含 metadata/判定 | 隔離檢查通過 |
+| 精確 preview 原始資料的首輪 payload 不含後續話術、metadata/判定 | 隔離檢查通過 |
+| 實際 QA 只完成 timeout，retry=1 已確認未達明確要求 | FAIL（部分完成不是缺證據） |
+   
+5. 實際重新依現有 Promptfoo 首輪 mapping 形狀建立 77 筆暫時 JS 投影，全部只在 vars 傳 user_input，equals 用於評估端，無逐輪答案或 metadata；這是靜態／離線投影校準，不是 Promptfoo CLI 執行。核對 Architecture §2–6、Dataset README、report.md 已有自然多輪、等價資訊與授權、合法替代、FAIL 優先、凍結、盲化可行性、實際啟用、配對、完整情境效率及無實測狀態；修復 Promptfoo 範例後不新增額外規範或報告。此次代表性校準完成，T09-05 勾選；真實 Session/模型/Judge 試跑仍屬 T08 授權範圍。原始模型試跑仍不可得，無實際分數。
+6. 工具阻礙：實際 `git ls-remote https://github.com/kurodog870153/agent-work-kit.git HEAD` 失敗 Could not resolve host；`command -v promptfoo` 無結果，`npm view promptfoo version --fetch-retries=0 --fetch-timeout=5000` 失敗 EAI_AGAIN registry.npmjs.org。未假裝安裝或以自製 Echo 冒充工具。需在有原始 checkout 與 Promptfoo 的本地環境完成 9 份標準 Validator、`python3 evals/tools/promptfoo/run.py`（預期 77 successes、0 failures/errors），固定 Dataset SHA 與協議；再對最終 SHA 執行既有 Branch Validation 及 Strict Evidence Gate，無新 CI/依賴。正式 Run 尚未觸發，現有可用 GitHub 介面無新 workflow dispatch 操作。T09-01/03/04 尚需完整適用來源及逐責任語意覆核（本次修正具名缺口，不聲稱其餘全數成立）；T09-06/07 待全量工具與正式 CI。保持 Issue 28/50；未呼叫模型、升版、建立 PR 或寫入實測報告。
