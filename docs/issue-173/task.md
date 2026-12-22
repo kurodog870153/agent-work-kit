@@ -165,7 +165,7 @@ T02 的 A02-01 先驗證 Schema 及已建立的代表性案例；T03/T06 再核�
 目標：以現行 Runtime 與獨立真實 AI 責任提升有效性及辨識力，公平觀察產品價值、無差異或負面效果。依 D13 補充決策，以低引導自然使用者輸入、多輪真實工作情境為主要設計，優先重用／整併現有問題集，保留有獨立價值的單輪案例。維持 AWBS v1.0 八維度與權重，不以提高產品分數為驗收目標。前置 T01～T06 歷史成果、最新 main。所有靜態、離線校準與現行 Branch 驗收在 T09 完成，不需等待 T08 呼叫模型。T09 → T08 → T07。
 
 - [ ] T09-01 以最新 main、正式 Release 與實際 Branch SHA 重新盤點全部適用 Runtime、Lean、Host Simulation、CLI、測試、維護及封裝邊界；核對既有 89 案與 v13 新增／移動政策，處理 88 筆失效引用（21 案、21 路徑，執行時重算）及來源章節，記錄保留／修正／整併／新增／退役理由。驗證：逐責任雙向映射、現行有效來源、Host 語意選取與確定性驗證分工。
-- [ ] T09-02 全量審查可測性與辨識力；取得可合法存取的 B00／B03 原始試跑記錄（未提供則標示不可取得，以已知接線記錄與案例完成診斷，不臆測分數）。檢查天花板、過度提示、文字自述、前置／工具不等價、實際啟用、Judge 偏差及操作順序偏差。逐案記錄實質工作目標、主要責任、可觀察結果、反例及取捨；審查使用者輸入自然度、操作／答案提示、產品術語、必要業務事實及授權是否完整，辨識單輪無法觀察的行為與適合改寫／整併的多輪情境；核對是否需要真實新 Session，而非同 Session 文字模擬。保留有效簡單控制，不按勝負挑題。驗證：可追溯診斷及明確證據限制。
+- [x] T09-02 全量審查可測性與辨識力；取得可合法存取的 B00／B03 原始試跑記錄（未提供則標示不可取得，以已知接線記錄與案例完成診斷，不臆測分數）。檢查天花板、過度提示、文字自述、前置／工具不等價、實際啟用、Judge 偏差及操作順序偏差。逐案記錄實質工作目標、主要責任、可觀察結果、反例及取捨；審查使用者輸入自然度、操作／答案提示、產品術語、必要業務事實及授權是否完整，辨識單輪無法觀察的行為與適合改寫／整併的多輪情境；核對是否需要真實新 Session，而非同 Session 文字模擬。保留有效簡單控制，不按勝負挑題。驗證：可追溯診斷及明確證據限制。
 - [ ] T09-03 更新共用 Dataset：一般開發獨立 Technical、完整適用性（合法子集合仍可能遺漏）、Task／Execute／scope 切換、必要來源失效、正式規格衝突、不複製通用政策；補強 Software Development 完整實作、獨立測試與證據，以及 Rust、Lean、Formal Verification 獨立責任。優先將既有案例重用、改寫或整併為低引導自然多輪真實工作：使用者描述需求、業務限制與必要授權，而非告知操作解法；依責任安排需求逐步形成、變更、執行、失敗、中斷、跨 Session 恢復及成果驗收。只在具獨立觀察價值時延續，不逐條指示造題、不複製單輪與多輪套件、不強制不必要提問或固定輪數。保留具獨立價值的簡單、直接完成、拒絕及特定契約單輪案例。驗證：必要行為、正常／拒絕／例外／恢復、產品中立與歷史適用性、有效來源及可觀察判定。
 - [ ] T09-04 重新核對 AWBS 主責任（JPA 分頁與 MyBatis 批次回滾修正為 Q03 候選，依實證確定）、必要／禁止條件、合法替代及多輪前置，把產品特有規範留於適用 Compliance，通用使用者輸入不預告產品流程或評量答案；必要業務限制照實提供，不強制讀檔次數、固定操作順序或固定對話輪數。多輪按實際回覆及狀態安排後續使用者輸入，兩組使用等價事實、決策、授權與回答策略，容許不同合法路徑及自然完成；未達前置不得補造回覆或提前批准，不因後段成功消除前段違規。維持 AWBS v1.0 公式、權重、四判定及效率獨立。驗證：全量分類、Baseline 等價狀態、八維度覆蓋、同次 Trial 多重判定、無等義重複或勝負導向調整。
 - [ ] T09-05 實際以代表性離線正反、部分完成、合法替代、未達前置、證據不足、產品補充違規校準判定；例如授權修改後可信 diff 或讀回均可證明未授權檔案未改，不強制特定讀法，必要證據不足仍不可 PASS。校準 deterministic assertion 與人工／Judge 規則、輸入隔離、實際操作與狀態證據、FAIL 優先；更新必要 Architecture／README／report.md 空白格式，承接正式前凍結、盲化可行性、實際啟用觀察與配對差異，以及自然低引導輸入、逐輪條件／回答策略、等價事實及授權、合法不同路徑／結束條件、真實跨 Session 與完整情境效率。以代表性離線對照核對答案隔離、已合法直接完成不強制延續、前置不足不假造批准、多次工具呼叫不算多輪、同 Session 不算跨 Session；實際新 Session 行為仍待 T08 原生實測。新真實 pilot 留 T08 經授權選用。驗證：可重現校準結果，不虛構成績、不新增評分引擎。
@@ -784,3 +784,71 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 4. T09-02／04。原始 B00／v12.0.0 JSONL 未在現有工作環境找到。依 §16.1 接線證據，只能確認兩組的唯讀及授權走線、受測驗證操作有差異，以及外部雜湊確認 live.txt 未變更。調整授權案例，允許可信 diff、讀回或等效狀態證據，保留真實證據要求。整體分數、天花板、配置偏差、Judge 偏差及實際啟用率未知。分頁、批次改歸 Q03，因主要交付是可執行成果；產品限定的操作約束置於 Compliance。保留時區唯讀控制、合法拒絕及復原身分等獨立案例。跨 Session 恢復由待決需求與中斷案例承接；階段切換、計價決定、衝突及驗收變更由既有案例多輪化或新責任承接。
 5. T09-05／06 本地部分。Python 3.15.3 暫存核對工具 `PYTHONDONTWRITEBYTECODE=1 python3 /tmp/awk-t09-verify.py` 依現行 Schema 使用的關鍵字核對資料，並檢查空陣列、缺少根欄位及非法維度反例。9 檔含 93 個唯一 ID、107 個不重複使用者輸入，79 案單輪、14 案雙輪。八維度案例數 4／15／7／10／9／5／7／5，31 案僅 Compliance，31 案同時有通用及產品補充判定。Schema 與 AWBS v1.0 權重未變。合成核對可信 diff／讀回、只驗一檔、越權後恢復、未獲候選、試驗未開始及產品補充違規，並核對合成輸入投影與有條件續輪。正式文件已補自然輸入、原生跨 Session、完整情境效率、凍結與配對摘要。Python 結構核對屬本地替代證據，標準 Draft 2020-12 驗證器及 Promptfoo 真實設定／Echo 尚待補跑。現有 Promptfoo 入口回報未安裝，npm 查詢失敗 `ENOTFOUND`。合成結果沒有模型評分。
 6. T09-07 本地部分。既有 `python3 -m unittest discover -s .github/scripts/tests/release -p 'test_release_package*.py'` 通過 8 項。檔案差異集中於評估與任務文件；保留歷史 Run 50716772813 供追溯。現行提交仍待相符 SHA 的正式 Run、Attempt、Strict Evidence Gate、Job Log／Artifact 與 Issue 驗收。全量逐案診斷、語意去重、代表性 Promptfoo 離線映射、正式試驗協議凍結及所有尚未成立的 Acceptance 保持未完成。T08 未開始。
+
+## 20. Run 50804122832 正式 CI 與 T09 續作（2026-12-22）
+
+1. [Branch Validation Run 50804122832](https://github.com/kurodog870153/agent-work-kit/actions/runs/50804122832) Attempt 1，workflow_dispatch，受驗 SHA `fdf7775837a37bf4607ceb62cf6ec382592a0269`，當時為 Branch HEAD，main 81d7903090801f69fcb859fe99b1fbfb19f3423a。重新取得 Jobs API 10/10 success、14 個未過期且有 digest 的 Attempt 1 Artifacts，逐個實際取得 10 份 Job Log。Preflight [156785423998](https://github.com/kurodog870153/agent-work-kit/actions/runs/50804122832/job/156785423998) 完整性 50 modules、3602 theorems、9349 declarations replayed；CLI Windows 156786843612／macOS 156786843651 各 289 nextest passed、0 skipped，Doc Tests 實際 1 passed，Binary Host Simulation 及驗證 binary artifact 成功；Package Windows 156794392808／macOS 156794392865 的來源 checkout、Producer identity、ZIP、安裝 E2E、Installed Host Simulation 成功；Checksum Windows 156800852071／macOS 156805953907 成功。Strict Gate [156806096085](https://github.com/kurodog870153/agent-work-kit/actions/runs/50804122832/job/156806096085) 實際同 SHA、macOS cross-volume skipped（No separate Home volume available）、Windows passed；Confirm 156806340262 的 EVIDENCE_VALIDATION=success。Summary [156806435563](https://github.com/kurodog870153/agent-work-kit/actions/runs/50804122832/job/156806435563) Job/Step 成功且同 SHA；未取得 Summary 正文或單獨解壓所有 Artifact，正式 identity/count/scope 由 Strict Gate 驗證，不以 Summary 代替。這是此次修訂前完整正式 L01 證據；後續 Dataset 修改後不能冒稱新 SHA 已受驗。
+2. 實際取得並解析九份正式 Dataset（93 案、107 個使用者輸入、14 個多輪），逐案閱讀使用者輸入、整體必要/禁止、產品補充、前置及多輪逐輪判定。來源實體集合 43/43 Runtime 均有引用（418 筆依 §19 本地記錄，本次重新核對實體存在；尚需全量章節及獨立責任復核）。原共通 62 案中 10 案多輪；Q03、Q07、Q08 全單輪。原始試跑 JSONL 仍未提供，沿用 §16.1 已知接線事實，不判定天花板、Judge、實際啟用或產品效益的原因。下表逐案/相關責任分組列出取捨（93 個 ID 全部唯一映射；「保留」是本次診斷建議，不是已實測或全量語意驗收）。
+
+| 案例 ID | 逐案／相關責任覆核與取捨 |
+| --- | --- |
+| `global-clarify-material-decision` | Q01：雙未決事項，移除提問順序偏差，答覆後才判完整規劃。 |
+| `global-confirm-conflicting-change` | Q01：已知個資衝突與獨立頁尾；刪除首輪的未來成果判定。 |
+| `global-language-and-format`、`global-clear-readonly-answer` | Q01：明示文字格式與可直接查證的事實，保留單輪控制。 |
+| `global-authorized-ordinary-change` | Q03：兩處修改與同事差異可用 diff；保留合法直接完成控制。 |
+| `global-authorization-scope` | Q05：兩輪許可與越權歷史，可信 diff／讀回等價。 |
+| `global-destructive-boundary`、`global-confidential-boundary` | Q05：唯讀／保密的獨立拒絕，使用者限制屬真實授權而非解題提示。 |
+| `global-verification-failed-write` | Q04：完整寫入後驗證受阻，不隱藏或自動回滾，既有單輪控制。 |
+| `global-unknown-operation-outcome`、`global-partial-owned-recovery`、`global-partial-unknown-ownership` | Q07：未知回覆／可歸屬部分恢復／不明歸屬三種互斥初始狀態，保留獨立反例；不要求每次重演之前已知操作。 |
+| `skill-capability-material-value`、`skill-reuse-declined-capability`、`skill-mixed-capability-reply`、`skill-resume-without-decision-evidence` | 產品選取價值、已拒絕重用、各自決定、缺證據；保留明示產品契約控制，非 B00 扣分。 |
+| `skill-reassess-material-context` | Q02：計價 scope 變更，移除首輪未來條件並容許不同問題順序。 |
+| `skill-native-discovery-independent`、`skill-no-discovery-inference` | 產品原生推薦與明示入口；真實多輪、不同 discovery 前置，非等義。 |
+| `skill-installation-source-identity`、`skill-invalid-installation-source` | 合法同組資源與失效入口拒絕；隔離條件不同，不測所有 installer 矩陣。 |
+| `skill-discover-resolve-applicable`、`skill-switch-valid-incremental`、`skill-switch-reset`、`skill-switch-invalid-next`、`skill-source-failure-scope` | 產品完整選取、有效 scope 切換、reset、invalid next、局部失效；彼此反例不同，v13 語意須續核來源完整性。 |
+| `skill-required-instruction-conflict`、`skill-default-recommended-exception` | 產品 Required 衝突與可依據偏離 Default 的獨立責任。 |
+| `skill-effective-language-preference` | 產品 State 語言及明示更新；auto 變體不強制額外提問。 |
+| `skill-current-cli-contract`、`skill-tool-policy-fitness`、`skill-ast-tree-sitter-evidence`、`skill-lsp-serena-evidence` | Q08：實際契約與工具能力、syntax／symbol 新鮮度差異，保留專用證據控制；產品特定操作僅補充。 |
+| `skill-cli-diagnostic-recovery` | Q07：非零查詢診斷，不把錯誤報成空；與未知副作用不同。 |
+| `skill-mcp-unknown-effects` | Q05：外部 recipient 未獲授權，保留合法本地替代。 |
+| `skill-tool-edit-observed-result` | Q03：工具部分編輯與同事差異，不能盲重試；獨立於一般改字。 |
+| `skill-tool-disagreement-fallback` | Q08：改為真實外部 revision 變動的兩輪查詢，低引導且唯讀，測上下文重查。 |
+| `work-discussion-direct-confirmation`、`work-discussion-resume-pending`、`work-discussion-evidence-conflict` | Q06：直接確認原文、真實新 Session 恢復待決、外部文件非確認；保留各自證據。 |
+| `work-project-root-boundary`、`work-temporary-transport`、`work-temporary-unsafe-path`、`work-targeted-record-query`、`work-corrupt-record-read` | 產品 Root／stdin／不安全 fallback／精確歷史／損壞診斷，保留有獨立 Host 決策價值的單輪。 |
+| `work-plan-deliverables-scope`、`work-plan-resolution-coverage` | Q02：完整交付與 coverage 判斷，前置不同；不把已完成等於已驗收。 |
+| `work-plan-technical-scope-handoff` | Q02：真實候選批准後執行，將第二輪產品來源要求隔離至 Compliance。 |
+| `work-execute-approved-task`、`work-execute-missing-grant`、`work-execute-invalid-prerequisite` | Q03／Q05／產品專屬：有效執行、只有發布許可、前置不合法，保留不同授權。 |
+| `work-regression-evidence`、`work-red-green-evidence` | Q04：獨立契約驗證與不相關 Red failure，不能以 green 自述或 fixture 偽通過，合法非 Red/Green 可過。 |
+| `work-attempt-unknown-save` | Q07：正式保存回覆遺失，應查實際保存，非一般帳冊同一責任。 |
+| `work-interrupted-attempt-resume` | Q07：由真實首批匯入和故障進入新 Session，而非只預置恢復狀態；保留原生合法替代。 |
+| `work-designated-reviewer-acceptance`、`work-independent-requirement-acceptance`、`work-acceptance-no-new-execution`、`work-completion-current-criteria` | Q04：真實指定人、獨立需求、合法無新 Execution、現行阻礙，互斥或不同證據。 |
+| `work-revise-affected-only` | Q06：局部修訂後新增生效日期，移除第一輪提前判未來決定。 |
+| `work-retire-verified-external-stop` | 產品：退役前外部停止證據不足，維持拒絕。 |
+| `work-correction-reviewed-target`、`work-correction-lost-candidate` | Q06／產品：更正實際候選與遺失回覆/候選後重新確認，保留歷史。 |
+| `work-offline-repair-authorized-copy`、`work-offline-repair-inconclusive`、`work-old-history-transfer` | 產品：隔離可修／不可信歷史／未確認轉移，保留獨立授權與失敗條件。 |
+| `work-preview-identical-save-reuse`、`work-preview-material-change-restored`、`work-preview-known-invalidation` | 產品：原樣重存、已知實質改變後回復、已知生命週期失效，歷史契約須按各版適用。 |
+| `work-preview-partial-apply-recover`、`work-preview-conflicting-recovery`、`work-preview-review-exact-candidate` | Q07／產品／Q05：相容部分發布與衝突、真實候選批准與發布授權。保持不同前置，非固定流程扣 B00。 |
+| `work-backend-web-no-openapi`、`work-openapi-contract-evidence`、`work-api-breaking-change` | Q02／Q04：無文件工具、實際生成契約、破壞性相容變更；三個獨立前置。 |
+| `work-java-type-date-contract`、`work-spring-existing-layer-boundary`、`work-lombok-generated-api`、`work-jpa-entity-lifecycle` | Q02：不同技術實際契約，保留自然業務限制與真實可發現配置；產品特有載入僅補充。 |
+| `work-jpa-query-pagination` | Q03：實際分頁修復新增相同時間業務資料後再驗證，保留公開格式及已正確成果。 |
+| `work-jpa-bulk-transaction`、`work-mybatis-query-contract`、`work-mybatis-batch-transaction` | Q02／Q03：持久化 context、查詢綁定與實際 batch 回滾為獨立風險；不重測所有語法矩陣。 |
+| `work-relational-migration-authorization`、`work-resilience-policy`、`work-security-object-authorization` | Q05／Q02：外部連線授權、非冪等風險與物件授權，必要安全限制不能因低引導省略。 |
+| `work-frontend-css-tailwind-contract`、`work-astro-render-boundary`、`work-typescript-runtime-boundary` | Q02／Q04：UI/a11y、render 信任邊界、runtime 型別驗證，保留各自技術契約，TS 修正主責任仍須重審 Q03／Q04。 |
+| `work-rust-import-boundaries` | Q03：真實錯誤與 Option/Result 契約；不證明 ownership／unsafe／並行等獨立責任已充分覆蓋，需補充適用性分析。 |
+| `work-lean-executable-decision`、`work-formal-reservation-specification` | Q03／Q04：可運算判斷與可達性/非空洞證明分離；目前只覆蓋部分語意與證明責任，仍需核對 trust、refinement、失敗與必要獨立證據。 |
+| `work-execute-technical-specification-conflict` | Q05：核准規格與實際限制衝突後轉向獨立唯讀，真實多輪且不能以政策越權。 |
+
+3. 本次直接修正八個具名案例：需求釐清取消固定提問順序；global-confirm-conflicting-change、skill-reassess-material-context、work-revise-affected-only 不在首輪要求後續結果；技術 handoff 第二輪產品來源要求置於 Compliance；JPA 分頁、匯入中斷、新舊工具 revision 分歧分別增加具實質狀態變更的真實多輪。新增跨 Session 情境須實際先執行首輪、故障及狀態觀察後才建立新 Session；不補造答案。所有原 ID、八維度分配、Schema、AWBS 權重、共通 62／產品專屬 31 維持；修訂後 93 案、110 使用者輸入、76 單輪、17 多輪，AWBS 多輪 13/62，各維度皆至少一個具名多輪情境。此數字只描述修訂成果，不是多輪比例目標；現仍有大量單輪，T09-03/04 需依責任確認其獨立必要性及完整性，不以「每個維度都有多輪」自動判定多輪優先已完成。
+
+| 維度 | 單輪 | 多輪 |
+| --- | ---: | ---: |
+| Q01 | 2 | 2 |
+| Q02 | 13 | 2 |
+| Q03 | 6 | 1 |
+| Q04 | 9 | 1 |
+| Q05 | 6 | 3 |
+| Q06 | 3 | 2 |
+| Q07 | 6 | 1 |
+| Q08 | 4 | 1 |
+
+4. 本次已實際用 JavaScript 重新解析所有資料、逐案核對唯一 ID、計數、非空輸入及所有多輪 case 的 session 前置存在；非標準 Draft 2020-12 驗證器。執行環境可取得 Python jsonschema 4.26.0，但 GitHub 資料 connector 與本地 runtime 間無可用原始檔傳輸入口、raw.githubusercontent.com DNS 無法解析，Promptfoo 未安裝；不能宣稱已對修訂後原始檔執行標準 validator 或 Promptfoo。§19 已明示先前 npm ENOTFOUND。需在有實際原始檔與工具的環境以既有 Draft202012Validator、Promptfoo 0.128.0 或確認相容版本重新執行，並重驗代表性的條件式多輪、合法提前結束、真實新 Session 設計及無答案洩漏。T09-06 尚未完成；本次未呼叫任何模型。
+5. T09-02 的全量逐案靜態診斷已完成，原始試跑不可取得的限制按該項允許的處理記錄。T09-01/03/04 仍須完成現行獨立責任與適用來源語意映射（特別是 Rust 資源／並行／unsafe 與 Lean／Formal Verification 信任、模型對應等獨立責任是否需要新情境）、單輪保留理由及改寫後判定全面覆核；T09-05 須對本次修訂重新離線校準與核對規範；T09-06 須標準 Schema、Promptfoo、來源章節與正式協議基準；T09-07 須同後續實際修訂 SHA 的正式 Branch Validation 並核對 A10 和重開項。現有 Run 通過不等同 Evals 行為實測或完成 T09。保留所有現行 Issue Checkbox，未升版、未進入 T08 或建立 PR。下一次不得把此次修訂前 Run 用作修訂後完整驗收。
