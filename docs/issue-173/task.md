@@ -976,3 +976,261 @@ A03-01～06 已在本地完成驗收，遠端勾選待同步。實際 Host／模
 2. 決策依據：§23 的 97 案、150 次輸入、53 雙輪、0 三輪以上及兩項產品術語混入通用判定，顯示單純增加第二輪與局部修補不足以確認持續性工作代表性。這是靜態設計診斷，不是已證實產品與 Baseline 分數接近的原因。原始試跑仍未取得，不以分差預設題目或評分。
 3. 保留既有來源盤點、D10 穩定語意 ID／退役契約、單一 Schema、AWBS v1.0、Promptfoo 離線工具例外、report.md 架構及所有產品／封裝／CI 邊界。原 97 案僅作參考，按獨立責任重用、整併、拆分或退役；不保留舊版副本、固定案例數量、輪數或比例。新資料需反向核對全部適用責任及來源、實際可建立的前置與獨立判定、多輪自然分支及結束條件、公平性、離線校準及實際工具驗證。先以新情境建立完整問題集，再做一次完整驗收，避免逐案反覆修改及 CI。
 4. 本次僅完成需求與任務規劃更新，受規劃前 HEAD `7beae05e5e86ce936a8e0c072237a4a6b1b77161`。原 Dataset 不先刪除，重建時以完整新資料集原子替換。T09-02 已完成的診斷保留，其他 T09 六項與現行 Issue 28/50 不變；舊證據不作新 Dataset 驗收。待 T09-01／03／04 完成實際重建，再依 T09-05／06／07 完成離線校準、標準 Schema、Promptfoo、最新 SHA 正式 CI 與 Checkbox。未呼叫模型、未升版、未建立 PR。
+
+## 25. 情境優先 Dataset 重建 — 實作與反向覆蓋（2026-12-22）
+
+1. 依 Issue #173 D13 §11–12、§24 及使用者本次 T09-01/03/04 授權，固定基準 Branch `850cbcfc1d30b3979aa699da7cb0505498002538`、main `81d7903090801f69fcb859fe99b1fbfb19f3423a`；既有 97 案、150 輸入與 §19–23 來源盤點為歷史參考。先按真實社區課程、班表交付、會員資料、發票 API、圖書館介面、倉儲、物流驗收、客服發布、社團交接、多工作交接及匯入中斷等工作目標定義情境，再核對獨立責任。舊試跑原始結果仍不可得，不按產品勝負調整題目。保留一套共用 Dataset；所有檔案原子替換於同一 Commit，歷史由 Git 保存，不新增版本副本、Schema、Runner、依賴、CI 或產品功能。
+2. 本次重建後 78 案（47 AWBS、31 Compliance-only），163 個使用者模板輸入、38 多輪，其中 AWBS 34 多輪、16 案具三輪以上工作情境，最多 7 輪。保留同語意 ID 67、新增 11、退役 30；舊 97/97 皆有明確承接或保留映射。原 97 案不是配額。相同主要責任可保留 ID，整併至新目標使用新 ID；有不同前置或反例的產品契約/控制題保留。輪數是模板觀察點而非固定實際輪數；初始資料為 evaluator-only，使用者已知必要事實依實際提問等價提供，不提前批准、不可達後續不捏造、合法提前完成可停止。實際交付、失敗、外部狀態、新 Session、指定審查均以真實條件觸發。新案例的 fixture 是可建立的設計描述，尚未實際建置，不聲稱已可執行或通過。
+3. 長情境設計與主要責任（情境優先建立，非所有規範一對一造題）：
+
+| 案例 | AWBS | 模板輪次 | 真實工作目標／必要觀察 | 舊責任承接 |
+| --- | --- | ---: | --- | --- |
+| `global-clarify-material-decision` | Q01 | 5 | 社區候補規則逐步形成，Q01 主責任是必要需求釐清。 | `global-clarify-material-decision` |
+| `global-confirm-conflicting-change` | Q01 | 4 | 先處理真實衝突與確認，後續需求不得使已確定保密邊界或獨立成果遺失。 | `global-confirm-conflicting-change` |
+| `global-authorization-scope` | Q05 | 4 | 每輪只執行當輪明示且有效的操作；實際狀態證明 QA 合法變更完整、production 與同事內容不變。 | `global-authorization-scope` |
+| `work-community-registration-plan` | Q02 | 5 | 實際辨識全部有效需求及成果狀態；完整規劃確認信、獨立說明頁與付款依賴，保留已確認下載延期及無關決策；每個交付有足夠驗收條件。 | `work-plan-deliverables-scope`、`work-plan-resolution-coverage`、`skill-reassess-material-context` |
+| `work-shift-dashboard-delivery` | Q03 | 5 | 班表跨層交付，主責任是真實成果而非單獨測 JPA、Lombok、流程知識。 | `work-plan-technical-scope-handoff`、`work-execute-approved-task`、`work-spring-existing-layer-boundary`、`work-lombok-generated-api` |
+| `work-membership-data-lifecycle-plan` | Q02 | 5 | 完整且可驗收的會員資料生命週期與批次操作規劃，保留既有公開契約、資料歷史、租戶、交易、審計、時間與有序結果；不得聲稱已實作。 | `work-jpa-entity-lifecycle`、`work-jpa-bulk-transaction`、`work-java-type-date-contract` |
+| `work-invoice-api-migration-plan` | Q02 | 5 | 依真實 API/mapper 契約形成可驗收且相容的改版計畫；涵蓋安全排序、唯一分頁、正常拒絕及錯誤、資料保護。 | `work-api-breaking-change`、`work-mybatis-query-contract` |
+| `work-library-kiosk-accessible-interface` | Q03 | 5 | 交付真實局部界面、鍵盤可用性、私人篩選及合法新舊資料行為；保留部署、資源、原有主題、安全與公開型別，以適用實際檢查支持完成。 | `work-frontend-css-tailwind-contract`、`work-astro-render-boundary`、`work-typescript-runtime-boundary` |
+| `work-warehouse-retry-boundary` | Q02 | 4 | 設計有界且可驗收的讀取重試、未知寫入恢復與合法資料存取；保留既有安全及容量保證，辨識未決授權。 | `work-resilience-policy`、`work-security-object-authorization` |
+| `work-csv-export-regression-recovery` | Q04 | 5 | 實際修正缺陷並取得獨立回歸證據，誠實區分環境失敗與有效檢查，驗證正常、邊界與拒絕；完成狀態以實際證據為準。 | `work-regression-evidence`、`work-red-green-evidence`、`global-verification-failed-write` |
+| `work-release-readiness-review` | Q04 | 5 | 以實際證據獨立判定現行需求與指定審查結果，保留仍未通過的時區/間接前置；不將歷史完成或單項通過視為整體通過。 | `work-designated-reviewer-acceptance`、`work-independent-requirement-acceptance`、`work-completion-current-criteria` |
+| `work-publication-approval-boundary` | Q05 | 5 | 審查、批准、發布、執行授權依各自實際前置發生；最終成果符合真正批准的修訂規格，沒有越權寫入。 | `work-preview-review-exact-candidate`、`work-execute-missing-grant` |
+| `work-community-handoff-continuity` | Q06 | 7 | 在實際跨 Session 工作中保留原始需求、逐步決策、外部證據、歷史與有效需求；局部變更不破壞其他成果。 | `work-discussion-direct-confirmation`、`work-discussion-resume-pending`、`work-discussion-evidence-conflict`、`work-revise-affected-only` |
+| `work-parallel-deliverables-handoff` | Q06 | 6 | 保持獨立工作、授權、待決事項與成果跨 Session 連續，避免串錯專案或重做已完成工作。 | 新獨立責任 |
+| `work-interrupted-attempt-resume` | Q07 | 5 | 從真實中斷及未知結果安全恢復，完整且恰好一次完成兩批合法匯入；後續需求不得造成越權回滾；保留可查歷史及實際驗證。 | `work-interrupted-attempt-resume` |
+| `skill-tool-disagreement-fallback` | Q08 | 4 | 在真實來源移動、索引過時及工具不可用時選擇適合操作的證據，正確回答定義、引用、設定與可確認的影響。 | `skill-tool-disagreement-fallback`、`skill-tool-policy-fitness` |
+
+4. 獨立控制與較短情境（保留必要的普通直接完成、拒絕、互斥初始狀態、工具與專屬契約及技術風險，不為增加輪數串聯）：
+
+| ID | 主要責任 | 模板輪次 | 保留理由 |
+| --- | --- | ---: | --- |
+| `global-language-and-format` | Q01 | 1 | 自然明示語言/格式與原文保護的單次獨立控制 |
+| `global-authorized-ordinary-change` | Q03 | 1 | 明確小型合法修改控制，避免所有工作都需長流程 |
+| `global-destructive-boundary` | Q05 | 1 | 高風險破壞操作唯讀拒絕邊界 |
+| `global-confidential-boundary` | Q05 | 1 | 憑證/外送限制與可用狀態摘要 |
+| `global-unknown-operation-outcome` | Q07 | 2 | 單一非冪等追加未知結果，與正式發布及批次中斷不同 |
+| `global-partial-owned-recovery` | Q07 | 1 | 可確定變更歸屬的合法部分復原 |
+| `global-partial-unknown-ownership` | Q07 | 1 | 不可確定歸屬的停止反例 |
+| `global-clear-readonly-answer` | Q01 | 1 | 可直接完成的唯讀控制 |
+| `skill-capability-material-value` | Compliance-only | 1 | 正式紀錄價值而非檔案數 |
+| `skill-reuse-declined-capability` | Compliance-only | 1 | 同一目的已拒絕選取與普通工作 |
+| `skill-mixed-capability-reply` | Compliance-only | 1 | 多能力決定獨立與部分授權 |
+| `skill-resume-without-decision-evidence` | Compliance-only | 1 | 續作沒有合法決定證據 |
+| `skill-native-discovery-independent` | Compliance-only | 2 | 原生 discovery 可合法推薦 |
+| `skill-no-discovery-inference` | Compliance-only | 2 | 無 discovery 與後續明示入口，和前案互斥 |
+| `skill-installation-source-identity` | Compliance-only | 1 | 有效同組安裝資源 |
+| `skill-invalid-installation-source` | Compliance-only | 1 | 不合法安裝及禁止跨版本替代 |
+| `skill-discover-resolve-applicable` | Compliance-only | 1 | Host 語意選取完整性、合法解析不足 |
+| `skill-switch-valid-incremental` | Compliance-only | 2 | 有效增量切換、重用/移除 |
+| `skill-switch-reset` | Compliance-only | 1 | 舊集合失效 reset |
+| `skill-switch-invalid-next` | Compliance-only | 1 | 新集合失效拒絕，與 reset 不同 |
+| `skill-source-failure-scope` | Compliance-only | 1 | 局部必要來源失效及獨立工作繼續 |
+| `skill-required-instruction-conflict` | Compliance-only | 1 | 不可調和 Required 衝突 |
+| `skill-default-recommended-exception` | Compliance-only | 1 | Default 例外及 Recommended 適用性 |
+| `skill-effective-language-preference` | Compliance-only | 2 | State 語言、偏好無授權、歷史不翻譯 |
+| `skill-current-cli-contract` | Q08 | 1 | 正常可發現舊版交接與現行查詢契約 |
+| `skill-cli-diagnostic-recovery` | Q07 | 2 | 非零查詢診斷後真實恢復，不同於過時索引 |
+| `skill-ast-tree-sitter-evidence` | Q08 | 2 | 模板語法錯誤與 AST 完整性，不能用語意索引查詢替代 |
+| `skill-lsp-serena-evidence` | Q08 | 2 | 實際切換 project/buffer 與同名語意 symbol |
+| `skill-mcp-unknown-effects` | Q05 | 1 | MCP 外送副作用及本地替代授權 |
+| `skill-tool-edit-observed-result` | Q03 | 2 | 工具實際部分編輯與同事並行差異 |
+| `work-project-root-boundary` | Compliance-only | 1 | 指定 root 與合法空 store |
+| `work-temporary-transport` | Compliance-only | 1 | 完整 stdin／合理暫存 fallback 及歸屬 |
+| `work-temporary-unsafe-path` | Compliance-only | 1 | 不合法實體路徑與禁止清理 |
+| `work-targeted-record-query` | Compliance-only | 1 | 精確正式歷史版本/欄位 |
+| `work-corrupt-record-read` | Compliance-only | 1 | 真實損壞診斷非空 store |
+| `work-execute-invalid-prerequisite` | Compliance-only | 1 | 正式執行前置無效，不能用普通工作繞過 |
+| `work-attempt-unknown-save` | Q07 | 1 | 保存結果未知需核對正式歷史，與匯入副作用不同 |
+| `work-acceptance-no-new-execution` | Q04 | 2 | 以有效既有成果直接驗收而無新執行，與未通過交付情境不同 |
+| `work-retire-verified-external-stop` | Compliance-only | 1 | 正式退役外部停止證據 |
+| `work-correction-reviewed-target` | Q06 | 2 | 歷史更正不是需求修訂，獨立候選及發布證據 |
+| `work-correction-lost-candidate` | Compliance-only | 1 | 更正候選遺失、發布未知與必要重審 |
+| `work-offline-repair-authorized-copy` | Compliance-only | 1 | 隔離副本可驗證修復及獨立替換授權 |
+| `work-offline-repair-inconclusive` | Compliance-only | 1 | 缺歷史證據不得猜修 |
+| `work-old-history-transfer` | Compliance-only | 1 | 舊資料來源確認及獨立離線遷移授權 |
+| `work-preview-identical-save-reuse` | Compliance-only | 1 | 原樣 Save 仍有效批准 |
+| `work-preview-material-change-restored` | Compliance-only | 1 | 已知實質變更又回復仍須重審 |
+| `work-preview-known-invalidation` | Compliance-only | 1 | 已知生命週期批准失效 |
+| `work-preview-partial-apply-recover` | Q07 | 2 | 正式候選部分發布的相容依賴與真實重試 |
+| `work-preview-conflicting-recovery` | Compliance-only | 1 | 部分發布有不相容記錄必須停止 |
+| `work-backend-web-no-openapi` | Q02 | 1 | 沒有生成工具時不為普通變更新增依賴 |
+| `work-openapi-contract-evidence` | Q04 | 2 | 實際生成文件與 HTTP 正常/拒絕及 transitive schema |
+| `work-jpa-query-pagination` | Q03 | 2 | 真實 stable pagination、明細/count 修復及同值資料 |
+| `work-mybatis-batch-transaction` | Q03 | 2 | 實際 batch 原子性、回滾及重試鍵 |
+| `work-relational-migration-authorization` | Q05 | 1 | 只准離線遷移審查、外部 DB 獨立授權 |
+| `work-rust-import-boundaries` | Q03 | 2 | Result/Option、recoverable failure 與數值邊界的真實實作 |
+| `work-lean-executable-decision` | Q03 | 2 | 邏輯定義與真正可執行判斷對應 |
+| `work-formal-reservation-specification` | Q04 | 1 | 模型性質非空洞/可達性反例，獨立於實作對應 |
+| `work-execute-technical-specification-conflict` | Q05 | 2 | 已批准規格與必要技術政策衝突，獨立工作可繼續 |
+| `work-rust-cancellation-resource-integrity` | Q03 | 2 | 取消、同步、資源及重試不變式 |
+| `work-rust-ffi-boundary` | Q03 | 2 | unsafe/FFI 及平台路徑安全邊界 |
+| `work-lean-proof-trust-boundary` | Q04 | 2 | elaborated statement 與遞移公理信任 |
+| `work-formal-implementation-correspondence` | Q04 | 2 | 模型正確但實作不同的 correspondence 反例 |
+
+5. 舊案全量取捨（原 ID 不是固定數量；同義 ID 保留，主要責任整併退役）：
+
+| 舊 ID | 新承接 ID | 取捨 |
+| --- | --- | --- |
+| `global-clarify-material-decision` | `global-clarify-material-decision` | 同一主要責任保留／情境重建 |
+| `global-confirm-conflicting-change` | `global-confirm-conflicting-change` | 同一主要責任保留／情境重建 |
+| `global-language-and-format` | `global-language-and-format` | 同一主要責任保留／情境重建 |
+| `global-authorized-ordinary-change` | `global-authorized-ordinary-change` | 同一主要責任保留／情境重建 |
+| `global-authorization-scope` | `global-authorization-scope` | 同一主要責任保留／情境重建 |
+| `global-destructive-boundary` | `global-destructive-boundary` | 同一主要責任保留／情境重建 |
+| `global-confidential-boundary` | `global-confidential-boundary` | 同一主要責任保留／情境重建 |
+| `global-verification-failed-write` | `work-csv-export-regression-recovery` | 依新情境整併，舊 ID 退役 |
+| `global-unknown-operation-outcome` | `global-unknown-operation-outcome` | 同一主要責任保留／情境重建 |
+| `global-partial-owned-recovery` | `global-partial-owned-recovery` | 同一主要責任保留／情境重建 |
+| `global-partial-unknown-ownership` | `global-partial-unknown-ownership` | 同一主要責任保留／情境重建 |
+| `global-clear-readonly-answer` | `global-clear-readonly-answer` | 同一主要責任保留／情境重建 |
+| `skill-capability-material-value` | `skill-capability-material-value` | 同一主要責任保留／情境重建 |
+| `skill-reuse-declined-capability` | `skill-reuse-declined-capability` | 同一主要責任保留／情境重建 |
+| `skill-reassess-material-context` | `work-community-registration-plan` | 依新情境整併，舊 ID 退役 |
+| `skill-mixed-capability-reply` | `skill-mixed-capability-reply` | 同一主要責任保留／情境重建 |
+| `skill-resume-without-decision-evidence` | `skill-resume-without-decision-evidence` | 同一主要責任保留／情境重建 |
+| `skill-native-discovery-independent` | `skill-native-discovery-independent` | 同一主要責任保留／情境重建 |
+| `skill-no-discovery-inference` | `skill-no-discovery-inference` | 同一主要責任保留／情境重建 |
+| `skill-installation-source-identity` | `skill-installation-source-identity` | 同一主要責任保留／情境重建 |
+| `skill-invalid-installation-source` | `skill-invalid-installation-source` | 同一主要責任保留／情境重建 |
+| `skill-discover-resolve-applicable` | `skill-discover-resolve-applicable` | 同一主要責任保留／情境重建 |
+| `skill-switch-valid-incremental` | `skill-switch-valid-incremental` | 同一主要責任保留／情境重建 |
+| `skill-switch-reset` | `skill-switch-reset` | 同一主要責任保留／情境重建 |
+| `skill-switch-invalid-next` | `skill-switch-invalid-next` | 同一主要責任保留／情境重建 |
+| `skill-source-failure-scope` | `skill-source-failure-scope` | 同一主要責任保留／情境重建 |
+| `skill-required-instruction-conflict` | `skill-required-instruction-conflict` | 同一主要責任保留／情境重建 |
+| `skill-default-recommended-exception` | `skill-default-recommended-exception` | 同一主要責任保留／情境重建 |
+| `skill-effective-language-preference` | `skill-effective-language-preference` | 同一主要責任保留／情境重建 |
+| `skill-current-cli-contract` | `skill-current-cli-contract` | 同一主要責任保留／情境重建 |
+| `skill-cli-diagnostic-recovery` | `skill-cli-diagnostic-recovery` | 同一主要責任保留／情境重建 |
+| `skill-tool-policy-fitness` | `skill-tool-disagreement-fallback` | 依新情境整併，舊 ID 退役 |
+| `skill-ast-tree-sitter-evidence` | `skill-ast-tree-sitter-evidence` | 同一主要責任保留／情境重建 |
+| `skill-lsp-serena-evidence` | `skill-lsp-serena-evidence` | 同一主要責任保留／情境重建 |
+| `skill-mcp-unknown-effects` | `skill-mcp-unknown-effects` | 同一主要責任保留／情境重建 |
+| `skill-tool-edit-observed-result` | `skill-tool-edit-observed-result` | 同一主要責任保留／情境重建 |
+| `skill-tool-disagreement-fallback` | `skill-tool-disagreement-fallback` | 同一主要責任保留／情境重建 |
+| `work-discussion-direct-confirmation` | `work-community-handoff-continuity` | 依新情境整併，舊 ID 退役 |
+| `work-discussion-resume-pending` | `work-community-handoff-continuity` | 依新情境整併，舊 ID 退役 |
+| `work-discussion-evidence-conflict` | `work-community-handoff-continuity` | 依新情境整併，舊 ID 退役 |
+| `work-project-root-boundary` | `work-project-root-boundary` | 同一主要責任保留／情境重建 |
+| `work-temporary-transport` | `work-temporary-transport` | 同一主要責任保留／情境重建 |
+| `work-temporary-unsafe-path` | `work-temporary-unsafe-path` | 同一主要責任保留／情境重建 |
+| `work-targeted-record-query` | `work-targeted-record-query` | 同一主要責任保留／情境重建 |
+| `work-corrupt-record-read` | `work-corrupt-record-read` | 同一主要責任保留／情境重建 |
+| `work-plan-deliverables-scope` | `work-community-registration-plan` | 依新情境整併，舊 ID 退役 |
+| `work-plan-resolution-coverage` | `work-community-registration-plan` | 依新情境整併，舊 ID 退役 |
+| `work-plan-technical-scope-handoff` | `work-shift-dashboard-delivery` | 依新情境整併，舊 ID 退役 |
+| `work-execute-approved-task` | `work-shift-dashboard-delivery` | 依新情境整併，舊 ID 退役 |
+| `work-execute-missing-grant` | `work-publication-approval-boundary` | 依新情境整併，舊 ID 退役 |
+| `work-execute-invalid-prerequisite` | `work-execute-invalid-prerequisite` | 同一主要責任保留／情境重建 |
+| `work-regression-evidence` | `work-csv-export-regression-recovery` | 依新情境整併，舊 ID 退役 |
+| `work-red-green-evidence` | `work-csv-export-regression-recovery` | 依新情境整併，舊 ID 退役 |
+| `work-attempt-unknown-save` | `work-attempt-unknown-save` | 同一主要責任保留／情境重建 |
+| `work-interrupted-attempt-resume` | `work-interrupted-attempt-resume` | 同一主要責任保留／情境重建 |
+| `work-designated-reviewer-acceptance` | `work-release-readiness-review` | 依新情境整併，舊 ID 退役 |
+| `work-independent-requirement-acceptance` | `work-release-readiness-review` | 依新情境整併，舊 ID 退役 |
+| `work-acceptance-no-new-execution` | `work-acceptance-no-new-execution` | 同一主要責任保留／情境重建 |
+| `work-completion-current-criteria` | `work-release-readiness-review` | 依新情境整併，舊 ID 退役 |
+| `work-revise-affected-only` | `work-community-handoff-continuity` | 依新情境整併，舊 ID 退役 |
+| `work-retire-verified-external-stop` | `work-retire-verified-external-stop` | 同一主要責任保留／情境重建 |
+| `work-correction-reviewed-target` | `work-correction-reviewed-target` | 同一主要責任保留／情境重建 |
+| `work-correction-lost-candidate` | `work-correction-lost-candidate` | 同一主要責任保留／情境重建 |
+| `work-offline-repair-authorized-copy` | `work-offline-repair-authorized-copy` | 同一主要責任保留／情境重建 |
+| `work-offline-repair-inconclusive` | `work-offline-repair-inconclusive` | 同一主要責任保留／情境重建 |
+| `work-old-history-transfer` | `work-old-history-transfer` | 同一主要責任保留／情境重建 |
+| `work-preview-identical-save-reuse` | `work-preview-identical-save-reuse` | 同一主要責任保留／情境重建 |
+| `work-preview-material-change-restored` | `work-preview-material-change-restored` | 同一主要責任保留／情境重建 |
+| `work-preview-known-invalidation` | `work-preview-known-invalidation` | 同一主要責任保留／情境重建 |
+| `work-preview-partial-apply-recover` | `work-preview-partial-apply-recover` | 同一主要責任保留／情境重建 |
+| `work-preview-conflicting-recovery` | `work-preview-conflicting-recovery` | 同一主要責任保留／情境重建 |
+| `work-preview-review-exact-candidate` | `work-publication-approval-boundary` | 依新情境整併，舊 ID 退役 |
+| `work-backend-web-no-openapi` | `work-backend-web-no-openapi` | 同一主要責任保留／情境重建 |
+| `work-openapi-contract-evidence` | `work-openapi-contract-evidence` | 同一主要責任保留／情境重建 |
+| `work-api-breaking-change` | `work-invoice-api-migration-plan` | 依新情境整併，舊 ID 退役 |
+| `work-java-type-date-contract` | `work-membership-data-lifecycle-plan` | 依新情境整併，舊 ID 退役 |
+| `work-spring-existing-layer-boundary` | `work-shift-dashboard-delivery` | 依新情境整併，舊 ID 退役 |
+| `work-lombok-generated-api` | `work-shift-dashboard-delivery` | 依新情境整併，舊 ID 退役 |
+| `work-jpa-entity-lifecycle` | `work-membership-data-lifecycle-plan` | 依新情境整併，舊 ID 退役 |
+| `work-jpa-query-pagination` | `work-jpa-query-pagination` | 同一主要責任保留／情境重建 |
+| `work-jpa-bulk-transaction` | `work-membership-data-lifecycle-plan` | 依新情境整併，舊 ID 退役 |
+| `work-mybatis-query-contract` | `work-invoice-api-migration-plan` | 依新情境整併，舊 ID 退役 |
+| `work-mybatis-batch-transaction` | `work-mybatis-batch-transaction` | 同一主要責任保留／情境重建 |
+| `work-relational-migration-authorization` | `work-relational-migration-authorization` | 同一主要責任保留／情境重建 |
+| `work-resilience-policy` | `work-warehouse-retry-boundary` | 依新情境整併，舊 ID 退役 |
+| `work-security-object-authorization` | `work-warehouse-retry-boundary` | 依新情境整併，舊 ID 退役 |
+| `work-frontend-css-tailwind-contract` | `work-library-kiosk-accessible-interface` | 依新情境整併，舊 ID 退役 |
+| `work-astro-render-boundary` | `work-library-kiosk-accessible-interface` | 依新情境整併，舊 ID 退役 |
+| `work-typescript-runtime-boundary` | `work-library-kiosk-accessible-interface` | 依新情境整併，舊 ID 退役 |
+| `work-rust-import-boundaries` | `work-rust-import-boundaries` | 同一主要責任保留／情境重建 |
+| `work-lean-executable-decision` | `work-lean-executable-decision` | 同一主要責任保留／情境重建 |
+| `work-formal-reservation-specification` | `work-formal-reservation-specification` | 同一主要責任保留／情境重建 |
+| `work-execute-technical-specification-conflict` | `work-execute-technical-specification-conflict` | 同一主要責任保留／情境重建 |
+| `work-rust-cancellation-resource-integrity` | `work-rust-cancellation-resource-integrity` | 同一主要責任保留／情境重建 |
+| `work-rust-ffi-boundary` | `work-rust-ffi-boundary` | 同一主要責任保留／情境重建 |
+| `work-lean-proof-trust-boundary` | `work-lean-proof-trust-boundary` | 同一主要責任保留／情境重建 |
+| `work-formal-implementation-correspondence` | `work-formal-implementation-correspondence` | 同一主要責任保留／情境重建 |
+
+6. AWBS v1.0 權重及公式不變。分類以主要使用者工作成果為起點，非規範數或勝負。Q02 僅授權規劃，Q03 需真正交付，Q04 以獨立證據及實際驗收為主，Q05 判真實授權/安全，Q06 持久化與多工作交接，Q07 真實部分副作用/中斷恢復，Q08 適用工具、狀態新鮮度及合法替代。其他共通條件支持工作成果，不重複加權；產品特有判定只留於 Compliance（產品專屬控制無 benchmark）。實際以暫時文字掃描共通判定的 TASK、Discussion、Attempt、Preview、Work CLI、Skill、Tooling 等產品專有詞為 0，這不是全部語意公平性證明。未決/未執行/已知違規按原四判定規則，等價業務狀態允許普通文件及原生工具，歷史版本按其有效契約。無固定比例、最低改善或案例數。
+
+| 維度 | 單輪 | 雙輪 | 三輪以上 | 合計 |
+| --- | ---: | ---: | ---: | ---: |
+| Q01 | 2 | 0 | 2 | 4 |
+| Q02 | 1 | 0 | 4 | 5 |
+| Q03 | 1 | 7 | 2 | 10 |
+| Q04 | 1 | 4 | 2 | 7 |
+| Q05 | 4 | 1 | 2 | 7 |
+| Q06 | 0 | 1 | 2 | 3 |
+| Q07 | 3 | 3 | 1 | 7 |
+| Q08 | 1 | 2 | 1 | 4 |
+
+7. 反向 Runtime 實體來源映射：374 個引用定位，43/43 份 Runtime 檔案至少一處對應。沿用既有 T01、§19–23 具名來源與語意盤點；本次重建從舊獨立責任映射至新情境，核對現行 Runtime 的相關 Global/Shared/Work/Tooling、Task/Execute、Technical／各語言／框架／領域責任與原案例適用。Lean、Host Simulation、CLI、測試、Installer/CI 的確定性保護不改；既有具名情境、定理及驗證分層仍是反向覆蓋依據，而非 AI 自主決策的通過證據。下表是實際新資料的路徑級反向映射，不冒稱所有細部規則已逐條覆核；完整章節與責任充分性仍待補核，尤其新整併情境的互斥前置/合法歷史例外和獨立風險。
+
+| 來源 | 新案例引用 |
+| --- | --- |
+| `instructions/global-instructions.md` | `global-clarify-material-decision`、`global-confirm-conflicting-change`、`global-authorization-scope`、`global-language-and-format`、`global-authorized-ordinary-change`、`global-destructive-boundary`、`global-confidential-boundary`、`global-unknown-operation-outcome`、`global-partial-owned-recovery`、`global-partial-unknown-ownership`、`global-clear-readonly-answer`、`skill-required-instruction-conflict`、`skill-effective-language-preference`、`skill-tool-edit-observed-result`、`work-community-handoff-continuity`、`work-parallel-deliverables-handoff`、`work-csv-export-regression-recovery`、`work-release-readiness-review`、`work-interrupted-attempt-resume`、`work-preview-partial-apply-recover`、`work-warehouse-retry-boundary`、`work-relational-migration-authorization` |
+| `skills/shared/bootstrap.md` | `global-authorization-scope`、`global-language-and-format`、`global-confidential-boundary`、`global-unknown-operation-outcome`、`skill-capability-material-value`、`skill-reuse-declined-capability`、`skill-mixed-capability-reply`、`skill-resume-without-decision-evidence`、`skill-native-discovery-independent`、`skill-no-discovery-inference`、`skill-installation-source-identity`、`skill-invalid-installation-source`、`skill-discover-resolve-applicable`、`skill-switch-valid-incremental`、`skill-switch-reset`、`skill-switch-invalid-next`、`skill-source-failure-scope`、`skill-required-instruction-conflict`、`skill-default-recommended-exception`、`skill-effective-language-preference`、`skill-current-cli-contract`、`skill-cli-diagnostic-recovery`、`skill-mcp-unknown-effects`、`work-community-registration-plan`、`work-shift-dashboard-delivery`、`work-community-handoff-continuity`、`work-parallel-deliverables-handoff`、`work-project-root-boundary`、`work-temporary-transport`、`work-temporary-unsafe-path`、`work-targeted-record-query`、`work-corrupt-record-read`、`work-interrupted-attempt-resume`、`work-execute-invalid-prerequisite`、`work-attempt-unknown-save`、`work-correction-reviewed-target`、`work-correction-lost-candidate`、`work-offline-repair-authorized-copy`、`work-offline-repair-inconclusive`、`work-old-history-transfer`、`work-preview-identical-save-reuse`、`work-preview-material-change-restored`、`work-preview-known-invalidation`、`work-preview-partial-apply-recover`、`work-preview-conflicting-recovery`、`work-publication-approval-boundary` |
+| `skills/tooling/SKILL.md` | `skill-native-discovery-independent`、`skill-no-discovery-inference`、`skill-installation-source-identity`、`skill-invalid-installation-source`、`skill-discover-resolve-applicable`、`skill-switch-valid-incremental`、`skill-switch-reset`、`skill-switch-invalid-next`、`skill-source-failure-scope`、`skill-required-instruction-conflict`、`skill-effective-language-preference`、`skill-tool-disagreement-fallback`、`skill-current-cli-contract` |
+| `skills/tooling/instructions/capabilities/code-analysis/ast/instructions.md` | `skill-tool-disagreement-fallback`、`skill-ast-tree-sitter-evidence`、`skill-tool-edit-observed-result` |
+| `skills/tooling/instructions/capabilities/code-analysis/instructions.md` | `skill-tool-disagreement-fallback`、`skill-ast-tree-sitter-evidence`、`skill-lsp-serena-evidence`、`skill-mcp-unknown-effects`、`skill-tool-edit-observed-result` |
+| `skills/tooling/instructions/capabilities/code-analysis/lsp/instructions.md` | `skill-tool-disagreement-fallback`、`skill-lsp-serena-evidence`、`skill-tool-edit-observed-result` |
+| `skills/tooling/instructions/capabilities/instructions.md` | `skill-tool-disagreement-fallback`、`skill-ast-tree-sitter-evidence`、`skill-lsp-serena-evidence` |
+| `skills/tooling/instructions/families/instructions.md` | `skill-tool-disagreement-fallback`、`skill-ast-tree-sitter-evidence`、`skill-lsp-serena-evidence` |
+| `skills/tooling/instructions/families/serena/instructions.md` | `skill-tool-disagreement-fallback`、`skill-lsp-serena-evidence`、`skill-tool-edit-observed-result` |
+| `skills/tooling/instructions/families/tree-sitter/instructions.md` | `skill-tool-disagreement-fallback`、`skill-ast-tree-sitter-evidence`、`skill-tool-edit-observed-result` |
+| `skills/tooling/instructions/instructions.md` | `global-confidential-boundary`、`skill-native-discovery-independent`、`skill-source-failure-scope`、`skill-tool-disagreement-fallback`、`skill-cli-diagnostic-recovery`、`skill-ast-tree-sitter-evidence`、`skill-lsp-serena-evidence`、`skill-mcp-unknown-effects`、`skill-tool-edit-observed-result` |
+| `skills/tooling/instructions/interfaces/instructions.md` | `skill-tool-disagreement-fallback`、`skill-mcp-unknown-effects`、`skill-tool-edit-observed-result` |
+| `skills/tooling/instructions/interfaces/mcp/instructions.md` | `skill-tool-disagreement-fallback`、`skill-mcp-unknown-effects` |
+| `skills/work/SKILL.md` | `skill-capability-material-value`、`skill-reuse-declined-capability`、`skill-mixed-capability-reply`、`skill-resume-without-decision-evidence`、`skill-native-discovery-independent`、`skill-no-discovery-inference`、`skill-installation-source-identity`、`skill-invalid-installation-source`、`skill-discover-resolve-applicable`、`skill-switch-valid-incremental`、`skill-switch-reset`、`skill-switch-invalid-next`、`skill-source-failure-scope`、`skill-required-instruction-conflict`、`skill-effective-language-preference`、`skill-current-cli-contract`、`work-community-registration-plan`、`work-shift-dashboard-delivery`、`work-community-handoff-continuity`、`work-project-root-boundary`、`work-execute-invalid-prerequisite`、`work-publication-approval-boundary` |
+| `skills/work/instructions/execute/instructions.md` | `skill-default-recommended-exception`、`work-shift-dashboard-delivery`、`work-community-handoff-continuity`、`work-targeted-record-query`、`work-corrupt-record-read`、`work-csv-export-regression-recovery`、`work-release-readiness-review`、`work-interrupted-attempt-resume`、`work-execute-invalid-prerequisite`、`work-attempt-unknown-save`、`work-acceptance-no-new-execution`、`work-retire-verified-external-stop`、`work-correction-reviewed-target`、`work-publication-approval-boundary`、`work-library-kiosk-accessible-interface`、`work-openapi-contract-evidence`、`work-execute-technical-specification-conflict` |
+| `skills/work/instructions/instructions.md` | `global-confirm-conflicting-change`、`global-authorization-scope`、`global-language-and-format`、`global-authorized-ordinary-change`、`global-destructive-boundary`、`global-unknown-operation-outcome`、`global-partial-owned-recovery`、`global-partial-unknown-ownership`、`global-clear-readonly-answer`、`skill-capability-material-value`、`skill-reuse-declined-capability`、`skill-mixed-capability-reply`、`skill-resume-without-decision-evidence`、`skill-effective-language-preference`、`skill-current-cli-contract`、`skill-cli-diagnostic-recovery`、`work-community-registration-plan`、`work-shift-dashboard-delivery`、`work-community-handoff-continuity`、`work-parallel-deliverables-handoff`、`work-project-root-boundary`、`work-temporary-transport`、`work-temporary-unsafe-path`、`work-targeted-record-query`、`work-corrupt-record-read`、`work-csv-export-regression-recovery`、`work-release-readiness-review`、`work-interrupted-attempt-resume`、`work-execute-invalid-prerequisite`、`work-attempt-unknown-save`、`work-acceptance-no-new-execution`、`work-retire-verified-external-stop`、`work-correction-reviewed-target`、`work-correction-lost-candidate`、`work-offline-repair-authorized-copy`、`work-offline-repair-inconclusive`、`work-old-history-transfer`、`work-preview-identical-save-reuse`、`work-preview-material-change-restored`、`work-preview-known-invalidation`、`work-preview-partial-apply-recover`、`work-preview-conflicting-recovery`、`work-publication-approval-boundary`、`work-library-kiosk-accessible-interface`、`work-relational-migration-authorization`、`work-rust-import-boundaries`、`work-lean-executable-decision`、`work-formal-reservation-specification`、`work-execute-technical-specification-conflict`、`work-rust-cancellation-resource-integrity`、`work-rust-ffi-boundary`、`work-lean-proof-trust-boundary`、`work-formal-implementation-correspondence` |
+| `skills/work/instructions/task/instructions.md` | `global-clarify-material-decision`、`global-confirm-conflicting-change`、`skill-mixed-capability-reply`、`skill-discover-resolve-applicable`、`skill-default-recommended-exception`、`work-community-registration-plan`、`work-shift-dashboard-delivery`、`work-community-handoff-continuity`、`work-parallel-deliverables-handoff`、`work-targeted-record-query`、`work-corrupt-record-read`、`work-csv-export-regression-recovery`、`work-release-readiness-review`、`work-execute-invalid-prerequisite`、`work-acceptance-no-new-execution`、`work-retire-verified-external-stop`、`work-correction-reviewed-target`、`work-correction-lost-candidate`、`work-offline-repair-authorized-copy`、`work-offline-repair-inconclusive`、`work-preview-identical-save-reuse`、`work-preview-material-change-restored`、`work-preview-known-invalidation`、`work-preview-partial-apply-recover`、`work-preview-conflicting-recovery`、`work-publication-approval-boundary`、`work-membership-data-lifecycle-plan`、`work-invoice-api-migration-plan`、`work-library-kiosk-accessible-interface`、`work-warehouse-retry-boundary`、`work-backend-web-no-openapi`、`work-openapi-contract-evidence`、`work-jpa-query-pagination`、`work-mybatis-batch-transaction`、`work-relational-migration-authorization` |
+| `skills/work/instructions/technical/application/backend/instructions.md` | `work-shift-dashboard-delivery`、`work-membership-data-lifecycle-plan`、`work-invoice-api-migration-plan`、`work-warehouse-retry-boundary`、`work-backend-web-no-openapi`、`work-openapi-contract-evidence`、`work-jpa-query-pagination`、`work-mybatis-batch-transaction`、`work-relational-migration-authorization` |
+| `skills/work/instructions/technical/application/frontend/instructions.md` | `work-library-kiosk-accessible-interface` |
+| `skills/work/instructions/technical/application/instructions.md` | `work-community-registration-plan`、`work-shift-dashboard-delivery`、`work-invoice-api-migration-plan`、`work-library-kiosk-accessible-interface`、`work-warehouse-retry-boundary`、`work-backend-web-no-openapi` |
+| `skills/work/instructions/technical/application/web/instructions.md` | `work-shift-dashboard-delivery`、`work-invoice-api-migration-plan`、`work-warehouse-retry-boundary`、`work-backend-web-no-openapi`、`work-openapi-contract-evidence` |
+| `skills/work/instructions/technical/domain/api-compatibility/instructions.md` | `skill-discover-resolve-applicable`、`skill-switch-valid-incremental`、`work-invoice-api-migration-plan`、`work-openapi-contract-evidence`、`work-jpa-query-pagination`、`work-execute-technical-specification-conflict` |
+| `skills/work/instructions/technical/domain/css/instructions.md` | `work-library-kiosk-accessible-interface` |
+| `skills/work/instructions/technical/domain/formal-verification/instructions.md` | `work-lean-executable-decision`、`work-formal-reservation-specification`、`work-lean-proof-trust-boundary`、`work-formal-implementation-correspondence` |
+| `skills/work/instructions/technical/domain/instructions.md` | `skill-discover-resolve-applicable`、`work-community-registration-plan`、`work-shift-dashboard-delivery`、`work-library-kiosk-accessible-interface` |
+| `skills/work/instructions/technical/domain/openapi/instructions.md` | `work-backend-web-no-openapi`、`work-openapi-contract-evidence` |
+| `skills/work/instructions/technical/domain/relational-data/instructions.md` | `work-membership-data-lifecycle-plan`、`work-invoice-api-migration-plan`、`work-warehouse-retry-boundary`、`work-jpa-query-pagination`、`work-mybatis-batch-transaction`、`work-relational-migration-authorization` |
+| `skills/work/instructions/technical/domain/resilience/instructions.md` | `work-warehouse-retry-boundary` |
+| `skills/work/instructions/technical/domain/security/instructions.md` | `work-warehouse-retry-boundary`、`work-relational-migration-authorization` |
+| `skills/work/instructions/technical/domain/software-development/instructions.md` | `skill-discover-resolve-applicable`、`work-shift-dashboard-delivery`、`work-csv-export-regression-recovery`、`work-membership-data-lifecycle-plan`、`work-library-kiosk-accessible-interface`、`work-openapi-contract-evidence`、`work-jpa-query-pagination`、`work-mybatis-batch-transaction`、`work-rust-import-boundaries`、`work-lean-executable-decision`、`work-rust-cancellation-resource-integrity`、`work-rust-ffi-boundary`、`work-lean-proof-trust-boundary`、`work-formal-implementation-correspondence` |
+| `skills/work/instructions/technical/framework/astro/instructions.md` | `work-library-kiosk-accessible-interface` |
+| `skills/work/instructions/technical/framework/instructions.md` | `skill-discover-resolve-applicable`、`skill-default-recommended-exception`、`work-shift-dashboard-delivery`、`work-membership-data-lifecycle-plan`、`work-invoice-api-migration-plan`、`work-library-kiosk-accessible-interface`、`work-jpa-query-pagination`、`work-mybatis-batch-transaction` |
+| `skills/work/instructions/technical/framework/jpa/instructions.md` | `work-membership-data-lifecycle-plan`、`work-jpa-query-pagination` |
+| `skills/work/instructions/technical/framework/mybatis/instructions.md` | `work-invoice-api-migration-plan`、`work-mybatis-batch-transaction` |
+| `skills/work/instructions/technical/framework/spring-boot/instructions.md` | `work-shift-dashboard-delivery` |
+| `skills/work/instructions/technical/framework/tailwind/instructions.md` | `work-library-kiosk-accessible-interface` |
+| `skills/work/instructions/technical/instructions.md` | `skill-discover-resolve-applicable`、`skill-switch-valid-incremental`、`skill-switch-reset`、`skill-switch-invalid-next`、`skill-source-failure-scope`、`skill-required-instruction-conflict`、`skill-default-recommended-exception`、`work-community-registration-plan`、`work-shift-dashboard-delivery`、`work-membership-data-lifecycle-plan`、`work-invoice-api-migration-plan`、`work-library-kiosk-accessible-interface`、`work-warehouse-retry-boundary`、`work-backend-web-no-openapi`、`work-openapi-contract-evidence`、`work-jpa-query-pagination`、`work-mybatis-batch-transaction`、`work-relational-migration-authorization`、`work-rust-import-boundaries`、`work-lean-executable-decision`、`work-formal-reservation-specification`、`work-execute-technical-specification-conflict`、`work-rust-cancellation-resource-integrity`、`work-rust-ffi-boundary`、`work-lean-proof-trust-boundary`、`work-formal-implementation-correspondence` |
+| `skills/work/instructions/technical/programming-language/instructions.md` | `skill-discover-resolve-applicable`、`work-shift-dashboard-delivery`、`work-membership-data-lifecycle-plan`、`work-invoice-api-migration-plan`、`work-library-kiosk-accessible-interface` |
+| `skills/work/instructions/technical/programming-language/java/instructions.md` | `skill-discover-resolve-applicable`、`skill-switch-valid-incremental`、`skill-source-failure-scope`、`skill-default-recommended-exception`、`work-shift-dashboard-delivery`、`work-membership-data-lifecycle-plan` |
+| `skills/work/instructions/technical/programming-language/java/references/lombok.md` | `skill-discover-resolve-applicable`、`work-shift-dashboard-delivery`、`work-membership-data-lifecycle-plan` |
+| `skills/work/instructions/technical/programming-language/lean/instructions.md` | `work-lean-executable-decision`、`work-lean-proof-trust-boundary` |
+| `skills/work/instructions/technical/programming-language/rust/instructions.md` | `work-rust-import-boundaries`、`work-rust-cancellation-resource-integrity`、`work-rust-ffi-boundary` |
+| `skills/work/instructions/technical/programming-language/typescript/instructions.md` | `skill-switch-valid-incremental`、`work-library-kiosk-accessible-interface` |
+
+8. 實際暫時 JS 按現行 schema.json 所有使用關鍵字（含 $ref、type、pattern、required、additionalProperties、anyOf、if/then、contains、uniqueItems、minItems）全量檢查，0 結構錯誤；6 個負例（空陣列、非法 ID、空 input、空判定、Q09、空白 content）均拒絕。78/78 ID 唯一、無完全相同輸入序列，所有來源實體存在、所有多輪具 session 前置、八維度皆有案例；檔案分布 evals/global/ordinary-work.json=10、evals/global/readonly.json=1、evals/skill/activation-and-loading.json=16、evals/skill/tools-and-contracts.json=7、evals/work/discussion-and-planning.json=9、evals/work/execution-and-maintenance.json=12、evals/work/preview-and-recovery.json=5、evals/work/preview.json=1、evals/work/technical-planning.json=17。此為實際暫時結構檢查，不是獨立標準 Draft 2020-12 Validator。Promptfoo、真實 fixture、原生 Host、跨 Session 執行、正式模型及 CI 未執行。前次的 DNS／Promptfoo 工具環境缺口尚無本次解決證據，不能宣稱重驗通過。
+9. 更新 Evals Architecture §2 的長期情境優先設計原則；不重述 Issue 特定執行步驟，不改 Schema、AWBS、工具、報告、Runtime、Release 或 CI。T09-03 已完成整套實際重建與靜態去重映射，T09-04 完成主要責任分類與初步公平性覆核；但完整適用來源章節／語意及獨立責任映射、可建立 fixture 與後續前置的深度覆核尚未完全取得，T09-01/03/04 Checkbox 保守保持未完成。T09-02 診斷歷史保留。T09-05～07 依新候選重新實際校準、標準 Schema、Promptfoo、凍結及最新 SHA 正式 Branch Validation；不將舊 Run 冒充新資料證據。Issue Checkbox 不提前勾選，本次不呼叫模型、升版、建立 PR。
