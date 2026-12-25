@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from platform import python_version
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -23,6 +24,7 @@ class PackageValidationResultsTests(unittest.TestCase):
                 self.assertEqual(result["run_attempt"], "2")
                 self.assertEqual(result["platform"], "windows-x64-msvc")
                 self.assertGreaterEqual(result["duration_seconds"], 0)
+                self.assertEqual(result["python_version"], python_version())
 
     def test_workflow_cli_preserves_child_exit_code_and_evidence(self):
         script = Path(__file__).resolve().parents[2] / "ci/package_validation_results.py"
@@ -37,6 +39,40 @@ class PackageValidationResultsTests(unittest.TestCase):
                     self.assertEqual(completed.returncode, code, completed.stderr)
                     record = json.loads((root / f"package-{code}.json").read_text(encoding="utf-8"))
                     self.assertEqual(record["exit_code"], code)
+
+    def test_package_and_core_overlap_and_both_control_exit_status(self):
+        script = Path(__file__).resolve().parents[2] / "ci/package_validation_results.py"
+        child = """
+from pathlib import Path
+import sys
+import time
+
+own, other, output, code = sys.argv[1:]
+Path(own).touch()
+deadline = time.monotonic() + 10
+while not Path(other).is_file():
+    if time.monotonic() >= deadline:
+        raise SystemExit("Parallel command did not start")
+    time.sleep(0.02)
+print(output)
+raise SystemExit(int(code))
+"""
+        for core_code, package_code in ((0, 0), (7, 0), (0, 9)):
+            with self.subTest(core=core_code, package=package_code), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                core_marker, package_marker = str(root / "core"), str(root / "package")
+                with patch.dict("os.environ", {"RUNNER_OS": "Windows"}):
+                    result = subprocess.run([
+                        sys.executable, "-B", str(script), "run-package", "--directory", directory,
+                        sys.executable, "-c", child, core_marker, package_marker, CROSS_VOLUME_PASS, str(core_code),
+                        "--package-command",
+                        sys.executable, "-c", child, package_marker, core_marker, "ZIP command ran", str(package_code),
+                    ], capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, core_code or package_code, result.stderr)
+                self.assertIn("ZIP command ran", result.stdout)
+                evidence = json.loads((root / "installer-core.json").read_text(encoding="utf-8"))
+                self.assertEqual(evidence["exit_code"], core_code)
+                self.assertEqual(evidence["cross_volume_recovery"], {"status": "passed"})
 
 
     def test_installer_core_requires_explicit_cross_volume_outcome(self):

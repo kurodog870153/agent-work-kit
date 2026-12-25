@@ -23,6 +23,8 @@ trap installer_entry_finish EXIT
 export LC_ALL=C
 
 release_tag=__AGENT_WORK_KIT_RELEASE_TAG__
+installer_options=(__INSTALLER_OPTIONS__)
+installer_hosts=(__INSTALLER_HOSTS__)
 release_base="https://github.com/kurodog870153/agent-work-kit/releases/download/$release_tag"
 checksum=SHA256SUMS.txt
 
@@ -48,16 +50,20 @@ for ((index=0; index<$#; index++)); do
     argument="${forward_args[index]}"
     if [[ "$argument" == --non-interactive ]]; then non_interactive=1; fi
     if [[ "$argument" == --verbose ]]; then verbose=1; fi
-    case "$argument" in
-        --base-dir|--instructions-dir|--global-instructions|--response-language)
+    for option in "${installer_options[@]}"; do
+        [[ "${option%%:*}" == "$argument" ]] || continue
+        IFS=: read -r _ canonical arity kind <<< "$option"
+        if [[ "$arity" == 1 && "$kind" != host ]]; then
             if (( index + 1 < $# )) && [[ "${forward_args[index+1]}" != --* ]]; then index=$((index + 1)); fi
-            continue ;;
-    esac
+            continue 2
+        fi
+        break
+    done
     if [[ "$argument" == --host ]]; then
         [[ -z "$selected_host" && $((index + 1)) -lt $# ]] || { printf 'Error: invalid --host.\n' >&2; exit 2; }
         selected_host="${forward_args[index+1]}"
         index=$((index + 1))
-        [[ "$selected_host" == codex || "$selected_host" == claude ]] || { printf 'Error: invalid --host.\n' >&2; exit 2; }
+        [[ "$selected_host" == "${installer_hosts[0]}" || "$selected_host" == "${installer_hosts[1]}" ]] || { printf 'Error: invalid --host.\n' >&2; exit 2; }
     fi
 done
 if [[ -z "$selected_host" ]]; then
@@ -65,8 +71,8 @@ if [[ -z "$selected_host" ]]; then
         { printf 'Error: --host is required in non-interactive mode.\n' >&2; exit 2; }
     read -r -p 'Select Host: 1) Codex, 2) Claude Code [] ' answer || exit 1
     case "$answer" in
-        1) selected_host=codex ;;
-        2) selected_host=claude ;;
+        1) selected_host="${installer_hosts[0]}" ;;
+        2) selected_host="${installer_hosts[1]}" ;;
         *) printf 'Error: Host selection is required.\n' >&2; exit 2 ;;
     esac
     forward_args+=(--host "$selected_host")

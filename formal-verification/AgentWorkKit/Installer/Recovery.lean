@@ -87,11 +87,27 @@ theorem protected_complete_restore_matches_old (g : Bool) (old staged current : 
     simp [protectedRestore, partialRestore, protectedProgress, external, hc, restoreExternal, good]
   · simp [protectedRestore, partialRestore, protectedProgress, external, hc]
 
+def recoveryDirection (committed : Bool) : String :=
+  let key := if committed then "committed" else "uncommitted"
+  ((Contract.transactions.find? (fun row => row.kind == "recovery" && row.name == key)).map
+    Contract.TransactionRow.classification).getD "reject"
+
+@[simp] theorem marker_selects_finish (committed : Bool) :
+    (recoveryDirection committed == "finish") = committed := by cases committed <;> rfl
+
+theorem absent_marker_selects_rollback : recoveryDirection false = "rollback" := rfl
+
+def nativeExit : Result → Nat
+  | .restored | .published => 0
+  | _ => 1
+
+theorem cleanup_failure_is_not_success : nativeExit .cleanupWarning = 1 := rfl
+
 noncomputable def recover (g committed locked safe confirmed publicationChecked cleanup : Bool)
     (old desired current : Snapshot) (progress : Component → Bool) : Report := by
   classical
   exact if !locked || !safe then ⟨.refused, current, true, false⟩ else
-    if committed then
+    if recoveryDirection committed == "finish" then
       if agrees g current desired ∧ publicationChecked = true then
         if cleanup then ⟨.published, current, false, true⟩
         else ⟨.cleanupWarning, current, true, true⟩

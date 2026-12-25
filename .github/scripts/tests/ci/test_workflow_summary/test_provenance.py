@@ -272,7 +272,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
         identity = {**origin, "producer_attempt": "1", "status": "passed",
                     "target": environment["target"], "environment": environment,
                     "sha256": {"work": "a" * 64, "skill": "b" * 64}, "simulation": raw_simulation}
-        report = {**origin, **environment, "phases": {"test": {"status": "failed", "exit_code": 1, "duration_seconds": 1}}}
+        report = {**origin, **environment, "python_version": "3.14.5", "phases": {"test": {"status": "failed", "exit_code": 1, "duration_seconds": 1}}}
         phase = {**origin, "phase": "package-build-codex", "exit_code": 0, "duration_seconds": 2}
 
         def step(name, conclusion="success"):
@@ -461,7 +461,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
         binary = {**origin, "target": target, "producer_attempt": "1", "status": "passed",
                   "environment": environment, "sha256": hashes, "simulation": simulation_payload("binary")}
         phase = {"status": "passed", "exit_code": 0, "duration_seconds": 1}
-        report = {**origin, **environment, "phases": {"test": phase, "doc": phase},
+        report = {**origin, **environment, "python_version": "3.14.5", "phases": {"test": phase, "doc": phase},
                   "tests": [{"id": "crate::test", "outcome": "passed"}], "test_count": 1,
                   "test_counts": {"passed": 1, "failed": 0, "skipped": 0},
                   "test_ids_sha256": sha256(b"crate::test").hexdigest(),
@@ -472,7 +472,8 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
                        "runner_image_name": "macos", "runner_image_version": "1", "os_name": "macOS",
                        "os_version": "1", "os_build": "1"}
         package_records = {"installer-core.json": {**origin, "phase": "installer-core", "exit_code": 0,
-                                                    "duration_seconds": 1, "cross_volume_recovery": {"status": "passed"}}}
+                                                    "duration_seconds": 1, "python_version": "3.14.6",
+                                                    "cross_volume_recovery": {"status": "passed"}}}
         installed = {}
         metadata = {}
         for host, name in zip_names.items():
@@ -485,7 +486,11 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
                               "tag": f"v{version}", "tested_environment": package_env}
             for key in ("package-build", "package-integrity", "downloader"):
                 name = f"{key}-{host}"
-                package_records[f"{name}.json"] = {**origin, "phase": name, "exit_code": 0, "duration_seconds": 1}
+                package_records[f"{name}.json"] = {**origin, "phase": name, "exit_code": 0,
+                                                   "duration_seconds": 1, "python_version": "3.14.6"}
+        for name, seconds in (("downloader-cli-checks", 3), ("downloader-interruption-recovery", 5)):
+            package_records[f"{name}.json"] = {**origin, "phase": name, "exit_code": 0,
+                                                "duration_seconds": seconds, "python_version": "3.14.6"}
         payloads = {
             f"rust-test-results-{platform}-attempt-1": {"test-results.json": report},
             f"validated-binaries-{platform}-attempt-1": {"binary-identity.json": binary},
@@ -500,20 +505,25 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
 
         def job(index, steps, result="success"):
             return {"id": index, "run_attempt": 1, "conclusion": result, **timestamp,
-                    "steps": [{"name": name, "outcome": result, **timestamp} for name in steps]}
+                    "steps": [{"name": name, "conclusion": result, **timestamp} for name in steps]}
 
         jobs = {
             rust_name: job(10, ("Verify checkout preserves repository line endings", "Check Rust formatting",
                                 "Check Rust lints", "Run Rust unit and integration tests", "Run Rust doc tests",
-                                "Enforce Rust test results", "Build Work and Skill release binaries",
+                                "Report and enforce Rust test results", "Build Work and Skill release binaries",
                                 "Simulate Host behaviour with the release binaries", "Record runner environment")),
             package_name: job(11, ("Require native ARM64 runner", "Verify macOS installer prerequisites",
                                    "Verify validated binary identity", "Package and verify macOS ZIP",
                                    "Verify macOS release installation")),
             checksum_name: job(12, ("Verify macOS package checksums",)),
+            "validate base preflight": job(13, ("Record preflight Python runtime",)),
         }
         needs = {"base-validation": {"result": "failure", "outputs": {
             "macos-cli-attempt": "1", "macos-package-attempt": "1",
+            "preflight-python": json.dumps({
+                "commit": context.commit, "run_id": str(context.run_id),
+                "run_attempt": "1", "python_version": "3.14.4",
+            }),
         }}}
         root = CI_SCRIPTS.parents[2]
         generated = datetime(2026, 12, 4, 0, 1, tzinfo=timezone.utc)
@@ -525,7 +535,7 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
                 return Record(data=version)
             return Record()
 
-        def pipeline(change=None):
+        def pipeline(change=None, *, copied_jobs=False):
             records, snapshot = deepcopy(payloads), deepcopy(jobs)
             if change:
                 change(records, snapshot)
@@ -544,17 +554,70 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
                     else:
                         path.write_text(json.dumps(value), encoding="utf-8")
 
-            with (patch("workflow_summary.sources.summary.collect_jobs", return_value=snapshot),
+            def fetch_jobs(command, **kwargs):
+                if command[1] != "api":
+                    return download(command, **kwargs)
+                endpoint = command[-1]
+                attempt = (int(endpoint.split("/attempts/")[1].split("/")[0])
+                           if "/attempts/" in endpoint else None)
+                jobs = [
+                    {"name": name, "run_id": context.run_id, "head_sha": context.commit,
+                     **{key: value for key, value in job.items() if key != "run_attempt"}}
+                    for name, job in snapshot.items()
+                    if attempt is None or (job["run_attempt"] is not None and job["run_attempt"] <= attempt)
+                ]
+                if copied_jobs:
+                    for job in jobs:
+                        job.update(status="completed", created_at="2026-12-03T23:59:00Z")
+                        job["run_attempt"] = attempt or context.attempt
+                        if job["run_attempt"] > 1:
+                            job["id"] += job["run_attempt"] * 1000
+                            job["created_at"] = "2026-12-04T00:02:00Z"
+                return subprocess.CompletedProcess([], 0, json.dumps([{"jobs": jobs}]).encode())
+
+            with (patch("workflow_summary.sources.jobs.subprocess.run", side_effect=fetch_jobs),
                   patch("workflow_summary.sources.summary.read_commit_text", side_effect=committed_text),
                   patch("workflow_summary.sources.summary.run_attempt", return_value={
-                      "id": context.run_id, "run_attempt": context.attempt, "run_started_at": timestamp["started_at"]}),
-                  patch("workflow_summary.sources.artifacts.subprocess.run", side_effect=download)):
+                      "id": context.run_id, "run_attempt": context.attempt, "run_started_at": timestamp["started_at"]})):
                 inputs, options = collect_summary(context, needs)
             self.assertEqual(len(downloaded), len(set(downloaded)))
             data = normalize_summary(context, generated, needs, *inputs, **options)
             return data, render_summary(data)
 
         data, markdown = pipeline()
+        self.assertEqual(data.base.preflight_python.value, "3.14.4")
+        self.assertEqual(data.base.preflight_python.source.attempt, 1)
+        self.assertIn("| Preflight | 3.14.4 |", markdown)
+        self.assertIn("| Python Version | 3.14.5 | Unavailable |", markdown)
+        self.assertIn("| macOS Package | 3.14.6 |", markdown)
+        for label, seconds in (("Downloader CLI Checks", 3), ("Downloader Interruption Recovery", 5)):
+            row = next(row for row in data.base.platforms[0].package if row.name == label)
+            self.assertEqual(row.duration.value.seconds, seconds)
+            self.assertEqual(row.source.attempt, 1)
+            self.assertIn(f"| {label} |", markdown)
+        for index, label in ((3, "Workspace Tests"), (4, "Doc Tests")):
+            row = data.base.platforms[0].cli[index]
+            self.assertIs(row.status, ValidationStatus.PASSED)
+            self.assertEqual(row.source.attempt, 1)
+            self.assertIn(f"| {label} | Passed | Unavailable |", markdown)
+
+        copied, rendered = pipeline(copied_jobs=True)
+        self.assertEqual(copied.base.preflight_python.source.attempt, 1)
+        for index, label in ((3, "Workspace Tests"), (4, "Doc Tests")):
+            self.assertEqual(copied.base.platforms[0].cli[index].source.attempt, 1)
+            self.assertIn(f"| {label} | Passed | Unavailable |", rendered)
+
+        def versions_conflict(records, snapshot):
+            records[f"package-validation-{platform}-attempt-1"]["downloader-codex.json"]["python_version"] = "3.14.8"
+            snapshot["validate base preflight"]["run_attempt"] = 2
+
+        invalid, rendered = pipeline(versions_conflict)
+        self.assertIn("| Preflight | Unavailable |", rendered)
+        self.assertIn("| macOS Package | Unavailable |", rendered)
+        self.assertIn("| Python Version | 3.14.5 | Unavailable |", rendered)
+        self.assertTrue(any(item.reason == "Identity Mismatch" for item in invalid.diagnostics))
+        self.assertTrue(any(item.reason == "Conflicting Evidence" for item in invalid.diagnostics))
+
         self.assertIs(data.base.platforms[0].host_identity[0].chain, ComparisonStatus.MATCHED)
         self.assertIn(f"| macOS Codex | {zip_names['codex']} | {chr(96)}{'c' * 64}{chr(96)} | Matched |", markdown)
         self.assertIn(f"checksums-validated-packages-{platform}-attempt-1", markdown)
@@ -628,7 +691,8 @@ class WorkflowSummaryProvenanceTests(unittest.TestCase):
 
         jobs = {
             "validate base preflight": job(1, "failure", (
-                ("Check workflow YAML syntax", "success"), ("Check approved workflow actions", "failure"),
+                ("Check workflow YAML syntax", "failure"), ("Record preflight Python runtime", "skipped"),
+                ("Check approved workflow actions", "skipped"),
                 ("Test platform-independent scripts", "skipped"),
                 ("Set up pinned Lean toolchain", "skipped"),
                 ("Verify Lean proofs and integrity", "skipped"))),

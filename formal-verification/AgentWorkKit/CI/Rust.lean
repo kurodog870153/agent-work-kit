@@ -6,8 +6,8 @@ public import AgentWorkKit.CI.Evidence
 
 namespace AgentWorkKit.CI.Rust
 
--- strict_validation_evidence.validate_workspace_result / complete_workspace_scope;
--- rust_test_results.parse_junit / parse_doc_results / build_report / enforce_command.
+-- strict_validation_evidence.validate_workspace_result;
+-- rust_test_results.parse_junit / parse_doc_results / complete_workspace_scope / build_report / report_command.
 -- This semantic scope follows the executable command's checked flags. It does not
 -- interpret argv/JUnit or establish that the Runner executed the recorded command.
 structure Scope where

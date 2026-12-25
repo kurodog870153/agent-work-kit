@@ -2,11 +2,38 @@
 set -euo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../../../.." && pwd -P)"
+source "$repo_root/os-scripts/mac/installer/contract.sh"
+installer_load_contract "$repo_root/os-scripts/common/installer" || exit 1
 source "$repo_root/os-scripts/mac/installer/cli/parse-options.sh"
 
 fail() { printf '[FAIL] %s\n' "$1" >&2; exit 1; }
-[[ "$(installer_cli_catalog_path)" == "$repo_root/os-scripts/mac/installer/cli/../../../common/installer/options.tsv" ]] || fail 'shared option catalog path'
-[[ "$(awk -F '\t' '$1 == "skill" { print; exit }' "$(installer_cli_catalog_path)")" == '' ]] || fail 'option-only catalog'
+[[ ${#installer_options[@]} == 10 && "${installer_options[1]}" == '-h:--help:0:none' ]] || fail 'option catalog'
+# Mutate only a disposable copy, then run a valid control in the parent.
+scratch="$(mktemp -d "$repo_root/.installer-test-contract.XXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+cp -R -- "$repo_root/os-scripts/common/installer/." "$scratch/"
+for table in options identity resources state transaction global-policy; do
+    file="$scratch/$table.tsv"
+    mv -- "$file" "$scratch/original"
+    if (installer_load_contract "$scratch"); then fail "accepted missing $table"; fi
+    cat "$scratch/original" > "$file"
+    tail -1 "$scratch/original" >> "$file"
+    if (installer_load_contract "$scratch"); then fail "accepted duplicate $table"; fi
+    mv -- "$scratch/original" "$file"
+done
+file="$scratch/options.tsv"
+cp -- "$file" "$scratch/original"
+for mutation in bom crlf missing-lf nul alias arity; do
+    case "$mutation" in
+        bom) printf '\357\273\277' > "$file"; cat "$scratch/original" >> "$file" ;;
+        crlf) sed $'s/$/\r/' "$scratch/original" > "$file" ;;
+        missing-lf) printf '%s' "$(cat "$scratch/original")" > "$file" ;;
+        nul) cat "$scratch/original" > "$file"; printf '\0' >> "$file" ;;
+        alias) sed $'s/-h\t--help/-h\t--host/' "$scratch/original" > "$file" ;;
+        arity) sed $'s/1\thost/0\thost/' "$scratch/original" > "$file" ;;
+    esac
+    if (installer_load_contract "$scratch"); then fail "accepted $mutation"; fi
+done
 expect_invalid() {
     local expected="$1" status=0 diagnostic
     shift

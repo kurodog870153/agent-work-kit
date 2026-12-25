@@ -10,6 +10,7 @@ def workflow_information(data):
         ("Commit", commit(context.repository, context.commit)),
         ("Run", link(number(context.run_id), run(context.repository, context.run_id))),
         ("Attempt", number(context.attempt)),
+        ("Summary Python Version", literal(context.python_version)),
     ]
     if context.kind in (WorkflowKind.PR, WorkflowKind.CREDENTIALS):
         pr = context.pr_number

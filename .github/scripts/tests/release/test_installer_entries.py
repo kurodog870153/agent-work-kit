@@ -9,6 +9,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / ".github/scripts/release"))
 from release_package import PLATFORMS
+from installer_contract import load_contract, SOURCE, HEADERS
+import tempfile
+import shutil
 
 
 class InstallerEntryTests(unittest.TestCase):
@@ -16,14 +19,49 @@ class InstallerEntryTests(unittest.TestCase):
         catalog = ROOT / "os-scripts/common/installer/options.tsv"
         with catalog.open(encoding="utf-8", newline="") as stream:
             rows = list(csv.DictReader(stream, delimiter="\t"))
-        self.assertEqual({"kind", "name", "path"}, set(rows[0]))
+        self.assertEqual({"kind", "name", "canonical", "arity", "value_kind"}, set(rows[0]))
         names = [row["name"] for row in rows]
         self.assertTrue(names)
         self.assertEqual(len(names), len(set(names)))
         self.assertTrue(all(row["kind"] == "option" for row in rows))
         for platform, suffix in (("mac", "sh"), ("windows", "ps1")):
             parser = ROOT / "os-scripts" / platform / "installer/cli" / f"parse-options.{suffix}"
-            self.assertIn("options.tsv", parser.read_text(encoding="utf-8"))
+            loader = parser.parents[1] / f"contract.{suffix}"
+            self.assertIn("options.tsv", loader.read_text(encoding="utf-8"))
+            self.assertIn("installer_cli_option" if platform == "mac" else "canonical", parser.read_text(encoding="utf-8"))
+
+    def test_contract_rejects_invalid_tables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            shutil.copytree(ROOT / SOURCE, repository / SOURCE)
+            self.assertEqual(set(load_contract(repository)), set(HEADERS))
+            for table in HEADERS:
+                path = repository / SOURCE / (table + ".tsv")
+                original = path.read_bytes()
+                lines = original.splitlines(keepends=True)
+                for invalid in (b"\xef\xbb\xbf" + original, original.replace(b"\n", b"\r\n"),
+                                original[:-1], original + lines[-1], b"".join(lines[:-1]),
+                                original.replace(b"\t", b"\t\t", 1), original.replace(b"\n", b"\x00\n", 1),
+                                b"".join([lines[0], lines[2], lines[1], *lines[3:]])):
+                    with self.subTest(table=table, invalid=invalid[:32]):
+                        path.write_bytes(invalid)
+                        with self.assertRaises(ValueError):
+                            load_contract(repository)
+                path.unlink()
+                with self.assertRaises(ValueError):
+                    load_contract(repository)
+                path.write_bytes(original)
+            for table, before, after in (
+                    ("options", b"-h\t--help", b"-h\t--host"), ("options", b"1\thost", b"0\thost"),
+                    ("identity", b".agents", b".claude"), ("resources", b"skills/work", b"../work"),
+                    ("state", b"256", b"257"), ("transaction", b"directory\t1", b"directory\t2"),
+                    ("global-policy", b"unknown-different\tskip", b"unknown-different\treplace")):
+                path = repository / SOURCE / (table + ".tsv")
+                original = path.read_bytes()
+                path.write_bytes(original.replace(before, after))
+                with self.subTest(table=table), self.assertRaises(ValueError):
+                    load_contract(repository)
+                path.write_bytes(original)
 
     def test_only_formal_entries_are_exposed(self):
         for platform, suffix in (("mac", "command"), ("windows", "bat")):

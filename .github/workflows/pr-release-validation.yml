@@ -35,6 +35,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Generate workflow summary
         working-directory: .github/scripts/ci
         env:

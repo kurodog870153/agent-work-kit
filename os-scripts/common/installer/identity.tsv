@@ -1,0 +1,3 @@
+host	root_parent	global_parent	global_file
+codex	.agents	.codex	AGENTS.md
+claude	.claude	.claude	CLAUDE.md

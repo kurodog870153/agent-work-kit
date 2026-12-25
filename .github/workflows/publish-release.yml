@@ -34,6 +34,7 @@ jobs:
       windows-package-attempt: ${{ needs.candidate-validation.outputs.windows-package-attempt }}
       tag: ${{ steps.version.outputs.tag }}
       artifact-attempt: ${{ steps.artifact-attempt.outputs.value }}
+      preflight-python: ${{ needs.candidate-validation.outputs.preflight-python }}
       macos-cli-attempt: ${{ needs.candidate-validation.outputs.macos-cli-attempt }}
       windows-cli-attempt: ${{ needs.candidate-validation.outputs.windows-cli-attempt }}
     steps:
@@ -42,6 +43,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Record version tag
         id: version
         run: echo "tag=v$(cat VERSION)" >> "$GITHUB_OUTPUT"
@@ -84,6 +87,7 @@ jobs:
       windows-package-attempt: ${{ needs.prepare-release-content.outputs.windows-package-attempt }}
       tag: ${{ steps.tag.outputs.tag }}
       release-content-artifact-attempt: ${{ needs.prepare-release-content.outputs.artifact-attempt }}
+      preflight-python: ${{ needs.prepare-release-content.outputs.preflight-python }}
       macos-cli-attempt: ${{ needs.prepare-release-content.outputs.macos-cli-attempt }}
       windows-cli-attempt: ${{ needs.prepare-release-content.outputs.windows-cli-attempt }}
     steps:
@@ -91,6 +95,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Download validated release content
         uses: actions/download-artifact@v8
         with:
@@ -123,6 +129,7 @@ jobs:
       tag: ${{ needs.create-release-tag.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       release-content-artifact-attempt: ${{ needs.create-release-tag.outputs.release-content-artifact-attempt }}
+      preflight-python: ${{ needs.create-release-tag.outputs.preflight-python }}
       macos-cli-attempt: ${{ needs.create-release-tag.outputs.macos-cli-attempt }}
       windows-cli-attempt: ${{ needs.create-release-tag.outputs.windows-cli-attempt }}
     steps:
@@ -131,6 +138,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Check unpublished release tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -164,6 +173,7 @@ jobs:
     outputs:
       macos-package-attempt: ${{ needs.validate-release-publication.outputs.macos-package-attempt }}
       windows-package-attempt: ${{ needs.validate-release-publication.outputs.windows-package-attempt }}
+      preflight-python: ${{ needs.validate-release-publication.outputs.preflight-python }}
       macos-cli-attempt: ${{ needs.validate-release-publication.outputs.macos-cli-attempt }}
       windows-cli-attempt: ${{ needs.validate-release-publication.outputs.windows-cli-attempt }}
       tag: ${{ needs.validate-release-publication.outputs.tag }}
@@ -176,6 +186,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Download and verify validated macOS release ZIPs
         uses: ./.github/actions/verify-release-package-checksums
         with:
@@ -252,6 +264,7 @@ jobs:
     outputs:
       macos-package-attempt: ${{ needs.verify-and-attest-release-assets.outputs.macos-package-attempt }}
       windows-package-attempt: ${{ needs.verify-and-attest-release-assets.outputs.windows-package-attempt }}
+      preflight-python: ${{ needs.verify-and-attest-release-assets.outputs.preflight-python }}
       macos-cli-attempt: ${{ needs.verify-and-attest-release-assets.outputs.macos-cli-attempt }}
       windows-cli-attempt: ${{ needs.verify-and-attest-release-assets.outputs.windows-cli-attempt }}
       release-content-artifact-attempt: ${{ needs.verify-and-attest-release-assets.outputs.release-content-artifact-attempt }}
@@ -265,6 +278,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Download signed release assets
         uses: actions/download-artifact@v8
         with:
@@ -343,6 +358,7 @@ jobs:
     outputs:
       macos-package-attempt: ${{ needs.prepare-and-publish-release.outputs.macos-package-attempt }}
       windows-package-attempt: ${{ needs.prepare-and-publish-release.outputs.windows-package-attempt }}
+      preflight-python: ${{ needs.prepare-and-publish-release.outputs.preflight-python }}
       macos-cli-attempt: ${{ needs.prepare-and-publish-release.outputs.macos-cli-attempt }}
       windows-cli-attempt: ${{ needs.prepare-and-publish-release.outputs.windows-cli-attempt }}
       release-content-artifact-attempt: ${{ needs.prepare-and-publish-release.outputs.release-content-artifact-attempt }}
@@ -361,6 +377,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Download signed assets for published release verification
         uses: actions/download-artifact@v8
         if: always()
@@ -415,6 +433,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Generate workflow summary
         working-directory: .github/scripts/ci
         env:

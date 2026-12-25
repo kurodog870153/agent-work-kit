@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../../../.." && pwd -P)"
 scratch="$(mktemp -d "/private/tmp/agent-work-kit-test-lock.XXXXXXXX")"
 holder=''
 trap 'if [[ -n "$holder" ]]; then kill -9 "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true; fi; rm -rf -- "$scratch"' EXIT
@@ -25,9 +24,9 @@ if [[ "$status" != 1 ]] ||
     cat "$scratch/command-regression.log" >&2
     fail "command failure regression did not propagate diagnostics (exit $status)"
 fi
-run_case 'scratch permissions' chmod 755 "$scratch"
-run_case 'compile native lock' cc -std=c11 -Wall -Wextra -Werror -o "$scratch/work-install-lock" "$repo_root/os-scripts/mac/installer/lock/native-lock.c"
-helper="$scratch/work-install-lock"
+helper="${1:-}"
+[[ $# == 1 && "$helper" = /* && -f "$helper" && ! -L "$helper" && -x "$helper" ]] ||
+    fail 'Expected the prepared native lock executable'
 marker="$scratch/ready"
 
 # Normal exit releases the lock, allowing the next installation.

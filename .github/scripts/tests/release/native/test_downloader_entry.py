@@ -88,14 +88,15 @@ class DownloaderTests(unittest.TestCase):
         self.package()
         skills = str(self.root / "中文 path & symbols")
         global_dir = str(self.root / "全域 path & symbols")
-        result = self.run_downloader("--base-dir", skills,
-                                     "--instructions-dir", global_dir)
+        result = self.run_downloader("--base-dir", skills, "--instructions-dir", global_dir, "--dry-run")
         self.assertEqual(0, result.returncode, (result.stdout, result.stderr))
-        self.assertEqual(["--host", "codex", "--base-dir", skills, "--instructions-dir", global_dir],
+        self.assertEqual(["--host", "codex", "--base-dir", skills, "--instructions-dir", global_dir, "--dry-run"],
                          (self.root / "argv.txt").read_text(encoding="utf-8").splitlines())
         failed = {**self.environment, "AGENT_WORK_KIT_RELEASE_TEST_EXIT": "17"}
         self.assertEqual(17, self.run_downloader(environment=failed).returncode)
         self.assertEqual(17, self.run_downloader("--unknown", environment=failed).returncode)
+        self.assertEqual(["--host", "codex", "--unknown"],
+                         (self.root / "argv.txt").read_text(encoding="utf-8").splitlines())
         if not self.windows:
             self.assertEqual(130, self.run_downloader(
                 environment={**self.environment, "AGENT_WORK_KIT_RELEASE_TEST_EXIT": "130"}).returncode)

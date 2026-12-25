@@ -22,17 +22,6 @@ Usage: install-agent-work-kit-from-{source,package}.bat [options]
 '@
 }
 
-function Get-InstallerCliCatalog {
-    $catalog = Join-Path $PSScriptRoot 'options.tsv'
-    if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) {
-        $catalog = Join-Path $PSScriptRoot '../../../common/installer/options.tsv'
-    }
-    if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) {
-        throw 'Installer option catalog is missing'
-    }
-    return @(Import-Csv -LiteralPath $catalog -Delimiter "`t" -Encoding UTF8)
-}
-
 function Parse-InstallerCli {
     param(
         [string[]] $Tokens = @()
@@ -49,31 +38,31 @@ function Parse-InstallerCli {
         Verbose = $false
     }
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    $allowed = @(Get-InstallerCliCatalog | Where-Object { $_.kind -ceq 'option' } | ForEach-Object { $_.name })
     for ($index = 0; $index -lt $Tokens.Count; $index++) {
         $flag = $Tokens[$index]
-        if ($flag -cnotin $allowed) {
+        if (-not $script:InstallerContract.Options.ContainsKey($flag)) {
             throw (New-InstallerCliError "Unknown option $flag")
         }
-        if ($flag -ceq '-h') { $flag = '--help' }
+        $option = $script:InstallerContract.Options[$flag]
+        $flag = $option.canonical
         if (-not $seen.Add($flag)) { throw (New-InstallerCliError "Duplicate option $flag") }
         switch -CaseSensitive ($flag) {
             '--help' { $result.Action = 'help' }
             '--non-interactive' { $result.NonInteractive = $true }
             '--dry-run' { $result.DryRun = $true }
             '--verbose' { $result.Verbose = $true }
-            { $_ -in @('--host', '--base-dir', '--instructions-dir', '--global-instructions', '--response-language') } {
+            { $option.arity -eq 1 } {
                 $index++
                 if ($index -ge $Tokens.Count -or [string]::IsNullOrEmpty($Tokens[$index]) -or $Tokens[$index].StartsWith('--')) {
                     throw (New-InstallerCliError "Missing value for $flag")
                 }
                 $value = $Tokens[$index]
-                if ($flag -cne '--response-language' -and $value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
+                if ($option.value_kind -cne 'language' -and $value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
                     $value = $value.Substring(1, $value.Length - 2)
                 }
                 switch -CaseSensitive ($flag) {
                     '--host' {
-                        if ($value -cnotin @('codex', 'claude')) { throw (New-InstallerCliError 'Invalid Host') }
+                        if (-not $script:InstallerContract.Hosts.ContainsKey($value)) { throw (New-InstallerCliError 'Invalid Host') }
                         $result.InstallerHost = $value
                     }
                     '--global-instructions' {

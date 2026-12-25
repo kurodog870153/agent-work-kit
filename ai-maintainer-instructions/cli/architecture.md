@@ -11,7 +11,7 @@ metadata:
 
 ## 1. 架構定位
 
-本文件定義 Rust Workspace 的目標架構、職責、依賴方向、資料權威及必要約束，作為開發、重構及審查依據，不描述目前實作的完成程度。
+1. 本文件定義 Rust Workspace 的目標架構、職責、依賴方向、資料權威及必要約束，作為開發、重構及審查依據，不描述目前實作的完成程度。
 
 ## 2. 領域架構
 
@@ -47,11 +47,12 @@ flowchart LR
 6. 查詢提供有界 Status、各正式領域 List/Get、版本查詢、正式關聯篩選及根欄位選取；透過 Core 共用契約探索與型別化投影，按需讀取正式資料及計算必要 Derived Fields，不自動展開關聯，也不新增持久化快取。
 7. 查詢 CLI 採 Compact JSON，正式及 Preview 儲存採 Pretty JSON；不以衍生狀態取代原紀錄。
 8. 已發布的正式歷史不可覆寫，目前狀態依領域契約更新，錯誤以新增修正紀錄處理；授權離線修復僅依本節獨立限制執行。
-9. 管理 Discussion、TASK、Execution、Attempt、Requirement／TASK Acceptance、Revise 及 Correction，各紀錄的職責與規則見 [Skill 架構](../skills/architecture.md) 第 4 節。外部檔案由 Host 管理，必要資訊經 Discussion 保存，不將外部資訊冒充使用者確認證據。
+9. 管理 Discussion、TASK、Execution、Attempt、Requirement／TASK Acceptance、Revise 及 Correction，各紀錄的職責與規則見 [Skill 架構](../skills/architecture.md) 第 4 節。
+   1. 外部檔案由 Host 管理，必要資訊經 Discussion 保存，不將外部資訊冒充使用者確認證據。
 10. Work CLI 提供 Execution 寫入、型別化結果及正式資料查詢。Host 依 Execute 決定何時保存並確認實際結果，並負責真實授權、證據與恢復判斷。TASK 完成沿用有效驗收及前置成果條件，允許沒有 Execution 的合法歷史。
-10. 不提供版本式資料 Migration，也不支援舊版 CLI、Schema 或資料格式；提供無持久化副作用的現行 Record 契約、單筆驗證及完整性 Digest 封裝能力。
-11. Host 經授權在離線副本執行資料修復、備份及替換；不得將 Seal 視為批准或正常正式寫入。
-12. Skill 的指令操作不建立或變更 Work 正式紀錄；失效來源僅影響相依操作。
+11. 不提供版本式資料 Migration，也不支援舊版 CLI、Schema 或資料格式；提供無持久化副作用的現行 Record 契約、單筆驗證及完整性 Digest 封裝能力。
+12. Host 經授權在離線副本執行資料修復、備份及替換；不得將 Seal 視為批准或正常正式寫入。
+13. Skill 的指令操作不建立或變更 Work 正式紀錄；失效來源僅影響相依操作。
 
 ### 2.3 Skill 領域
 
@@ -67,7 +68,8 @@ flowchart LR
 
 ### 2.4 部署
 
-Work CLI 與 Skill CLI 作為共用 Runtime 資源安裝，與 Work、Tooling Markdown Skill 及 Shared 共用 Markdown 資源分離，不由 Skill 專屬目錄持有 binary；部署責任遵循 [Installer 架構](../release/installer-architecture.md)。
+1. Work CLI 與 Skill CLI 作為共用 Runtime 資源安裝，與 Work、Tooling Markdown Skill 及 Shared 共用 Markdown 資源分離，不由 Skill 專屬目錄持有 binary。
+2. 部署責任遵循 [Installer 架構](../release/installer-architecture.md)。
 
 ## 3. 分層架構
 
@@ -113,20 +115,23 @@ Work CLI 與 Skill CLI 作為共用 Runtime 資源安裝，與 Work、Tooling Ma
 5. Record Envelope 的純封裝及 Digest 核對由 Operations 共用；Infrastructure 負責正式檔案的完整性驗證、身分與版本、檔案鎖及原子發布。
 6. Record Validate／Seal 不依賴 Store，不提供正式資料寫入或 Approval Digest。
 7. Infrastructure 內部技術操作不強制抽象化。
-8. 使用 Work Store 的公開命令必須接收 `--project-root`。CLI 集中驗證已存在且可使用的專案目錄，解析實體 Project Root，並以其直接子目錄 `.work` 組裝 FsStore。CLI 接受以呼叫端 CWD 解析的合法相對路徑，直接傳入 `.work` 或其等價路徑等無效目錄輸入回傳 `invalid_request`。不得提供舊旗標別名、環境變數、CWD 預設值或自動搜尋祖先／Git Root。FsStore 接收解析後的 Data Root。
+8. 使用 Work Store 的公開命令必須接收 `--project-root`。
+   1. CLI 集中驗證已存在且可使用的專案目錄，解析實體 Project Root，並以其直接子目錄 `.work` 組裝 FsStore。
+   2. CLI 接受以呼叫端 CWD 解析的合法相對路徑，直接傳入 `.work` 或其等價路徑等無效目錄輸入回傳 `invalid_request`。
+   3. 不得提供舊旗標別名、環境變數、CWD 預設值或自動搜尋祖先／Git Root。
+   4. FsStore 接收解析後的 Data Root。
+9. 下圖呈現公開業務路徑與組裝關係，完整 Crate 依賴以矩陣為準。
 
-```mermaid
-flowchart LR
-    CLI["Work／Skill CLI"] --> Flow
-    Flow --> Feature["Feature Use Case"]
-    Feature --> Operations
-    Operations --> Model
-    Feature --> Port["Feature Port"]
-    Infrastructure -.實作.-> Port
-    CLI -.組裝與注入.-> Infrastructure
-```
-
-圖示為公開業務路徑與組裝關係，完整 Crate 依賴以矩陣為準。
+   ```mermaid
+   flowchart LR
+       CLI["Work／Skill CLI"] --> Flow
+       Flow --> Feature["Feature Use Case"]
+       Feature --> Operations
+       Operations --> Model
+       Feature --> Port["Feature Port"]
+       Infrastructure -.實作.-> Port
+       CLI -.組裝與注入.-> Infrastructure
+   ```
 
 ## 4. 公開契約與資料流
 
@@ -158,7 +163,12 @@ flowchart LR
 ### 4.4 錯誤
 
 1. 錯誤依呼叫邊界向上傳遞及轉換；下層不得依賴上層錯誤型別。
-2. 各層語意：Model 表達型別錯誤；Operations 表達純規則錯誤；Infrastructure 表達技術失敗並依 Port 契約回傳；Feature 賦予業務語意；Flow 補充流程脈絡；CLI 映射公開錯誤契約（如 exit code、reason_code）。
+2. 各層語意：Model 表達型別錯誤。
+   1. Operations 表達純規則錯誤。
+   2. Infrastructure 表達技術失敗並依 Port 契約回傳。
+   3. Feature 賦予業務語意。
+   4. Flow 補充流程脈絡。
+   5. CLI 映射公開錯誤契約（如 exit code、reason_code）。
 3. 不強制每層建立獨立錯誤型別。
 
 ### 4.5 CLI 探索與查詢能力
@@ -171,7 +181,10 @@ flowchart LR
    2. Contract／Object 說明有效的結構與欄位，並以實際 Object ID 連結巢狀定義。
 5. 公開型別化回應共用 TypedData 封裝：`data.schema` 識別實際資料契約，`data.value` 保存該契約的值；正式檔案與 Preview 的資料形狀及 Digest 規則依各自契約。
 6. Work 的 `status` 提供有界統計。
-7. 正式 Record 的 `list` 提供 ID 及適用關聯篩選；`get` 支援選取多個精確 ID、固定或歷史 Version 及根欄位選取，巢狀值完整回傳。正式 Record 與 Preview get 的 `all` 為普通 ID。需要全量時先 list，再按回傳 ID 查詢。
+7. 正式 Record 的 `list` 提供 ID 及適用關聯篩選。
+   1. `get` 支援選取多個精確 ID、固定或歷史 Version 及根欄位選取，巢狀值完整回傳。
+   2. 正式 Record 與 Preview get 的 `all` 為普通 ID。
+   3. 需要全量時先 list，再按回傳 ID 查詢。
 8. `--fields all` 僅包含 Stored Fields；必要 Derived Fields 須明確指定，且僅正式最新版本可查。
 9. 欄位與關聯篩選以命令契約為準。
 10. `task-preview list/get/save/apply` 提供候選探索、審查、保存及批准後發布。
@@ -194,26 +207,37 @@ flowchart LR
 
 1. 每次只原子發布一個新版本。
 2. Store 在 Project Root 的 `.work/` 管理正式紀錄、TASK Preview、`lock` 和 `write.tmp`。原子發布要求 `write.tmp` 與發布目標位於同一檔案系統。正常清理保留 `lock`。
-
-   Host 負責建立、驗證及清理 `.work/tmp/`。完整路徑與管理責任見 [Skill 架構 §4.2](../skills/architecture.md#42-正式資料邊界)。
+   1. Host 負責建立、驗證及清理 `.work/tmp/`。完整路徑與管理責任見 [Skill 架構 §4.2](../skills/architecture.md#42-正式資料邊界)。
 3. 保留版本、相依完整性與 Digest 驗證，禁止覆寫既有版本。
 4. 發布前失敗不得產生正式版本；遺留暫存檔在後續寫入時於鎖內清理。
 5. 發布後失敗不得刪除已發布版本，也不得回報未確認的成功。
 6. Windows／macOS 維持一致的原子不覆寫語意。
-7. `.work` 尚未存在時，查詢不建立目錄。有效寫入按需建立資料路徑。Infrastructure 以原生實體檢查確認使用中的受管理路徑型態，遇到 symlink、Windows junction／reparse point 或錯型路徑時回傳 `invalid_record` 並指出該路徑。此邊界依賴外部程序維持路徑結構且不引入外部硬連結。Store 只使用 `.work`，不探測或處理專案外層舊資料。
+7. `.work` 尚未存在時，查詢不建立目錄。
+   1. 有效寫入按需建立資料路徑。
+   2. Infrastructure 以原生實體檢查確認使用中的受管理路徑型態，遇到 symlink、Windows junction／reparse point 或錯型路徑時回傳 `invalid_record` 並指出該路徑。
+   3. 此邊界依賴外部程序維持路徑結構且不引入外部硬連結。
+   4. Store 只使用 `.work`，不探測或處理專案外層舊資料。
 
 ### 5.3 Preview 批准
 
-1. TASK Preview 使用既有 `approval_digest()`。SHA-256 以獨立 Domain 與 Canonical Encoding 綁定 Preview ID、完整候選及實際 Reviewed Dependencies，包含預期不存在的紀錄與相關集合。相同 Canonical Content 得到相同摘要。正式 Record Digest 與 Correction 候選比較各有獨立契約。
+1. TASK Preview 使用既有 `approval_digest()`。
+   1. SHA-256 以獨立 Domain 與 Canonical Encoding 綁定 Preview ID、完整候選及實際 Reviewed Dependencies，包含預期不存在的紀錄與相關集合。
+   2. 相同 Canonical Content 得到相同摘要。
+   3. 正式 Record Digest 與 Correction 候選比較各有獨立契約。
 2. Feature 在 Save 產生並驗證候選、實際相依、相關集合及安全發布順序。Store 以各 Preview ID 做 Content CAS，`expected_digest: null` 表示預期不存在。
-3. FsStore 持有同一把 Root Lock 檢查實體路徑、讀取並驗證現有 Envelope、比對 CAS 及重驗相依。全部通過且內容相同時，直接回傳既有 Envelope，後續實際寫入才會清理合法遺留的 `write.tmp`。內容不同時原子發布並回讀。FsStore 與 MemoryStore 維持相同內容、相依及衝突語意。
+3. FsStore 持有同一把 Root Lock 檢查實體路徑、讀取並驗證現有 Envelope、比對 CAS 及重驗相依。
+   1. 全部通過且內容相同時，直接回傳既有 Envelope，後續實際寫入才會清理合法遺留的 `write.tmp`。
+   2. 內容不同時原子發布並回讀。
+   3. FsStore 與 MemoryStore 維持相同內容、相依及衝突語意。
 4. Content CAS 依當前內容判斷。同內容的併發重存可以成功，實質變更會使競爭寫入的舊摘要失效。摘要不追蹤中間寫入或刪除歷程。Host 的審查、批准與授權生命週期見 [Task 規範](../../skills/work/instructions/task/instructions.md)。
 5. Store 僅接受現行內容摘要。遇到不相容的 Preview 格式，回傳完整性錯誤並保留原檔。舊版計數器路徑在現行 Store 管理範圍之外。
 
 ### 5.4 多筆計畫與恢復
 
 1. 整體計畫須 Preflight，逐筆原子發布並維持合法依賴。
-2. Infrastructure 對每筆發布與成功後清理，各自在短鎖內重新核對候選摘要、版本及相依集合後寫入或清理。失敗時停止，保留尚未清理的 Preview 及已發布歷史。恢復依正式狀態與精確的 Reviewed Before／Approved After，只發布尚未完成且仍相容的紀錄。
+2. Infrastructure 對每筆發布與成功後清理，各自在短鎖內重新核對候選摘要、版本及相依集合後寫入或清理。
+   1. 失敗時停止，保留尚未清理的 Preview 及已發布歷史。
+   2. 恢復依正式狀態與精確的 Reviewed Before／Approved After，只發布尚未完成且仍相容的紀錄。
 3. 允許計畫內相依異動，不允許外部相關衝突。
 4. Preview 的安全儲存、替換及完成後清理均使用 CLI／CAS；不另存發布進度、Journal、持久化圖或 Cache。
 
@@ -226,7 +250,7 @@ flowchart LR
 
 ## 6. 模組與測試
 
-每個 Crate 按用途組織目錄，依實際需求建立；不為形式新增模組或 Crate。
+1. 每個 Crate 按用途組織目錄，依實際需求建立；不為形式新增模組或 Crate。
 
 | 位置 | 職責 |
 | --- | --- |
@@ -272,13 +296,19 @@ flowchart LR
 | Architecture Guard | 現行領域／分層依賴及型別限制，含守衛自身正反向回歸。 |
 
 1. 精簡以相同輸入語意、實際 Assertion 及下層承接證據為準；先補缺口，再移除完整重複矩陣。上層保留自身新增風險，不以 generic 引擎正確代替實際領域宣告、Serde／handler 或真 subprocess。
-2. Windows／macOS 的共通 Link 測試使用同名 Identity 與等效的檔案／目錄拒絕斷言；Windows Junction／File Symbolic Link 與 macOS file／directory symlink 必須真實建立。能力或權限不足須明確失敗並保留診斷，不以 return／ignore／Silent Skip 通過。
+2. Windows／macOS 的共通 Link 測試使用同名 Identity 與等效的檔案／目錄拒絕斷言。
+   1. Windows Junction／File Symbolic Link 與 macOS file／directory symlink 必須真實建立。
+   2. 能力或權限不足須明確失敗並保留診斷，不以 return／ignore／Silent Skip 通過。
 3. 持續清理沒有現行價值的歷史名稱黑名單、重複 Setup、Helper、參數及斷言；無完整承接證據者保留。不得為減量門檻、固定測試數量或形式覆蓋比例改變有效驗證，不建立永久測試 Registry。
 4. Workspace 的完整編譯、Discovery、Execution、Doc 及跨平台 Evidence 契約由 [Actions 驗證規範](../github/actions/validation.md) 定義；本節只定義測試責任，不重複 CI 編排。
 5. 測試承接遵循 [驗證責任與測試承接](../formal-verification/architecture.md#8-驗證責任與測試承接)；本節 Owner 邊界、公開 Parser／Serde／Schema、資料歷史及原生 IO 各有獨立保護責任。
-
-6. 維護者新增或變更 CLI 測試前，核對受影響契約、Owner、既有案例及其實際 Assertion，優先補強適用的既有案例；只有新增錯誤偵測責任才增加獨立測試或跨層執行。依實際差異驗證行為及 Bug Fix，補足缺口或指出可承接的具名案例與斷言。回歸案例須能偵測原始缺陷。純重構核對既有覆蓋，並保留原生與整合層的獨有保護。此責任適用於本專案維護，與 Work 啟用無關。
+6. 維護者新增或變更 CLI 測試前，核對受影響契約、Owner、既有案例及其實際 Assertion，優先補強適用的既有案例。
+   1. 只有新增錯誤偵測責任才增加獨立測試或跨層執行。
+   2. 依實際差異驗證行為及 Bug Fix，補足缺口或指出可承接的具名案例與斷言。
+   3. 回歸案例須能偵測原始缺陷。
+   4. 純重構核對既有覆蓋，並保留原生與整合層的獨有保護。
+   5. 此責任適用於本專案維護，與 Work 啟用無關。
 
 ## 7. 形式化規格維護
 
-Work／Skill／Contract 外部業務契約變更時，依 [Lean 架構](../formal-verification/architecture.md) 同步核對模型、必要性質及現行來源。純實作重構不強制改 Lean；原有 Rust 測試及跨平台證據仍須保留。Lean 不參與 Cargo 建置或 Runtime，也不產生 Rust。
+1. Work／Skill／Contract 外部業務契約變更時，依 [Lean 架構](../formal-verification/architecture.md) 同步核對模型、必要性質及現行來源。純實作重構不強制改 Lean；原有 Rust 測試及跨平台證據仍須保留。Lean 不參與 Cargo 建置或 Runtime，也不產生 Rust。

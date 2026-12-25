@@ -1,4 +1,4 @@
-"""Global Instructions, custom bases and safe replacement of managed directories."""
+"""Global Instructions and custom installation bases."""
 
 import json
 from copy import copy
@@ -7,6 +7,7 @@ from host_simulation.installed_entry import read_installed_entry
 
 from ..layout import HostLayout
 from ..verification import assert_cli_help, assert_failed, assert_installation, assert_installed_resolution, assert_rendered_global, assert_success
+from .coexistence import HOST_LANGUAGES
 
 
 def verify_initial_response_language(script, root, host, platform, info, expected_skills, run_installer):
@@ -26,7 +27,7 @@ def verify_initial_response_language(script, root, host, platform, info, expecte
     print("[PASS] First interactive response language", flush=True)
 
 
-def select_global_instructions(package, script, layout, info, expected_skills, run_installer, shared_cases):
+def select_global_instructions(package, script, layout, info, expected_skills, run_installer):
     home = layout.home
     assert_success(run_installer(script, home, ["--non-interactive", "--global-instructions", "yes"]))
     assert_installation(layout, info, expected_skills, global_instructions=True)
@@ -38,8 +39,6 @@ def select_global_instructions(package, script, layout, info, expected_skills, r
     assert_installation(layout, info, expected_skills, global_instructions=True, response_language=language)
     updated = layout.global_file.read_bytes()
     assert_rendered_global(template, updated, language)
-    if not shared_cases:
-        return
     assert_success(run_installer(script, home, global_options))
     assert_installation(layout, info, expected_skills, global_instructions=True, response_language=language)
     assert_success(run_installer(script, home, ["--non-interactive", "--global-instructions", "no"]))
@@ -47,8 +46,10 @@ def select_global_instructions(package, script, layout, info, expected_skills, r
     interactive = ["--base-dir", str(layout.base_dir), "--global-instructions", "yes",
                    "--instructions-dir", str(layout.global_dir)]
     assert_success(run_installer(script, home, interactive, answers="\ny\n"))
-    assert_installation(layout, info, expected_skills, global_instructions=True, response_language=language)
-    before_cancel = layout.snapshot()
+    observed = layout.observe()
+    assert_installation(layout, info, expected_skills, global_instructions=True, response_language=language,
+                        observation=observed)
+    before_cancel = observed.entries
     cancelled = run_installer(script, home, interactive, answers="English (UK)\nn\n")
     assert_failed(cancelled)
     if b"installation cancelled" not in cancelled[1] + cancelled[2] or layout.snapshot() != before_cancel:
@@ -84,58 +85,46 @@ def select_global_instructions(package, script, layout, info, expected_skills, r
     print("[PASS] Global Instructions relocation and declined replacement", flush=True)
 
 
-def replace_managed_content(script, root, host, platform, info, expected_skills, common, run_installer):
-    home = root / "replace managed content"
-    home.mkdir()
-    layout = HostLayout(home, host, platform)
-    stale = (layout.install / "custom", layout.discovery / "work/empty", layout.discovery / "tooling/empty")
-    for path in stale:
-        path.mkdir(parents=True)
-    layout.state.write_bytes(b"{invalid state\n")
-    foreign = layout.discovery / "third-party"
-    foreign.mkdir()
-    marker = foreign / "marker.txt"
-    marker.write_bytes(b"keep")
-    assert_success(run_installer(script, home, common))
-    assert_installation(layout, info, expected_skills, global_instructions=False)
-    if any(path.exists() for path in stale) or marker.read_bytes() != b"keep":
-        raise AssertionError("installer replaced resources outside its managed directories or retained stale content")
-
-
-def install_custom_base(script, default, custom, info, expected_skills, common, run_installer, shared_cases):
+def install_custom_base(script, default, custom, info, expected_skills, common, run_installer, shared_cases, template):
     custom_home = custom.home
-    custom_options = [*common, "--base-dir", str(custom.base_dir)]
-    assert_success(run_installer(script, custom_home, custom_options))
-    entries = assert_installation(custom, info, expected_skills, global_instructions=False)
+    custom_options = ["--non-interactive", "--global-instructions", "yes", "--base-dir", str(custom.base_dir)]
+    language = HOST_LANGUAGES[custom.host]
+    result = run_installer(script, custom_home, [*custom_options, "--response-language", language],
+                           powershell_batch=script.suffix == ".bat")
+    assert_success(result)
+    entries = assert_installation(custom, info, expected_skills, global_instructions=True, response_language=language)
+    global_bytes = custom.global_file.read_bytes()
+    assert_rendered_global(template, global_bytes, language)
     assert_cli_help(custom.work)
     assert_installed_resolution(entries, custom.home)
     if default.discovery.exists():
         raise AssertionError("custom installation created Host Skills in the user's Home")
-    if shared_cases:
-        verify_mismatched_state(script, custom, info, expected_skills, custom_options, run_installer)
     before_custom = custom.snapshot()
     assert_success(run_installer(script, custom_home, common))
-    assert_installation(default, info, expected_skills, global_instructions=False)
+    assert_installation(default, info, expected_skills, global_instructions=False, retained_global=global_bytes)
+    if shared_cases:
+        verify_mismatched_state(script, default, custom.base_dir, info, expected_skills, common, run_installer, global_bytes)
     if custom.snapshot() != before_custom:
         raise AssertionError("default install changed custom installation")
     before_default = default.snapshot()
     assert_success(run_installer(script, custom_home, custom_options))
-    assert_installation(custom, info, expected_skills, global_instructions=False)
+    assert_installation(custom, info, expected_skills, global_instructions=True, response_language=language)
     if default.snapshot() != before_default:
         raise AssertionError("custom reinstall changed the default installation")
     verify_discovery_identity(default, custom)
 
 
-def verify_mismatched_state(script, custom, info, expected_skills, custom_options, run_installer):
-    original_state = custom.state.read_bytes()
-    custom_home = custom.home
-    for field, value in (("base_dir", str(custom_home)), ("host", "claude" if custom.host == "codex" else "codex")):
+def verify_mismatched_state(script, layout, other_base, info, expected_skills, options, run_installer, global_bytes):
+    original_state = layout.state.read_bytes()
+    other_host = "claude" if layout.host == "codex" else "codex"
+    for field, value in (("base_dir", str(other_base)), ("host", other_host)):
         state = json.loads(original_state)
         state[field] = value
         state["response_language"] = "French"
-        custom.state.write_text(json.dumps(state), encoding="utf-8")
-        assert_success(run_installer(script, custom_home, custom_options))
-        assert_installation(custom, info, expected_skills, global_instructions=False, response_language="auto")
+        layout.state.write_text(json.dumps(state), encoding="utf-8")
+        assert_success(run_installer(script, layout.home, options))
+        assert_installation(layout, info, expected_skills, global_instructions=False,
+                            response_language="auto", retained_global=global_bytes)
 
 
 def verify_discovery_identity(default, custom):

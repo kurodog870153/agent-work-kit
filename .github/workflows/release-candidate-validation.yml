@@ -7,6 +7,8 @@ on:
         value: ${{ jobs.confirm-candidate-validation.outputs.macos-package-attempt }}
       windows-package-attempt:
         value: ${{ jobs.confirm-candidate-validation.outputs.windows-package-attempt }}
+      preflight-python:
+        value: ${{ jobs.confirm-candidate-validation.outputs.preflight-python }}
       macos-cli-attempt:
         value: ${{ jobs.confirm-candidate-validation.outputs.macos-cli-attempt }}
       windows-cli-attempt:
@@ -36,6 +38,7 @@ jobs:
     outputs:
       macos-package-attempt: ${{ needs.base-validation.outputs.macos-package-attempt }}
       windows-package-attempt: ${{ needs.base-validation.outputs.windows-package-attempt }}
+      preflight-python: ${{ needs.base-validation.outputs.preflight-python }}
       macos-cli-attempt: ${{ needs.base-validation.outputs.macos-cli-attempt }}
       windows-cli-attempt: ${{ needs.base-validation.outputs.windows-cli-attempt }}
       tag: ${{ needs.base-validation.outputs.tag }}
@@ -46,6 +49,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Validate candidate version, availability and metadata
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,6 +64,7 @@ jobs:
     outputs:
       macos-package-attempt: ${{ needs.validate-candidate.outputs.macos-package-attempt }}
       windows-package-attempt: ${{ needs.validate-candidate.outputs.windows-package-attempt }}
+      preflight-python: ${{ needs.validate-candidate.outputs.preflight-python }}
       macos-cli-attempt: ${{ needs.validate-candidate.outputs.macos-cli-attempt }}
       windows-cli-attempt: ${{ needs.validate-candidate.outputs.windows-cli-attempt }}
       tag: ${{ needs.validate-candidate.outputs.tag }}

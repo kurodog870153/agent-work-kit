@@ -31,9 +31,7 @@ jobs:
           GIT_CONFIG_KEY_0: core.autocrlf
           GIT_CONFIG_VALUE_0: "false"
       - name: Set up validation Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.15'
+        uses: ./.github/actions/setup-validation-python
       - name: Select Rust toolchain
         run: echo "RUSTUP_TOOLCHAIN=$(python3 -B ../.github/scripts/release/rust_toolchain.py)" >> "$GITHUB_ENV"
       - name: Verify checkout preserves repository line endings
@@ -67,7 +65,7 @@ jobs:
         id: doc-tests
         continue-on-error: true
         run: python3 ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase doc -- cargo test --workspace --locked --doc
-      - name: Collect Rust test results
+      - name: Report and enforce Rust test results
         id: test-results-report
         if: always()
         run: python3 ../.github/scripts/ci/rust_test_results.py report --directory .ci-results --junit target/nextest/ci/junit.xml --output .ci-results/test-results.json --platform macos-arm64 --target native --min-doc-tests 1
@@ -84,10 +82,6 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
           include-hidden-files: true
-      - name: Enforce Rust test results
-        id: test-results-gate
-        if: always()
-        run: python3 ../.github/scripts/ci/rust_test_results.py enforce --directory .ci-results --junit target/nextest/ci/junit.xml --min-doc-tests 1
       - name: Build Work and Skill release binaries
         id: release-build
         run: python3 -B ../.github/scripts/ci/cli_validation_steps.py build
@@ -127,9 +121,7 @@ jobs:
     steps:
       - *cli_checkout
       - name: Set up validation Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.15'
+        uses: ./.github/actions/setup-validation-python
       - name: Select Rust toolchain
         run: |
           $toolchain = python -B ../.github/scripts/release/rust_toolchain.py --target $env:WORK_RUST_TARGET
@@ -161,7 +153,7 @@ jobs:
         id: doc-tests
         continue-on-error: true
         run: python ../.github/scripts/ci/rust_test_results.py measure --directory .ci-results --phase doc -- cargo test --workspace --locked --doc --target $env:WORK_RUST_TARGET
-      - name: Collect Rust test results
+      - name: Report and enforce Rust test results
         id: test-results-report
         if: always()
         run: python ../.github/scripts/ci/rust_test_results.py report --directory .ci-results --junit target/nextest/ci/junit.xml --output .ci-results/test-results.json --platform windows-x64-msvc --target $env:WORK_RUST_TARGET --min-doc-tests 1
@@ -178,10 +170,6 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
           include-hidden-files: true
-      - name: Enforce Rust test results
-        id: test-results-gate
-        if: always()
-        run: python ../.github/scripts/ci/rust_test_results.py enforce --directory .ci-results --junit target/nextest/ci/junit.xml --min-doc-tests 1
       - name: Build Work and Skill release binaries
         id: release-build
         run: python -B ../.github/scripts/ci/cli_validation_steps.py build

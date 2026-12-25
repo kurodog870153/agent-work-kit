@@ -27,39 +27,45 @@ theorem legal_first_install_and_reinstall_exist :
     takeOver .vacant (none : Option Nat) (some 1) = (true, some 1) ∧
     takeOver .occupied (some 2) (some 1) = (true, some 1) := by decide
 
-inductive GlobalTarget where
-  | absent | identical | ownedDifferent | unknownDifferent | unsafeTarget
-  deriving DecidableEq, Repr
-
-inductive Action where
-  | skip | install | unchanged | replace | confirm | reject
-  deriving DecidableEq, Repr
-
 def globalPlan (enabled interactive : Bool) (target : GlobalTarget) : Action :=
-  if !enabled then .skip else
-    match target with
-    | .absent => .install
-    | .identical => .unchanged
-    | .ownedDifferent => .replace
-    | .unknownDifferent => if interactive then .confirm else .skip
-    | .unsafeTarget => .reject
+  let key := if enabled then some target else none
+  match Contract.policy.find? (fun row =>
+      row.enabled == enabled && row.interactive == interactive && row.target == key) with
+  | some row => row.action
+  | none => .reject
+
+def managed (action : Action) : Bool :=
+  action == .install || action == .replace || action == .unchanged
+
+def needsCopy (action : Action) : Bool :=
+  action == .install || action == .replace
+
+theorem copy_implies_managed (action : Action) :
+    needsCopy action = true → managed action = true := by cases action <;> decide
+
+theorem unchanged_is_managed_without_copy :
+    managed .unchanged = true ∧ needsCopy .unchanged = false := by decide
 
 def confirm (action : Action) (approved : Bool) : Action :=
   if action = .confirm then if approved then .replace else .skip else action
+
+theorem unknown_content_requires_affirmative_confirmation (interactive approved : Bool) :
+    confirm (globalPlan true interactive .unknownDifferent) approved = .replace ↔
+      interactive = true ∧ approved = true := by cases interactive <;> cases approved <;> decide
 
 def enabledChoice (previous overrideChoice : Option Bool) : Bool :=
   overrideChoice.getD (previous.getD true)
 
 theorem disabled_global_does_not_inspect_target (i : Bool) (t : GlobalTarget) :
-    globalPlan false i t = .skip := rfl
+    globalPlan false i t = .skip := by cases i <;> rfl
 
-theorem missing_global_is_installable (i : Bool) : globalPlan true i .absent = .install := rfl
+theorem missing_global_is_installable (i : Bool) : globalPlan true i .absent = .install := by cases i <;> decide
 
 theorem identical_global_is_unchanged (i : Bool) :
-    globalPlan true i .identical = .unchanged := rfl
+    globalPlan true i .identical = .unchanged := by cases i <;> decide
 
 theorem known_owned_global_can_be_replaced (i : Bool) :
-    globalPlan true i .ownedDifferent = .replace := rfl
+    globalPlan true i .ownedDifferent = .replace := by cases i <;> decide
 
 theorem unknown_global_is_skipped_noninteractively :
     globalPlan true false .unknownDifferent = .skip := rfl
@@ -72,7 +78,7 @@ theorem declined_confirmation_does_not_replace : confirm .confirm false = .skip 
 theorem approved_confirmation_allows_replacement : confirm .confirm true = .replace := rfl
 
 theorem unsafe_global_always_rejected (i : Bool) :
-    globalPlan true i .unsafeTarget = .reject := rfl
+    globalPlan true i .unsafeTarget = .reject := by cases i <;> decide
 
 theorem missing_valid_settings_enable_global_by_default : enabledChoice none none = true := rfl
 

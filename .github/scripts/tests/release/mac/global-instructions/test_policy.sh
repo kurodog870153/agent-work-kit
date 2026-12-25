@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../../../.." && pwd -P)"
+source "$repo_root/os-scripts/mac/installer/contract.sh"
+installer_load_contract "$repo_root/os-scripts/common/installer" || exit 1
 source "$repo_root/os-scripts/mac/installer/state/state.sh"
 source "$repo_root/os-scripts/mac/installer/global-instructions/policy.sh"
 source "$repo_root/os-scripts/mac/installer/install/resources.sh"

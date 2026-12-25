@@ -148,7 +148,7 @@ theorem unknown_global_does_not_block_an_admissible_install (a : Admission)
     (options : a.optionsValid = true) (recovery : a.recoveryHandled = true)
     (global : a.globalAction = Ownership.globalPlan true false .unknownDifferent) :
     admissionAllowed a = true := by
-  simp [admissionAllowed, ready, target, options, recovery, global, Ownership.globalPlan]
+  simp [admissionAllowed, ready, target, options, recovery, global, Ownership.unknown_global_is_skipped_noninteractively]
 
 theorem pending_unhandled_recovery_cannot_begin (a : Admission)
     (bad : a.recoveryHandled = false) : admissionAllowed a = false := by simp [admissionAllowed, bad]
@@ -156,6 +156,15 @@ theorem pending_unhandled_recovery_cannot_begin (a : Admission)
 inductive Action where
   | help | dryRun | install
   deriving DecidableEq, Repr
+
+def optionFor (name : String) : Option Contract.OptionRow :=
+  Contract.options.find? (fun row => row.name == name)
+
+theorem help_alias_has_same_action_and_arity :
+    (optionFor "-h").map (fun row => (row.canonical, row.arity)) = some ("--help", 0) ∧
+    (optionFor "--help").map (fun row => (row.canonical, row.arity)) = some ("--help", 0) := by decide
+
+theorem removed_install_dir_is_rejected : optionFor "--install-dir" = none := by decide
 
 inductive Decision where
   | help | reject | preview | recoverThenInspect | inspect

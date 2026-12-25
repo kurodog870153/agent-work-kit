@@ -7,23 +7,38 @@ import stat
 import sys
 from pathlib import Path
 
+from installer_contract import load_contract
 from .cli import check
 
 
-STATE_KEYS = ("host", "version", "rust_workspace_version", "base_dir",
-              "global_instructions_dir", "response_language", "status", "files")
+_contract = load_contract(Path(__file__).resolve().parents[4])
+HOST_IDENTITY = {name: (root, parent, file) for name, root, parent, file in _contract["identity"]}
+RESOURCE_PATHS = {name: path for name, _, _, _, path, _, _ in _contract["resources"]}
+_fields = _contract["state"]
+STATE_KEYS = tuple(key for kind, key, _ in _fields if kind == "root-field")
+STATE_CONSTANTS = {key: value for kind, key, value in _fields if kind == "constant"}
+JOURNAL = {name: value for kind, name, value, _ in _contract["transaction"] if kind == "journal"}
+
+
+def language_characters(rule):
+    return "".join(chr(point) for kind, first, last in _fields if kind == rule
+                   for point in range(int(first, 16), int(last, 16) + 1))
+
+
+_trim = language_characters("language-trim")
+_reject = frozenset(language_characters("language-reject"))
 
 
 def valid_response_language(value):
-    if not isinstance(value, str) or not value or value != value.strip(
-            "\x20\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"):
+    if not isinstance(value, str) or not value or value != value.strip(_trim):
         return False
-    if value.isascii() and value.lower() == "auto" and value != "auto":
+    default = STATE_CONSTANTS["language-default"]
+    if value.isascii() and value.lower() == default and value != default:
         return False
-    if any(ord(char) <= 31 or 127 <= ord(char) <= 159 or char in "\u2028\u2029" for char in value):
+    if any(char in _reject for char in value):
         return False
     try:
-        return len(value.encode("utf-8")) <= 256
+        return len(value.encode("utf-8")) <= int(STATE_CONSTANTS["language-max-utf8-bytes"])
     except UnicodeEncodeError:
         return False
 
@@ -36,8 +51,12 @@ def unique_json_object(pairs):
 
 def derive_install_dir(base_dir, host):
     """Derive the managed root from the State identity."""
-    host_dir = {"codex": ".agents", "claude": ".claude"}[host]
+    host_dir = HOST_IDENTITY[host][0]
     return base_dir / host_dir / "agent-work-kit"
+
+
+def has_pending_transaction(install):
+    return any(os.path.lexists(root / JOURNAL["basename"]) for root in (install.parent, install))
 
 
 def physical(path, directory=False):
@@ -87,8 +106,8 @@ def read_installed_entry(discovery, name):
     state = json.loads(paths["state"].read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
     check(isinstance(state, dict) and set(state) == set(STATE_KEYS), "invalid installation State fields")
     check(valid_response_language(state["response_language"]), "invalid installation State response language")
-    expected_host = {".agents": "codex", ".claude": "claude"}.get(discovery.parent.name)
-    check(expected_host is not None and state["host"] == expected_host and state["status"] == "installed",
+    expected_host = {parts[0]: host for host, parts in HOST_IDENTITY.items()}.get(discovery.parent.name)
+    check(expected_host is not None and state["host"] == expected_host and state["status"] == STATE_CONSTANTS["status"],
           "invalid installation State or Host")
     check(isinstance(state["base_dir"], str), "invalid installation Base directory")
     base_dir = Path(state["base_dir"])
@@ -98,21 +117,20 @@ def read_installed_entry(discovery, name):
     suffix = ".exe" if sys.platform == "win32" else ""
     expected = {"bootstrap": base / "skills/shared/bootstrap.md",
                 "root": base / "skills" / name / "instructions/instructions.md",
-                "skill": base / "bin" / f"skill{suffix}",
-                "install": base / "skills", "state": base / "install-state.json"}
+                "skill": base / (RESOURCE_PATHS["skill-cli"] + suffix),
+                "install": base / "skills", "state": base / STATE_CONSTANTS["state-file"]}
     if name == "work":
-        expected["work"] = base / "bin" / f"work{suffix}"
+        expected["work"] = base / (RESOURCE_PATHS["work-cli"] + suffix)
     check(paths == expected and all(physical(path, directory=True) for path in (base_dir, base.parent, base)),
           "entry paths do not belong to the same installation")
-    for parent in (base.parent, base):
-        check(not os.path.lexists(parent / ".agent-work-kit-txn"), "installation has a pending transaction")
+    check(not has_pending_transaction(base), "installation has a pending transaction")
     for key, path in paths.items():
         check(physical(path, directory=key == "install"), f"missing or unsafe {key}: {path}")
         for parent in path.parents:
             if parent == base:
                 break
             check(physical(parent, directory=True), f"unsafe entry path component: {parent}")
-    for relative, path in ((f"host-skills/{name}/SKILL.md", entry),
+    for relative, path in ((RESOURCE_PATHS["host-" + name], entry),
                            ("skills/shared/bootstrap.md", paths["bootstrap"]),
                            (f"skills/{name}/instructions/instructions.md", paths["root"])):
         content = path.read_bytes()

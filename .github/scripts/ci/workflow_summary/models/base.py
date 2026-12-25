@@ -60,6 +60,7 @@ class PlatformValidation:
     jobs: tuple[Validation, ...]
     artifact_sources: tuple[EvidenceSource, ...] = ()
     package_producer: EvidenceSource | None = None
+    package_python: DataValue[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -72,3 +73,4 @@ class BaseValidation:
     consistency: tuple[Comparison, ...]
     jobs: tuple[Validation, ...]
     lean_version: str | None = None
+    preflight_python: DataValue[str] | None = None

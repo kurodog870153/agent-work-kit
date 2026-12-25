@@ -2,7 +2,6 @@
 
 import argparse
 from collections import Counter
-import hashlib
 import json
 import subprocess
 import sys
@@ -10,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from release_package_integrity import path_hash
 from release_publication_checks import expected_assets
 
 
@@ -43,7 +43,7 @@ def workflow_stage_statuses(repository, run_id):
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    return path_hash(path) if path.is_file() else None
 
 
 def required_checks(version):

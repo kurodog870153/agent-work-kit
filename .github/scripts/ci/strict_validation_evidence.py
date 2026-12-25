@@ -1,8 +1,8 @@
 """Validate Rust workspace results and installed Host evidence across both platforms."""
 
 import argparse
-import hashlib
 import json
+import math
 import sys
 import zipfile
 from pathlib import Path
@@ -10,15 +10,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 from host_simulation.simulation import required_scenario_names
-from package_validation_results import validate_native_core_record
+from cli_validation_steps import TARGETS
+from package_validation_results import PACKAGE_HOST_PHASES, platform_installer_phases, validate_native_core_record
+from rust_test_results import PHASES, SCHEMA_VERSION, complete_workspace_scope, test_identity_digest
 
 PLATFORMS = ("macos-arm64", "windows-x64-msvc")
 HOSTS = ("codex", "claude")
 
 
 def validate_package_results(directory, commit, run_id, attempt, platform):
-    for phase in (f"{action}-{host}" for action in ("package-build", "package-integrity", "downloader")
-                  for host in HOSTS):
+    phases = (*(f"{action}-{host}" for action in PACKAGE_HOST_PHASES for host in HOSTS),
+              *platform_installer_phases(platform))
+    other_platform = next(candidate for candidate in PLATFORMS if candidate != platform)
+    for phase in platform_installer_phases(other_platform):
+        if (Path(directory) / f"{phase}.json").exists():
+            raise ValueError(f"Unexpected platform installer evidence: {platform} {phase}")
+    for phase in phases:
         path = Path(directory) / f"{phase}.json"
         if not path.is_file():
             raise ValueError(f"Package evidence missing: {platform} {phase}")
@@ -39,58 +46,41 @@ def load_workspace_result(directory, commit, platform, run_id, attempt):
 
 
 def validate_workspace_result(result, commit, platform, run_id, attempt, label="Rust report"):
+    if not isinstance(result, dict):
+        raise ValueError(f"Rust workspace evidence is incomplete or failed: {label}")
     tests = result.get("tests")
-    phases = result.get("phases", {})
+    phases = result.get("phases")
     docs = result.get("doc_tests")
-    if (result.get("commit") != commit or result.get("platform") != platform or
+    if (type(result.get("schema_version")) is not int or result["schema_version"] != SCHEMA_VERSION or
+            result.get("commit") != commit or result.get("checkout_commit") != commit or
+            result.get("platform") != platform or result.get("target") != TARGETS.get(platform) or
             result.get("run_id") != run_id or result.get("run_attempt") != attempt or
             not result.get("test_ids_sha256") or result.get("status") != "passed" or
             not isinstance(tests, list) or not tests or result.get("test_count") != len(tests) or
-            not isinstance(docs, dict) or docs.get("passed", 0) < 1 or docs.get("failed") != 0 or
+            not isinstance(docs, dict) or type(docs.get("passed")) is not int or docs["passed"] < 1 or docs.get("failed") != 0 or
             docs.get("ignored") != 0 or
-            any(phases.get(phase, {}).get("status") != "passed" or
-                "--workspace" not in phases[phase].get("command", [])
-                for phase in ("test", "doc")) or
+            not isinstance(phases, dict) or set(phases) != set(PHASES) or
             any(not isinstance(test, dict) or not isinstance(test.get("id"), str) or not test["id"].strip() or
                 test.get("outcome") != "passed" for test in tests)):
         raise ValueError(f"Rust workspace evidence is incomplete or failed: {label}")
     if any(type(docs.get(key)) is not int or docs[key] < 0 for key in ("passed", "failed", "ignored")):
         raise ValueError("Rust workspace evidence is incomplete or failed: invalid doc counts")
     identifiers = [test["id"] for test in tests]
-    digest = hashlib.sha256("\n".join(sorted(identifiers)).encode()).hexdigest()
+    digest = test_identity_digest(identifiers)
     counts = {outcome: sum(test["outcome"] == outcome for test in tests) for outcome in ("passed", "failed", "skipped")}
     recorded_counts = result.get("test_counts", {})
     if (len(set(identifiers)) != len(identifiers) or result["test_ids_sha256"] != digest or
             type(result.get("test_count")) is not int or recorded_counts != counts or
             any(type(recorded_counts.get(key)) is not int for key in counts)):
         raise ValueError("Rust workspace evidence is incomplete or failed: identity/count/digest mismatch")
-    for phase in ("test", "doc"):
-        if not complete_workspace_scope(phases[phase].get("command", []), phase, result.get("target")):
+    for phase, record in phases.items():
+        if (not isinstance(record, dict) or record.get("phase") != phase or record.get("status") != "passed"
+                or type(record.get("exit_code")) is not int or record["exit_code"] != 0
+                or type(record.get("duration_seconds")) not in (int, float)
+                or not math.isfinite(record["duration_seconds"]) or record["duration_seconds"] < 0
+                or not complete_workspace_scope(record.get("command"), phase, result["target"])):
             raise ValueError("Rust workspace evidence is incomplete or failed: execution scope mismatch")
     return result
-
-
-def complete_workspace_scope(command, phase, target):
-    """Reject positional filters as well as named filters and partial packages."""
-    prefix = ["cargo", "nextest", "run"] if phase == "test" else ["cargo", "test"]
-    if not isinstance(command, list) or any(not isinstance(arg, str) for arg in command) or command[:len(prefix)] != prefix:
-        return False
-    required = {"--workspace", "--all-targets", "--all-features", "--ignore-default-filter"} if phase == "test" else {"--workspace", "--doc"}
-    switches = required | {"--locked"} | ({"--no-fail-fast"} if phase == "test" else set())
-    seen = set()
-    index = len(prefix)
-    while index < len(command):
-        value = command[index]
-        if value in switches:
-            seen.add(value)
-        elif value in ("--profile", "--target"):
-            index += 1
-            if index == len(command) or (value == "--profile" and (phase != "test" or command[index] != "ci")) or (value == "--target" and command[index] != target):
-                return False
-        else:
-            return False
-        index += 1
-    return required <= seen
 
 
 REQUIRED_EVIDENCE = ("work_commands", "skill_commands", "on_demand_sources", "discussion_versions",
@@ -167,6 +157,7 @@ def workspace_differences(left, right):
 
 def validate_evidence(rust_directories, host_directories, commit, run_id, cli_attempts, package_attempts, binary_directories, package_directories, package_result_directories):
     from cli_validation_steps import consume_binaries
+    from release_package_integrity import assert_binary_entries, path_hash, verify_open_zip
     results = {}
     for platform in PLATFORMS:
         rust = load_workspace_result(rust_directories[platform], commit, platform, run_id, cli_attempts[platform])
@@ -183,16 +174,15 @@ def validate_evidence(rust_directories, host_directories, commit, run_id, cli_at
         if rust.get("target") != producer["target"] or rust.get("checkout_commit") != commit:
             raise ValueError("Rust report and binary producer source mismatch")
         for host, record in installed.items():
-            from release_package_integrity import verify_binary_identity
             archive = Path(package_directories[platform]) / record["zip"]
             if archive.name != record["zip"] or archive.parent != Path(package_directories[platform]):
                 raise ValueError("invalid installed ZIP path")
-            verify_binary_identity(archive, producer)
             with zipfile.ZipFile(archive) as stream:
+                assert_binary_entries(verify_open_zip(stream), producer)
                 info = json.loads(stream.read("release-info.json"))
             if (info.get("commit") != commit or info.get("target") != producer["target"] or
                     info.get("host") != host or info.get("version") != record["version"] or
-                    hashlib.sha256(archive.read_bytes()).hexdigest() != record["zip_sha256"]):
+                    path_hash(archive) != record["zip_sha256"]):
                 raise ValueError("installed ZIP identity mismatch")
             if (record.get("producer_attempt") != cli_attempts[platform] or
                     record.get("binary_sha256") != producer["sha256"] or

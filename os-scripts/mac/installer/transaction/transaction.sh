@@ -15,13 +15,13 @@ installer_tx_final() {
     case "$1" in
         root) printf '%s\n' "$installer_install_dir" ;;
         host-work|host-tooling) printf '%s/%s\n' "$installer_host_skills_dir" "${1#host-}" ;;
-        state) printf '%s/install-state.json\n' "$installer_install_dir" ;;
+        state) printf '%s/%s\n' "$installer_install_dir" "$installer_state_file" ;;
         global) printf '%s\n' "$installer_global_target" ;;
     esac
 }
 
 installer_tx_external_file() {
-    [[ "$1" == global ]]
+    [[ "$1" == "$installer_external" ]]
 }
 
 # The staged tree contains only validated names. Include directories so that
@@ -82,7 +82,7 @@ installer_tx_remove() {
 installer_tx_begin() {
     local entry
     mkdir -- "$installer_tx" && mkdir -- "$installer_tx/staged" "$installer_tx/backup" "$installer_tx/fingerprints" || return 1
-    printf 'host-directory-v3\n' > "$installer_tx/format" || return 1
+    printf '%s\n' "$installer_tx_format" > "$installer_tx/format" || return 1
     : > "$installer_tx/created" || return 1
     for entry in "${installer_created_dirs[@]+"${installer_created_dirs[@]}"}"; do printf '%s\n' "$entry" >> "$installer_tx/created"; done
 }
@@ -90,7 +90,7 @@ installer_tx_begin() {
 # installer_tx_write_plan NAME...: records the components and whether each had a previous version.
 installer_tx_write_plan() {
     local name final had
-    : > "$installer_tx/plan.tmp" || return 1
+    : > "$installer_tx/$installer_tx_temporary" || return 1
     for name in "$@"; do
         final="$(installer_tx_final "$name")"
         if installer_tx_external_file "$name"; then
@@ -101,9 +101,9 @@ installer_tx_write_plan() {
         fi
         had=0
         [[ ! -e "$final" && ! -L "$final" ]] || had=1
-        printf '%s\t%s\t%s\n' "$name" "$had" "$final" >> "$installer_tx/plan.tmp" || return 1
+        printf '%s\t%s\t%s\n' "$name" "$had" "$final" >> "$installer_tx/$installer_tx_temporary" || return 1
     done
-    mv -- "$installer_tx/plan.tmp" "$installer_tx/plan"
+    mv -- "$installer_tx/$installer_tx_temporary" "$installer_tx/plan"
 }
 
 # External file participants may be on a different volume. Keep the prepared
@@ -147,23 +147,23 @@ installer_tx_apply_component() {
         if [[ -e "$final" || -L "$final" ]]; then
             installer_tx_copy_file "$final" "$backup" || return 1
         fi
-        installer_inject "apply-$name-moved" || return 1
+        installer_inject "${installer_phases[1]}-$name-moved" || return 1
         installer_tx_copy_file "$staged" "$final" || return 1
-        installer_inject "apply-$name"
+        installer_inject "${installer_phases[1]}-$name"
         return
     fi
     if [[ "$name" != state ]]; then
         installer_tx_tree_matches "$name" "$staged" || return 1
         if [[ -e "$final" || -L "$final" ]]; then installer_tx_move_directory "$final" "$backup" || return 1; fi
-        installer_inject "apply-$name-moved" || return 1
+        installer_inject "${installer_phases[1]}-$name-moved" || return 1
         installer_tx_move_directory "$staged" "$final" || return 1
-        installer_inject "apply-$name"
+        installer_inject "${installer_phases[1]}-$name"
         return
     fi
     [[ ! -e "$final" && ! -L "$final" && -f "$staged" && ! -L "$staged" ]] || return 1
-    installer_inject "apply-$name-moved" || return 1
+    installer_inject "${installer_phases[1]}-$name-moved" || return 1
     mv -- "$staged" "$final" || return 1
-    installer_inject "apply-$name"
+    installer_inject "${installer_phases[1]}-$name"
 }
 
 installer_tx_rollback_component() {
@@ -191,12 +191,12 @@ installer_tx_rollback_component() {
 
 # Reads and validates the recorded plan into installer_tx_names/had/finals. Returns 2 when no plan exists.
 installer_tx_load_plan() {
-    local name had final entry state_file global_target="" global_name=AGENTS.md seen="|" required
-    local -a required_names=(root host-work host-tooling)
+    local name had final entry state_file global_target="" global_name seen="|" required
+    local -a required_names=("${installer_participants[@]}")
     installer_tx_names=(); installer_tx_had=(); installer_tx_finals=()
     installer_owned_directory_safe "$installer_tx" && [[ -d "$installer_tx" ]] || return 1
     [[ -f "$installer_tx/format" && ! -L "$installer_tx/format" &&
-       "$(cat "$installer_tx/format")" == host-directory-v3 ]] || return 1
+       "$(cat "$installer_tx/format")" == "$installer_tx_format" ]] || return 1
     for entry in "$installer_tx"/* "$installer_tx"/.[!.]*; do
         [[ -e "$entry" || -L "$entry" ]] || continue
         case "${entry##*/}" in
@@ -207,10 +207,10 @@ installer_tx_load_plan() {
     done
     [[ -f "$installer_tx/plan" ]] || return 2
     state_file="$installer_tx/staged/state"
-    [[ -f "$state_file" ]] || state_file="$installer_install_dir/install-state.json"
+    [[ -f "$state_file" ]] || state_file="$installer_install_dir/$installer_state_file"
     installer_state_read "$state_file" || return 1
     installer_state_matches_target || return 1
-    [[ "$selected_host" != claude ]] || global_name=CLAUDE.md
+    global_name="${installer_global_files[$(installer_host_index "$selected_host")]}"
     [[ -z "$installer_state_global_dir" ]] || global_target="$installer_state_global_dir/$global_name"
     while IFS=$'\t' read -r name had final; do
         case "$name" in
@@ -233,7 +233,7 @@ installer_tx_load_plan() {
 }
 
 installer_tx_cleanup() {
-    installer_inject cleanup || return 1
+    installer_inject "${installer_phases[6]}" || return 1
     installer_tx_remove || { printf 'Warning: installation transaction awaits cleanup: %s\n' "$installer_tx" >&2; return 1; }
 }
 
@@ -288,8 +288,7 @@ installer_tx_finish() {
     (( status == 0 )) || { installer_fail "unsafe installation transaction; preserved for review: $installer_tx"; return 1; }
     # The plan loader has read the staged or already published State.
     if [[ -n "$installer_state_global_dir" ]]; then
-        local entry target name=AGENTS.md
-        [[ "$installer_state_host" != claude ]] || name=CLAUDE.md
+        local entry target name="${installer_global_files[$(installer_host_index "$installer_state_host")]}"
         target="$installer_state_global_dir/$name"
         installer_directory_path_safe "$installer_state_global_dir" &&
             [[ -f "$target" && ! -L "$target" ]] ||
@@ -302,7 +301,7 @@ installer_tx_finish() {
     installer_manifest_matches "$installer_install_dir" "${installer_state_files[@]}" ||
         { installer_fail 'committed resources differ from the transaction State'; return 1; }
     if [[ -e "$installer_tx/staged/state" ]]; then installer_tx_apply_component state || return 1; fi
-    installer_state_read "$installer_install_dir/install-state.json" || { installer_fail 'published install state is invalid'; return 1; }
+    installer_state_read "$installer_install_dir/$installer_state_file" || { installer_fail 'published install state is invalid'; return 1; }
     installer_state_matches_target || return 1
     installer_tx_cleanup
 }
@@ -311,6 +310,11 @@ installer_tx_finish() {
 installer_tx_recover() {
     local status
     [[ -e "$installer_tx" || -L "$installer_tx" ]] || return 0
-    if [[ -f "$installer_tx/committed" ]]; then installer_tx_finish; return; fi
-    installer_tx_rollback
+    local direction="$installer_rollback"
+    [[ ! -f "$installer_tx/$installer_tx_marker" ]] || direction="$installer_finish"
+    case "$direction" in
+        finish) installer_tx_finish ;;
+        rollback) installer_tx_rollback ;;
+        *) return 1 ;;
+    esac
 }

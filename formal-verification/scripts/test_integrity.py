@@ -16,15 +16,25 @@ import check
 
 
 @contextmanager
-def isolated():
+def isolated(*, dependencies=True):
     with tempfile.TemporaryDirectory(prefix="proof-integrity-") as directory:
-        root = Path(directory)
+        root = Path(directory) / "formal-verification"
+        root.mkdir()
+        for relative in ("os-scripts/common/installer", ".github/scripts/release/installer_contract.py"):
+            source = check.ROOT.parent / relative
+            target = root.parent / relative
+            if source.is_dir():
+                shutil.copytree(source, target)
+            else:
+                target.parent.mkdir(parents=True)
+                shutil.copy2(source, target)
         for name in ("AgentWorkKit", "scripts"):
             shutil.copytree(check.ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
         for name in ("AgentWorkKit.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json"):
             shutil.copy2(check.ROOT / name, root / name)
-        (root / ".lake").mkdir()
-        (root / ".lake/packages").symlink_to(check.ROOT / ".lake/packages", target_is_directory=True)
+        if dependencies:
+            (root / ".lake").mkdir()
+            (root / ".lake/packages").symlink_to(check.ROOT / ".lake/packages", target_is_directory=True)
         yield root
 
 
@@ -43,8 +53,31 @@ class IntegrityTests(unittest.TestCase):
     def append(self, text):
         def mutate(root):
             path = root / "AgentWorkKit/Work/Records.lean"
-            path.write_text(path.read_text() + "\n" + text + "\n")
+            path.write_text(path.read_text(encoding="utf-8") + "\n" + text + "\n")
         return mutate
+
+    def test_installer_projection_rejects_changed_inputs_and_output(self):
+        with isolated(dependencies=False) as root:
+            source = root.parent / "os-scripts/common/installer"
+            projection = root / "AgentWorkKit/Installer/Contract.lean"
+            for path, before, after in (
+                    (source / "options.tsv", "-h\t--help", "-h\t--host"),
+                    (source / "state.tsv", "256", "257"),
+                    (source / "transaction.tsv", "phase\tcommit\t-\t4\n", ""),
+                    (projection, '"--help"', '"--other"')):
+                with self.subTest(path=path):
+                    data = path.read_bytes()
+                    changed = data.replace(before.encode(), after.encode(), 1)
+                    self.assertNotEqual(changed, data)
+                    path.write_bytes(changed)
+                    result = command(root, sys.executable, "-B", "scripts/check.py")
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("installer contract", result.stdout.lower())
+                    path.write_bytes(data)
+            (source / "identity.tsv").unlink()
+            result = command(root, sys.executable, "-B", "scripts/check.py")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Missing or unsafe installer contract", result.stdout)
 
     def test_wrong_proof(self):
         self.rejected(self.append("theorem broken : False := by exact True.intro"), "Type mismatch")
@@ -70,13 +103,13 @@ class IntegrityTests(unittest.TestCase):
     def test_deleted_import(self):
         def mutate(root):
             path = root / "AgentWorkKit.lean"
-            path.write_text(path.read_text().replace("public import AgentWorkKit.Release.Witnesses\n", ""))
+            path.write_text(path.read_text(encoding="utf-8").replace("public import AgentWorkKit.Release.Witnesses\n", ""))
         self.rejected(mutate, "module not imported: AgentWorkKit.Release.Witnesses")
 
     def test_deleted_referenced_property(self):
         def mutate(root):
             path = root / "AgentWorkKit/Work/Records.lean"
-            path.write_text(path.read_text().replace("theorem append_preserves_read", "theorem renamed_property", 1))
+            path.write_text(path.read_text(encoding="utf-8").replace("theorem append_preserves_read", "theorem renamed_property", 1))
         self.rejected(mutate, "Unknown identifier")
 
     def test_empty_property_module(self):
@@ -88,7 +121,7 @@ class IntegrityTests(unittest.TestCase):
     def test_kernel_option_configuration(self):
         def mutate(root):
             path = root / "lakefile.toml"
-            path.write_text(path.read_text().replace("autoImplicit = false", 'autoImplicit = false\n"debug.skipKernelTC" = true'))
+            path.write_text(path.read_text(encoding="utf-8").replace("autoImplicit = false", 'autoImplicit = false\n"debug.skipKernelTC" = true'))
         self.rejected(mutate, "unreviewed Lean options")
 
     def test_compiled_axiom_layer(self):
@@ -118,9 +151,9 @@ class IntegrityTests(unittest.TestCase):
     def replace_source(self, relative, before, after):
         def mutate(root):
             path = root / relative
-            source = path.read_text()
+            source = path.read_text(encoding="utf-8")
             self.assertEqual(source.count(before), 1, "mutation must reach its intended rule")
-            path.write_text(source.replace(before, after, 1))
+            path.write_text(source.replace(before, after, 1), encoding="utf-8")
         return mutate
 
     def test_required_instruction_cannot_be_weakened(self):

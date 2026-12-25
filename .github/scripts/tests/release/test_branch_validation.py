@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -95,18 +96,32 @@ class BranchValidationTests(unittest.TestCase):
         self.assertEqual({}, data["permissions"])
         job = data["jobs"]["validate-release-credentials"]
         self.assertNotIn("permissions", job)
-        check, render = job["steps"]
-        self.assertEqual({"CREDENTIALS_RESULT": "${{ steps.credentials.outcome }}",
-                          "WORKFLOW_SHA": "${{ github.workflow_sha }}"}, render["env"])
-        self.assertEqual("always()", render["if"])
-        self.assertTrue(render["continue-on-error"])
+        check, prepare, setup, render = job["steps"]
+        self.assertEqual({"WORKFLOW_SHA": "${{ github.workflow_sha }}"}, prepare["env"])
+        self.assertEqual("always()", prepare["if"])
+        for step in (setup, render):
+            self.assertEqual("always() && steps.summary-source.outcome == 'success'", step["if"])
+            self.assertTrue(step["continue-on-error"])
         self.assertIn("secrets.RELEASE_ADMIN_READ_TOKEN", check["env"]["RELEASE_ADMIN_TOKEN"])
-        self.assertIn('git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"', render["run"])
-        self.assertIn('git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$WORKFLOW_SHA"', render["run"])
-        self.assertIn("python3 -B -m workflow_summary credentials", render["run"])
-        self.assertNotIn("pull_request.head", render["run"])
-        self.assertNotIn("RELEASE_ADMIN", render["run"])
-        self.assertTrue(all("uses" not in step for step in job["steps"]))
+        self.assertIn('git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"', prepare["run"])
+        self.assertIn('git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$WORKFLOW_SHA"', prepare["run"])
+        self.assertIn('[[ "$head" = "$WORKFLOW_SHA" ]]', prepare["run"])
+        self.assertIn('cp -- .python-version "$temp/.python-version"', prepare["run"])
+        self.assertEqual(setup["uses"], "actions/setup-python@v7")
+        self.assertEqual(setup["with"], {
+            "python-version-file": "${{ steps.summary-source.outputs.directory }}/.python-version"
+        })
+        self.assertEqual(render["env"], {
+            "CREDENTIALS_RESULT": "${{ steps.credentials.outcome }}",
+            "SUMMARY_DIRECTORY": "${{ steps.summary-source.outputs.directory }}",
+            "SUMMARY_PYTHON": "${{ steps.summary-python.outputs.python-path }}",
+        })
+        self.assertIn('"$SUMMARY_PYTHON" -B -m workflow_summary credentials', render["run"])
+        for step in (prepare, render):
+            self.assertIn("env -i PATH=/usr/bin:/bin", step["run"])
+            self.assertNotIn("pull_request.head", step["run"])
+            self.assertNotIn("RELEASE_ADMIN", step["run"])
+            self.assertNotIn("uses", step)
 
     def test_entrypoints_call_exactly_one_shared_validation_layer(self):
         for source, filename in ((self.branch, "validation.yml"), (self.pr, "release-candidate-validation.yml"),
@@ -144,17 +159,26 @@ class BranchValidationTests(unittest.TestCase):
             "Check out selected ref",
             "Set up Ruby for workflow YAML checks",
             "Check workflow YAML syntax",
+            "Set up validation Python",
+            "Record preflight Python runtime",
             "Check approved workflow actions",
             "Set up validation Python dependencies",
             "Test platform-independent scripts",
             "Set up pinned Lean toolchain",
             "Verify Lean proofs and integrity",
         ])
-        for step in (steps[2], steps[3], steps[5], steps[6], steps[7]):
+        for step in (steps[2], *steps[4:]):
             self.assertEqual(step["shell"], "bash")
             self.assertNotIn("if", step)
             self.assertNotIn("continue-on-error", step)
-        self.assertEqual(steps[5]["run"].splitlines(), [
+        self.assertEqual(steps[3]["uses"], "actions/setup-python@v7")
+        self.assertEqual(steps[3]["with"], {"python-version-file": ".python-version"})
+        self.assertEqual(steps[4]["id"], "python-runtime")
+        self.assertIn("platform.python_version()", steps[4]["run"])
+        self.assertEqual(self.base["jobs"]["preflight"]["outputs"]["python-runtime"],
+                         "${{ steps.python-runtime.outputs.evidence }}")
+        self.assertIn("pip install PyYAML==6.0.3", steps[6]["run"])
+        self.assertEqual(steps[7]["run"].splitlines(), [
             f"python3 -B -m unittest discover -s .github/scripts/tests/{suite} -p 'test_*.py'"
             for suite in ("ci", "release", "version-guard")
         ])
@@ -208,18 +232,42 @@ class BranchValidationTests(unittest.TestCase):
         checker = load("check")
         with patch.dict("sys.modules", {"check": checker}):
             entry = load("ci")
+        # Model a fresh checkout with no generated Lake state.
+        checkout = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        formal_root = checkout / "formal-verification"
+        shutil.copytree(ROOT / "os-scripts/common/installer", checkout / "os-scripts/common/installer")
+        shutil.copytree(checker.ROOT / "AgentWorkKit", formal_root / "AgentWorkKit")
+        for name in ("AgentWorkKit.lean", "lakefile.toml"):
+            shutil.copyfile(checker.ROOT / name, formal_root / name)
+        self.enterContext(patch.object(checker, "ROOT", formal_root))
         calls = []
+        with (formal_root / "lakefile.toml").open("rb") as stream:
+            config = tomllib.load(stream)
+        versions = {package["name"]: package["rev"] for package in config["require"]}
+        tag_commits = {"mathlib": "a" * 40, "cslib": "b" * 40}
+        head_commits = tag_commits.copy()
 
         def execute(args, **kwargs):
-            self.assertEqual(kwargs["cwd"], ROOT / "formal-verification")
+            self.assertEqual(kwargs["cwd"], formal_root)
             self.assertTrue(kwargs["check"])
             calls.append(tuple(args))
             if args == ["lake", "update"]:
                 self.assertEqual(kwargs["env"]["MATHLIB_NO_CACHE_ON_UPDATE"], "1")
+            if args[0] == "git":
+                package = Path(args[2]).name
+                self.assertEqual(args[3:], ["rev-parse", "HEAD", f"refs/tags/{versions[package]}^0"])
+                return subprocess.CompletedProcess(
+                    args, 0, stdout=f"{head_commits[package]}\n{tag_commits[package]}\n")
 
         with patch.object(checker.subprocess, "run", side_effect=execute):
             entry.main()
         expected = list(calls)
+        calls.clear()
+        with patch.dict(head_commits, {"cslib": "0" * 40}):
+            with patch.object(checker.subprocess, "run", side_effect=execute):
+                with self.assertRaisesRegex(SystemExit, "cslib: expected"):
+                    entry.main()
+        self.assertEqual(calls[-1][3:], ("rev-parse", "HEAD", f"refs/tags/{versions['cslib']}^0"))
         self.assertEqual(expected[0], ("lake", "update"))
         cache = next(command for command in expected if command[:3] == ("lake", "exe", "cache"))
         self.assertEqual(cache[3:6], ("get", "--repo=leanprover-community/mathlib4", "--cache-from=master"))
@@ -233,9 +281,10 @@ class BranchValidationTests(unittest.TestCase):
                 calls.clear()
 
                 def fail(args, **kwargs):
-                    execute(args, **kwargs)
+                    result = execute(args, **kwargs)
                     if len(calls) == index + 1:
                         raise subprocess.CalledProcessError(17, args)
+                    return result
 
                 with patch.object(checker.subprocess, "run", side_effect=fail):
                     with self.assertRaises(subprocess.CalledProcessError) as caught:

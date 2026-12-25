@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -14,9 +15,11 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-from release_package_integrity import MANIFEST, hash_files, tree_files, verify_binary_identity, verify_zip, write_manifest
+from installer_contract import SOURCE, load_contract, read_table, validate_identity
+from release_package_integrity import MANIFEST, hash_files, manifest_bytes, path_hash, tree_files, verify_binary_identity, verify_zip
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 from cli_validation_steps import consume_binaries
+from operation_timing import operation
 from package_validation_results import record_phase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "version-guard"))
@@ -30,6 +33,7 @@ PLATFORMS = {
         "binaries": ("bin/work", "bin/skill"),
         "installer": "os-scripts/mac/install-agent-work-kit-from-package.command",
         "modules": (
+            "os-scripts/mac/installer/contract.sh",
             "os-scripts/mac/installer/cli/parse-options.sh",
             "os-scripts/mac/installer/install/install-core.sh",
             "os-scripts/mac/installer/install/resources.sh",
@@ -46,6 +50,7 @@ PLATFORMS = {
         "binaries": ("bin/work.exe", "bin/skill.exe"),
         "installer": "os-scripts/windows/install-agent-work-kit-from-package.bat",
         "modules": (
+            "os-scripts/windows/installer/contract.ps1",
             "os-scripts/windows/installer/cli/parse-options.ps1",
             "os-scripts/windows/installer/install/install-core.ps1",
             "os-scripts/windows/installer/install/resources.ps1",
@@ -58,7 +63,17 @@ PLATFORMS = {
         ),
     },
 }
-HOSTS = ("codex", "claude")
+
+
+def release_hosts(repository):
+    rows = read_table(repository / SOURCE, "identity")
+    validate_identity(rows)
+    return tuple(row[0] for row in rows)
+
+
+HOSTS = release_hosts(Path(__file__).resolve().parents[3])
+ZIP_COMPRESSION_LEVEL = 6
+NATIVE_LOCK = "bin/work-install-lock"
 DOWNLOADERS = {
     "macos-arm64": "os-scripts/mac/install-agent-work-kit-from-github-release.command",
     "windows-x64-msvc": "os-scripts/windows/install-agent-work-kit-from-github-release.bat",
@@ -104,7 +119,7 @@ def copy_asset(repository, stage, source, destination):
 
 
 def build_packages(repository, output, platform, work_binary, skill_binary, commit, tested_environment,
-                   identity, *, evidence=None):
+                   identity, *, evidence=None, lock_helper=None, lock_digest=None):
     config = PLATFORMS[platform]
     if (identity.get("commit") != commit or identity.get("platform") != platform or
             identity.get("target") != config["target"]):
@@ -115,10 +130,16 @@ def build_packages(repository, output, platform, work_binary, skill_binary, comm
         raise ValueError("tested environment is missing a required field")
     if tested_environment["runner_label"] != config["runner_label"]:
         raise ValueError("runner label does not match package platform")
+    if platform == "macos-arm64" and (
+            lock_helper is None or not lock_digest or lock_helper.is_symlink()
+            or not lock_helper.is_file() or not os.access(lock_helper, os.X_OK)):
+        raise ValueError("package requires the tested native lock executable and digest")
     version = checked_version(repository)
     workspace_version = checked_workspace_version(repository)
     tag = f"v{version}"
-    targets = {host: output / f"agent-work-kit-{tag}-{host}-{platform}.zip" for host in HOSTS}
+    raw = {}
+    contract = load_contract(repository, raw=raw)
+    targets = {host: output / f"agent-work-kit-{tag}-{host}-{platform}.zip" for host, *_ in contract["identity"]}
     for target in targets.values():
         if target.exists():
             raise ValueError(f"release ZIP already exists: {target}")
@@ -128,7 +149,10 @@ def build_packages(repository, output, platform, work_binary, skill_binary, comm
         return record_phase(evidence, name) if evidence is not None else nullcontext({})
 
     with tempfile.TemporaryDirectory(prefix=".agent-work-kit-release-", dir=output) as temporary:
-        stage = Path(temporary)
+        scratch = Path(temporary)
+        stage = scratch / "stage"
+        staged_targets = {host: scratch / target.name for host, target in targets.items()}
+        shared_zip, copied_zip = staged_targets.values()
         info = {
             "version": version,
             "rust_workspace_version": workspace_version,
@@ -138,25 +162,40 @@ def build_packages(repository, output, platform, work_binary, skill_binary, comm
             "license": "MIT",
             "tested_environment": tested_environment,
         }
-        for index, (host, target) in enumerate(targets.items()):
+        for host, target in staged_targets.items():
             with phase(f"package-build-{host}") as result:
                 result["exit_code"] = 1
-                if index == 0:
-                    stage_inputs(repository, stage, platform, config, (work_binary, skill_binary))
-                    shared_hashes = hash_files(tree_files(stage))
-                    for name, asset in zip(("work", "skill"), config["binaries"]):
-                        if shared_hashes.get(asset) != identity["sha256"].get(name):
-                            raise ValueError(f"package binary digest mismatch: {name}")
-                write_host_zip(stage, target, config, {"host": host, **info}, shared_hashes)
+                if target == shared_zip:
+                    with operation(platform, "shared", "stage"):
+                        stage_inputs(repository, stage, platform, config, (work_binary, skill_binary), lock_helper, raw)
+                    with operation(platform, "shared", "enumerate-tree"):
+                        shared_files = tree_files(stage)
+                    with operation(platform, "shared", "hash-tree"):
+                        shared_hashes = hash_files(shared_files)
+                    with operation(platform, "shared", "validate-staged-identity"):
+                        for name, asset in zip(("work", "skill"), config["binaries"]):
+                            if shared_hashes.get(asset) != identity["sha256"].get(name):
+                                raise ValueError(f"package binary digest mismatch: {name}")
+                        if platform == "macos-arm64" and shared_hashes[NATIVE_LOCK] != lock_digest:
+                            raise ValueError("tested native lock digest mismatch")
+                    with operation(platform, "shared", "compress-zip"):
+                        write_shared_zip(shared_zip, config, shared_files)
+                    with operation(platform, "shared", "copy-zip"):
+                        shutil.copyfile(shared_zip, copied_zip)
+                with operation(platform, host, "append-host-metadata-and-manifest"):
+                    append_host_entries(target, config, {"host": host, **info}, shared_hashes)
                 result["exit_code"] = 0
             with phase(f"package-integrity-{host}") as result:
                 result["exit_code"] = 1
-                verify_binary_identity(target, identity)
+                with operation(platform, host, "verify-zip-integrity-and-identity"):
+                    verify_binary_identity(target, identity, shared_hashes)
                 result["exit_code"] = 0
+        for host, target in targets.items():
+            staged_targets[host].rename(target)
     return list(targets.values())
 
 
-def stage_inputs(repository, stage, platform, config, binaries):
+def stage_inputs(repository, stage, platform, config, binaries, lock_helper, raw):
     for path in tracked_skill_files(repository):
         copy_asset(repository, stage, path, path)
     for path in ("instructions/global-instructions.md", "LICENSE"):
@@ -167,42 +206,50 @@ def stage_inputs(repository, stage, platform, config, binaries):
     for path in config["modules"]:
         module_path = Path(path).relative_to(f"os-scripts/{platform_dir}/installer")
         copy_asset(repository, stage, Path(path), Path("installer") / module_path)
-    copy_asset(repository, stage, Path("os-scripts/common/installer/options.tsv"), Path("installer/cli/options.tsv"))
+    target = stage / "installer/common"
+    target.mkdir()
+    for name, data in raw.items():
+        (target / name).write_bytes(data)
     if platform == "macos-arm64":
-        lock_helper = stage / "bin/work-install-lock"
-        lock_helper.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", str(lock_helper),
-             str(repository / "os-scripts/mac/installer/lock/native-lock.c")],
-            check=True,
-        )
+        copy_asset(repository, stage, lock_helper.absolute(), Path(NATIVE_LOCK))
     for source, destination in zip(binaries, config["binaries"]):
         copy_asset(repository, stage, source, Path(destination))
 
 
-def write_host_zip(stage, target, config, info, shared_hashes):
-    metadata = stage / "release-info.json"
+def write_zip_entry(archive, config, name, data):
+    entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3
+    executable = name in (*config["binaries"], NATIVE_LOCK) or name.endswith((".command", ".sh"))
+    entry.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
+    archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=ZIP_COMPRESSION_LEVEL)
+
+
+def write_shared_zip(target, config, files):
+    with zipfile.ZipFile(target, "x") as archive:
+        for name, path in sorted(files.items()):
+            write_zip_entry(archive, config, name, path.read_bytes())
+
+
+def append_host_entries(target, config, info, shared_hashes):
+    metadata = "release-info.json"
     metadata_bytes = (json.dumps(info, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    metadata.write_bytes(metadata_bytes)
-    write_manifest(stage, {**shared_hashes, metadata.name: hashlib.sha256(metadata_bytes).hexdigest()})
-    with zipfile.ZipFile(target, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for path in sorted(stage.rglob("*")):
-            if not path.is_file():
-                continue
-            relative = path.relative_to(stage).as_posix()
-            zip_info = zipfile.ZipInfo(relative, date_time=(1980, 1, 1, 0, 0, 0))
-            zip_info.create_system = 3
-            executable = relative in (*config["binaries"], "bin/work-install-lock") or relative.endswith((".command", ".sh"))
-            zip_info.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
-            zip_info.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(zip_info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-    (stage / MANIFEST).unlink()
-    metadata.unlink()
+    manifest = manifest_bytes({**shared_hashes, metadata: hashlib.sha256(metadata_bytes).hexdigest()})
+    with zipfile.ZipFile(target, "a") as archive:
+        write_zip_entry(archive, config, metadata, metadata_bytes)
+        write_zip_entry(archive, config, MANIFEST, manifest)
+
+
+def downloader_projection(contract):
+    return {
+        b"__INSTALLER_OPTIONS__": " ".join(":".join(row[1:]) for row in contract["options"]).encode("ascii"),
+        b"__INSTALLER_HOSTS__": " ".join(row[0] for row in contract["identity"]).encode("ascii"),
+    }
 
 
 def build_downloaders(repository, output):
     version = checked_version(repository)
     tag = f"v{version}"
+    projection = downloader_projection(load_contract(repository))
     sources = []
     for platform, relative in DOWNLOADERS.items():
         source = repository / relative
@@ -219,6 +266,10 @@ def build_downloaders(repository, output):
         destination = output / source.name
         if destination.exists():
             raise ValueError(f"Release downloader already exists: {destination}")
+        for token, value in projection.items():
+            if data.count(token) != 1 or not re.fullmatch(rb"[a-zA-Z0-9_ :\-]+", value):
+                raise ValueError(f"Invalid downloader contract marker or value: {relative}")
+            data = data.replace(token, value)
         sources.append((destination, data.replace(DOWNLOADER_TAG_PLACEHOLDER, tag.encode("ascii"))))
     output.mkdir(parents=True, exist_ok=True)
     for destination, data in sources:
@@ -229,7 +280,7 @@ def build_downloaders(repository, output):
 def write_outer_checksums(repository, output):
     version = checked_version(repository)
     names = [f"agent-work-kit-v{version}-{host}-{platform}.zip"
-             for platform in sorted(PLATFORMS) for host in HOSTS]
+             for platform in sorted(PLATFORMS) for host in release_hosts(repository)]
     names += [Path(DOWNLOADERS[platform]).name for platform in sorted(DOWNLOADERS)]
     target = output / "SHA256SUMS.txt"
     if target.exists():
@@ -241,7 +292,7 @@ def write_outer_checksums(repository, output):
             verify_zip(path)
         elif not path.is_file():
             raise ValueError(f"Release downloader is missing: {path}")
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = path_hash(path)
         lines.append(f"{digest}  {name}\n")
     target.write_bytes("".join(lines).encode("ascii"))
     return target
@@ -258,6 +309,8 @@ def main():
     parser.add_argument("--skill-binary", type=Path)
     parser.add_argument("--commit")
     parser.add_argument("--binary-identity", type=Path)
+    parser.add_argument("--lock-helper", type=Path)
+    parser.add_argument("--lock-digest")
     parser.add_argument("--runner-os")
     parser.add_argument("--runner-label")
     parser.add_argument("--runner-arch")
@@ -286,7 +339,8 @@ def main():
                 "os_build": args.os_build,
             }
             result = build_packages(args.repository, args.output, args.platform, args.work_binary, args.skill_binary,
-                                    args.commit, tested_environment, identity, evidence=args.evidence)
+                                    args.commit, tested_environment, identity, evidence=args.evidence,
+                                    lock_helper=args.lock_helper, lock_digest=args.lock_digest)
         elif args.action == "downloaders":
             result = build_downloaders(args.repository, args.output)
         else:

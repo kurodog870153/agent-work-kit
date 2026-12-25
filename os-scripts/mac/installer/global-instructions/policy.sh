@@ -8,14 +8,25 @@ installer_global_plan() {
     installer_global_action=skip
     installer_global_source_sha=''
     installer_global_target_sha=''
-    [[ "$enabled" == 1 ]] || return 0
-    [[ "$desired" =~ ^[0-9a-f]{64}$ ]] || return 1
-    installer_global_source_sha="$desired"
-    if [[ ! -e "$target" && ! -L "$target" ]]; then installer_global_action=install; return 0; fi
-    [[ -f "$target" && ! -L "$target" ]] || return 1
-    installer_global_target_sha="$(installer_sha256 "$target")" || return 1
-    if [[ "$installer_global_source_sha" == "$installer_global_target_sha" ]]; then installer_global_action=unchanged; return 0; fi
-    if [[ -n "$previous" && "$installer_global_target_sha" == "$previous" ]]; then installer_global_action=replace; return 0; fi
-    [[ "$non_interactive" != 1 ]] || return 0
-    installer_global_action=confirm
+    local target_class=not-inspected row interactive=$((1-non_interactive))
+    if [[ "$enabled" == 1 ]]; then
+        [[ "$desired" =~ ^[0-9a-f]{64}$ ]] || return 1
+        installer_global_source_sha="$desired"
+        if [[ ! -e "$target" && ! -L "$target" ]]; then target_class=absent
+        elif [[ ! -f "$target" || -L "$target" ]]; then target_class=unsafe
+        else
+            installer_global_target_sha="$(installer_sha256 "$target")" || return 1
+            if [[ "$desired" == "$installer_global_target_sha" ]]; then target_class=identical
+            elif [[ -n "$previous" && "$installer_global_target_sha" == "$previous" ]]; then target_class=owned-different
+            else target_class=unknown-different; fi
+        fi
+    fi
+    for row in "${installer_policy[@]}"; do
+        if [[ "${row%:*}" == "$enabled:$interactive:$target_class" ]]; then
+            installer_global_action="${row##*:}"
+            [[ "$installer_global_action" != reject ]]
+            return
+        fi
+    done
+    return 1
 }

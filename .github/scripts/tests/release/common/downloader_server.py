@@ -54,12 +54,28 @@ class ReleaseHandler(http.server.SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
+    def log_request(self, code="-", size="-"):
+        self.server.request_log.append((self.command, self.path, code))
 
-def start_server(root, archive_name, add_cleanup):
+    def send_head(self):
+        if self.server.assets is not None and (self.command != "GET" or self.path not in self.server.assets):
+            self.send_error(404)
+            return None
+        return super().send_head()
+
+    def translate_path(self, path):
+        if self.server.assets is not None:
+            return str(self.server.assets[path])
+        return super().translate_path(path)
+
+
+def start_server(root, archive_name, add_cleanup, *, assets=None):
     handler = lambda *args, **kwargs: ReleaseHandler(*args, directory=str(root), **kwargs)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.archive_name = archive_name
     server.requests = 0
+    server.request_log = []
+    server.assets = assets
     server.redirects = {}
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

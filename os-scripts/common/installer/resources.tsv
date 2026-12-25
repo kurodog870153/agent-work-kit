@@ -1,0 +1,9 @@
+component	source_kind	source_path	scope	relative_path	manifest_kind	participant
+work	skill_tree	skills/work	install	skills/work	tree	root
+tooling	skill_tree	skills/tooling	install	skills/tooling	tree	root
+shared	skill_tree	skills/shared	install	skills/shared	tree	root
+work-cli	binary	bin/work	install	bin/work	file	root
+skill-cli	binary	bin/skill	install	bin/skill	file	root
+host-work	entry_template	skills/work/SKILL.md	host	host-skills/work/SKILL.md	file	host-work
+host-tooling	entry_template	skills/tooling/SKILL.md	host	host-skills/tooling/SKILL.md	file	host-tooling
+global	global_template	instructions/global-instructions.md	global	global	file	global

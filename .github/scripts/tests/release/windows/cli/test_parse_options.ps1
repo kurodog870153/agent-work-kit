@@ -1,9 +1,51 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../../../../..')).Path
+. (Join-Path $repoRoot 'os-scripts/windows/installer/contract.ps1')
+Import-InstallerContract (Join-Path $repoRoot 'os-scripts/common/installer')
 . (Join-Path $repoRoot 'os-scripts/windows/installer/cli/parse-options.ps1')
 
 function Assert-True([bool] $Condition, [string] $Message) {
     if (-not $Condition) { throw "[FAIL] $Message" }
+}
+
+function Assert-InvalidContract([string] $Directory, [string] $Case) {
+    try { Import-InstallerContract $Directory }
+    catch { return }
+    throw "[FAIL] accepted $Case"
+}
+
+$scratch = Join-Path $repoRoot ('.installer-test-contract.' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $scratch | Out-Null
+try {
+    foreach ($table in 'options','identity','resources','state','transaction','global-policy') {
+        $name = "$table.tsv"
+        Copy-Item -LiteralPath (Join-Path $repoRoot "os-scripts/common/installer/$name") -Destination $scratch
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $scratch) {
+        $path = $file.FullName
+        $original = [IO.File]::ReadAllBytes($path)
+        $text = [Text.Encoding]::ASCII.GetString($original)
+        [IO.File]::Delete($path)
+        Assert-InvalidContract $scratch "missing $path"
+        $last = $text.TrimEnd("`n").Split("`n")[-1]
+        [IO.File]::WriteAllBytes($path, [Text.Encoding]::ASCII.GetBytes($text + $last + "`n"))
+        Assert-InvalidContract $scratch "duplicate $path"
+        [IO.File]::WriteAllBytes($path, $original)
+    }
+    $path = Join-Path $scratch 'options.tsv'
+    $original = [IO.File]::ReadAllBytes($path)
+    $text = [Text.Encoding]::ASCII.GetString($original)
+    $mutation = 0
+    foreach ($invalid in @($text.Replace("`n", "`r`n"), $text.TrimEnd("`n"), $text.Replace("-h`t--help", "-h`t--host"),
+                           $text.Replace("1`thost", "0`thost"), $text.Replace("`t", "`t`t"), ($text + [char]0))) {
+        [IO.File]::WriteAllBytes($path, [Text.Encoding]::ASCII.GetBytes($invalid))
+        $mutation++
+        Assert-InvalidContract $scratch "malformed options $mutation"
+    }
+    [IO.File]::WriteAllBytes($path, [byte[]](@(239, 187, 191) + $original))
+    Assert-InvalidContract $scratch 'BOM'
+} finally {
+    if ((Resolve-Path -LiteralPath $scratch).Path -eq $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
 }
 
 function Assert-Invalid([string] $Expected, [string[]] $Tokens) {
@@ -22,7 +64,7 @@ function Assert-Invalid([string] $Expected, [string[]] $Tokens) {
     throw "[FAIL] accepted invalid arguments: $($Tokens -join ' '); expected exit 2; actual exit 0"
 }
 
-Assert-True (@(Get-InstallerCliCatalog | Where-Object { $_.kind -ceq 'skill' }).Count -eq 0) 'option-only catalog'
+Assert-True ($script:InstallerContract.Options.Count -eq 10 -and $script:InstallerContract.Options['-h'].canonical -ceq '--help') 'option catalog'
 
 Assert-True ((Parse-InstallerCli -Tokens @('--help')).Action -eq 'help') 'help action'
 Assert-True ((Parse-InstallerCli -Tokens @('-h')).Action -eq 'help') 'short help action'

@@ -1,7 +1,6 @@
 """Fail closed on tag, version, repository and published asset mismatches."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -9,8 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from release_package import DOWNLOADERS, HOSTS, PLATFORMS
 from release_content import resolve
+from release_package import DOWNLOADERS, HOSTS, PLATFORMS
+from release_package_integrity import path_hash
 
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -65,7 +65,7 @@ def check_assets(repository, tag, directory, *, published, expected_title=None, 
         raise ValueError("release asset names or count differ from the expected seven")
     for asset in assets:
         path = directory / asset["name"]
-        digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = "sha256:" + path_hash(path)
         if asset.get("digest") and asset["digest"] != digest:
             raise ValueError(f"GitHub asset digest mismatch: {asset['name']}")
         if asset["size"] != path.stat().st_size:
@@ -197,8 +197,8 @@ def prepare_content(root, repository, tag, expected_sha, title_file, notes_file,
     notes_file.write_text(body, encoding="utf-8")
     manifest = {"tag": tag, "sha": expected_sha, "baseline_tag": baseline_tag,
                 "baseline_label": baseline_label, "sources": sources, "commits": len(commits),
-                "title_sha256": hashlib.sha256(title_file.read_bytes()).hexdigest(),
-                "notes_sha256": hashlib.sha256(notes_file.read_bytes()).hexdigest()}
+                "title_sha256": path_hash(title_file),
+                "notes_sha256": path_hash(notes_file)}
     manifest_file.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return manifest
 
@@ -208,7 +208,7 @@ def verify_content(root, repository, tag, expected_sha, title_file, notes_file, 
     if manifest["tag"] != tag or manifest["sha"] != expected_sha or checked_git(root, "rev-parse", "HEAD") != expected_sha:
         raise ValueError("release content source identity drifted")
     for key, path in (("title_sha256", title_file), ("notes_sha256", notes_file)):
-        if hashlib.sha256(path.read_bytes()).hexdigest() != manifest[key]:
+        if path_hash(path) != manifest[key]:
             raise ValueError(f"release content changed: {path}")
     pages = api(f"repos/{repository}/releases?per_page=100", "--paginate", "--slurp")
     published = [item for page in pages for item in page if not item["draft"] and not item["prerelease"]]

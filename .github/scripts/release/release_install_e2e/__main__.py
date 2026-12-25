@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--platform", required=True, choices=("macos-arm64", "windows-x64-msvc"))
     parser.add_argument("--installed-host-evidence", required=True, type=Path,
                         help="save the Host simulation evidence produced against the installed CLIs")
+    parser.add_argument("--package-evidence", type=Path)
     args = parser.parse_args()
     if args.platform == "windows-x64-msvc" and sys.platform != "win32":
         parser.error("Windows ZIP requires a Windows runner")

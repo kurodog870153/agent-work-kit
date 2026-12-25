@@ -2,6 +2,7 @@ import json
 import math
 import re
 from pathlib import Path
+from platform import python_version
 
 from .models.context import Context, WorkflowKind
 
@@ -71,4 +72,5 @@ def read_context(kind, environ):
         environ.get("CREDENTIALS_RESULT") if credentials else None, started,
         head.get("ref") if isinstance(head, dict) and isinstance(head.get("ref"), str) else None,
         base.get("ref") if isinstance(base, dict) and isinstance(base.get("ref"), str) else None,
+        python_version=python_version(),
     )
