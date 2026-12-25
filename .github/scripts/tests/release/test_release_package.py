@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import stat
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "release"))
+from installer_contract import contract_hashes, verify_contract_entries
 from release_package import DOWNLOADERS, PLATFORMS, build_downloaders, build_packages, checked_version, checked_workspace_version, tracked_skill_files, write_outer_checksums
 from release_package_integrity import verify_binary_identity, verify_tree, verify_zip
 
@@ -28,8 +30,9 @@ class ReleasePackageTests(unittest.TestCase):
         environment["runner_label"] = config["runner_label"]
         expected = {path.as_posix() for path in tracked_skill_files(repository)}
         expected.update(("instructions/global-instructions.md", "LICENSE", "README.md",
-                         Path(config["installer"]).name, "installer/cli/options.tsv",
+                         Path(config["installer"]).name,
                          "release-info.json", *config["binaries"]))
+        expected.update(contract_hashes(repository))
         expected.update((Path("installer") / Path(source).relative_to(
             "os-scripts/windows/installer")).as_posix() for source in config["modules"])
         with tempfile.TemporaryDirectory() as directory:
@@ -46,6 +49,13 @@ class ReleasePackageTests(unittest.TestCase):
                 with self.subTest(host=host):
                     entries = verify_zip(path)
                     self.assertEqual(set(entries), expected)
+                    expected_contract = contract_hashes(repository)
+                    verify_contract_entries(entries, expected_contract)
+                    for member in expected_contract:
+                        altered = dict(entries)
+                        altered[member] = "0" * 64
+                        with self.assertRaisesRegex(ValueError, "contract differs"):
+                            verify_contract_entries(altered, expected_contract)
                     # The runtime domain shares its name with the repository's Lean project.
                     self.assertIn(
                         "skills/work/instructions/technical/domain/formal-verification/instructions.md",
@@ -118,7 +128,13 @@ class ReleasePackageTests(unittest.TestCase):
                 self.assertIn(b"__AGENT_WORK_KIT_RELEASE_TAG__", source)
                 self.assertNotIn(b"AGENT_WORK_KIT_RELEASE_TEST_MODE", source)
                 self.assertNotIn(b"AGENT_WORK_KIT_RELEASE_TEST_BASE_URL", source)
-                self.assertEqual((output / Path(relative).name).read_bytes(), source.replace(b"__AGENT_WORK_KIT_RELEASE_TAG__", f"v{version}".encode("ascii")))
+                directory = repository / "os-scripts/common/installer"
+                options = [line.split(b"\t") for line in (directory / "options.tsv").read_bytes().splitlines()[1:]]
+                hosts = [line.split(b"\t")[0] for line in (directory / "identity.tsv").read_bytes().splitlines()[1:]]
+                expected = source.replace(b"__AGENT_WORK_KIT_RELEASE_TAG__", f"v{version}".encode("ascii"))
+                expected = expected.replace(b"__INSTALLER_OPTIONS__", b" ".join(b":".join(row[1:]) for row in options))
+                expected = expected.replace(b"__INSTALLER_HOSTS__", b" ".join(hosts))
+                self.assertEqual((output / Path(relative).name).read_bytes(), expected)
             with self.assertRaisesRegex(ValueError, "already exists"):
                 build_downloaders(repository, output)
             with patch("release_package.checked_version", return_value=next_version):
@@ -135,8 +151,12 @@ class ReleasePackageTests(unittest.TestCase):
             repository = root / "repository"
             output = root / "output"
             repository.mkdir()
-            sources = ["instructions/global-instructions.md", "LICENSE", "docs/release/README.md",
-                       "os-scripts/common/installer/options.tsv"]
+            sources = ["instructions/global-instructions.md", "LICENSE", "docs/release/README.md"]
+            checkout = Path(__file__).resolve().parents[4]
+            contract = repository / "os-scripts/common/installer"
+            contract.mkdir(parents=True)
+            for source in (checkout / "os-scripts/common/installer").glob("*.tsv"):
+                (contract / source.name).write_bytes(source.read_bytes())
             config = PLATFORMS["macos-arm64"]
             for platform_config in PLATFORMS.values():
                 sources.extend((platform_config["installer"], *platform_config["modules"]))
@@ -149,6 +169,10 @@ class ReleasePackageTests(unittest.TestCase):
             binary.write_bytes(b"binary")
             skill_binary = root / "skill"
             skill_binary.write_bytes(b"skill binary")
+            lock_helper = root / "work-install-lock"
+            lock_helper.write_bytes(b"native lock helper")
+            lock_helper.chmod(0o555)
+            lock_digest = hashlib.sha256(lock_helper.read_bytes()).hexdigest()
             def binary_identity_for(platform):
                 return {"commit": "a" * 40, "platform": platform, "target": PLATFORMS[platform]["target"],
                         "sha256": {"work": hashlib.sha256(binary.read_bytes()).hexdigest(),
@@ -177,17 +201,23 @@ class ReleasePackageTests(unittest.TestCase):
             ), patch(
                 "release_package.tracked_skill_files", return_value=[Path(name) for name in skill_files]
             ), patch("release_package.subprocess.run") as run:
-                def compile_helper(command, check):
-                    self.assertTrue(check)
-                    Path(command[command.index("-o") + 1]).write_bytes(b"native lock helper")
-                run.side_effect = compile_helper
+                with self.assertRaisesRegex(ValueError, "requires the tested native lock"):
+                    build_packages(repository, output, "macos-arm64", binary, skill_binary, "a" * 40,
+                                   environment, binary_identity_for("macos-arm64"))
+                with self.assertRaisesRegex(ValueError, "tested native lock digest mismatch"):
+                    build_packages(repository, output, "macos-arm64", binary, skill_binary, "a" * 40,
+                                   environment, binary_identity_for("macos-arm64"),
+                                   lock_helper=lock_helper, lock_digest="0" * 64)
+                self.assertEqual(list(output.iterdir()), [])
                 archives = {}
                 for platform in PLATFORMS:
                     platform_environment = {**environment, "runner_label": PLATFORMS[platform]["runner_label"]}
                     evidence = output / f"evidence-{platform}"
                     paths = build_packages(repository, output, platform, binary, skill_binary,
                                            "a" * 40, platform_environment, binary_identity_for(platform),
-                                           evidence=evidence)
+                                           evidence=evidence,
+                                           **({"lock_helper": lock_helper, "lock_digest": lock_digest}
+                                              if platform == "macos-arm64" else {}))
                     archives.update({(platform, host): path for host, path in zip(("codex", "claude"), paths)})
                     results = {report.stem: json.loads(report.read_text(encoding="utf-8"))
                                for report in evidence.glob("*.json")}
@@ -196,7 +226,7 @@ class ReleasePackageTests(unittest.TestCase):
                     for phase, result in results.items():
                         self.assertEqual(result["phase"], phase)
                         self.assertEqual(result["exit_code"], 0)
-                run.assert_called_once()
+                run.assert_not_called()
             archive_path = archives[("macos-arm64", "codex")]
             self.assertEqual({path.name for path in archives.values()}, {
                 f"agent-work-kit-v1.2.3-{host}-{platform}.zip"
@@ -206,11 +236,19 @@ class ReleasePackageTests(unittest.TestCase):
                 with zipfile.ZipFile(path) as archive:
                     identity = json.loads(archive.read("release-info.json"))
                     self.assertEqual(identity["host"], host)
+                    verify_contract_entries(verify_zip(path), contract_hashes(checkout))
                     self.assertEqual(identity["license"], "MIT")
                     self.assertEqual(archive.read("LICENSE"), (repository / "LICENSE").read_bytes())
                     self.assertEqual(identity["target"], PLATFORMS[platform]["target"])
                     self.assertEqual(archive.read("instructions/global-instructions.md"),
                                      b"instructions/global-instructions.md")
+                    self.assertEqual(archive.namelist()[-2:], ["release-info.json", "SHA256SUMS"])
+                    for member in archive.infolist():
+                        self.assertEqual(member.date_time, (1980, 1, 1, 0, 0, 0))
+                        self.assertEqual(member.compress_type, zipfile.ZIP_DEFLATED)
+                        mode = member.external_attr >> 16
+                        executable = member.filename.startswith("bin/") or member.filename.endswith((".sh", ".command"))
+                        self.assertEqual(mode, stat.S_IFREG | (0o755 if executable else 0o644))
             with patch("release_package.checked_version", return_value="1.2.3"):
                 build_downloaders(Path(__file__).resolve().parents[4], output)
                 checksum_path = write_outer_checksums(repository, output)
@@ -223,7 +261,9 @@ class ReleasePackageTests(unittest.TestCase):
                 self.assertFalse(any("tooling" in name and name.startswith("bin/") for name in archive.namelist()))
                 for name in skill_files:
                     self.assertEqual(archive.read(name), name.encode())
-                self.assertEqual(archive.read("installer/cli/options.tsv"), b"os-scripts/common/installer/options.tsv")
+                self.assertNotIn("installer/cli/options.tsv", archive.namelist())
+                for source in contract.glob("*.tsv"):
+                    self.assertEqual(archive.read("installer/common/" + source.name), source.read_bytes())
                 self.assertNotIn("installer/state/install-state.json", archive.namelist())
                 for source in config["modules"]:
                     relative = Path(source).relative_to("os-scripts/mac/installer")

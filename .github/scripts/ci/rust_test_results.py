@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 from pathlib import Path
 import re
 import subprocess
@@ -87,7 +88,7 @@ def load_phase(directory, name):
                 type(data["exit_code"]) is not int):
             raise ValueError("invalid phase content")
         return {**data, "status": "passed" if data["exit_code"] == 0 else "failed"}
-    except (ValueError, KeyError, TypeError) as error:
+    except (ValueError, KeyError, TypeError, OSError, OverflowError) as error:
         return {"phase": name, "status": "invalid", "duration_seconds": None, "exit_code": None, "error": str(error)}
 
 
@@ -155,7 +156,10 @@ def parse_doc_results(path, phase):
     path = Path(path)
     if not path.is_file():
         return None
-    log = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        log = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
     matches = DOC_RESULT.findall(log)
     if not matches:
         if phase["status"] == "passed" and re.fullmatch(r"\s*Finished `test` profile \[[^\r\n]+\] target\(s\) in [^\r\n]+\s*", log):
@@ -168,7 +172,11 @@ def parse_doc_results(path, phase):
     }
 
 
-def build_report(directory, junit, metadata, min_doc_tests=0):
+def test_identity_digest(identifiers):
+    return hashlib.sha256("\n".join(sorted(identifiers)).encode("utf-8")).hexdigest()
+
+
+def build_report(directory, junit, metadata, min_doc_tests=0, *, require_scope=False):
     phases = {name: load_phase(directory, name) for name in PHASES}
     tests, junit_error = parse_junit(junit)
     doc_results = parse_doc_results(Path(directory) / "doc.log", phases["doc"])
@@ -182,6 +190,9 @@ def build_report(directory, junit, metadata, min_doc_tests=0):
     if any(phase["status"] in ("missing", "invalid") for phase in phases.values()):
         diagnostics.append("One or more phase records are missing or invalid")
     for name, phase in phases.items():
+        if require_scope and phase["status"] in ("passed", "failed") and not complete_workspace_scope(
+                phase.get("command"), name, metadata.get("target")):
+            diagnostics.append(f"{name} has invalid workspace scope")
         if phase["status"] == "failed":
             diagnostics.append(f"{name} exited with {phase['exit_code']}")
     if tests and any(test["outcome"] == "failed" for test in tests):
@@ -193,7 +204,7 @@ def build_report(directory, junit, metadata, min_doc_tests=0):
     if doc_results is not None and doc_results["ignored"]:
         diagnostics.append("One or more required doc tests were ignored")
     passed = not diagnostics and all(phase["status"] == "passed" for phase in phases.values())
-    scope_hash = hashlib.sha256("\n".join(sorted(test["id"] for test in tests)).encode("utf-8")).hexdigest() if tests else None
+    scope_hash = test_identity_digest(test["id"] for test in tests) if tests else None
     return {
         "schema_version": SCHEMA_VERSION,
         **metadata,
@@ -217,6 +228,7 @@ def environment_command(args):
         target = next((line.removeprefix("host: ").strip() for line in version.splitlines()
                        if line.startswith("host: ")), None)
     metadata = {
+        "python_version": platform.python_version(),
         "checkout_commit": subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip(),
         "rustc": subprocess.run(["rustc", "--version"], capture_output=True, text=True, check=True).stdout.strip(),
         "cargo": subprocess.run(["cargo", "--version"], capture_output=True, text=True, check=True).stdout.strip(),
@@ -228,6 +240,33 @@ def environment_command(args):
     }
     write_json(Path(args.directory) / "environment.json", metadata)
     return 0
+
+
+def complete_workspace_scope(command, phase, target):
+    """Reject positional filters as well as named filters and partial packages."""
+    prefix = ["cargo", "nextest", "run"] if phase == "test" else ["cargo", "test"]
+    if not isinstance(command, list) or any(not isinstance(arg, str) for arg in command) or command[:len(prefix)] != prefix:
+        return False
+    required = {"--workspace", "--locked"}
+    required.update(("--all-targets", "--all-features", "--ignore-default-filter", "--no-fail-fast", "--profile")
+                    if phase == "test" else ("--doc",))
+    if target == "x86_64-pc-windows-msvc":
+        required.add("--target")
+    switches = required - {"--profile", "--target"}
+    seen = set()
+    index = len(prefix)
+    while index < len(command):
+        value = command[index]
+        if value in seen:
+            return False
+        if value not in switches:
+            expected = {"--profile": "ci" if phase == "test" else None, "--target": target}.get(value)
+            index += 1
+            if expected is None or index == len(command) or command[index] != expected:
+                return False
+        seen.add(value)
+        index += 1
+    return required <= seen
 
 
 def report_command(args):
@@ -244,19 +283,17 @@ def report_command(args):
         "toolchain": os.environ.get("RUSTUP_TOOLCHAIN", "unknown"),
     }
     environment = Path(args.directory) / "environment.json"
-    if environment.is_file():
+    try:
         recorded = json.loads(environment.read_text(encoding="utf-8"))
-        metadata.update({key: recorded.get(key) for key in ("checkout_commit", "rustc", "cargo", "runner_os", "runner_arch", "runner_image")})
+    except (OSError, ValueError):
+        recorded = None
+    if isinstance(recorded, dict):
+        metadata.update({key: recorded.get(key) for key in ("checkout_commit", "python_version", "rustc", "cargo", "runner_os", "runner_arch", "runner_image")})
         if args.target == "native":
             metadata["target"] = recorded.get("target")
-    result = build_report(args.directory, args.junit, metadata, args.min_doc_tests)
+    result = build_report(args.directory, args.junit, metadata, args.min_doc_tests, require_scope=True)
     write_json(args.output, result)
     print("Rust test evidence: " + result["status"])
-    return 0
-
-
-def enforce_command(args):
-    result = build_report(args.directory, args.junit, {}, args.min_doc_tests)
     if result["status"] != "passed":
         print("Rust tests did not pass: " + "; ".join(result.get("diagnostics", [])), file=sys.stderr)
         if any(test["outcome"] == "failed" for test in result["tests"]):
@@ -283,12 +320,8 @@ def main():
     report_parser.add_argument("--platform", required=True)
     report_parser.add_argument("--target", required=True)
     report_parser.add_argument("--min-doc-tests", type=int, default=0)
-    enforce_parser = commands.add_parser("enforce")
-    enforce_parser.add_argument("--directory", required=True)
-    enforce_parser.add_argument("--junit", required=True)
-    enforce_parser.add_argument("--min-doc-tests", type=int, default=0)
     args = parser.parse_args()
-    return {"environment": environment_command, "measure": measure, "report": report_command, "enforce": enforce_command}[args.action](args)
+    return {"environment": environment_command, "measure": measure, "report": report_command}[args.action](args)
 
 
 if __name__ == "__main__":

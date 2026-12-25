@@ -29,11 +29,8 @@ function Get-InstallerDerivedInstallDir {
     if (-not (Test-InstallerAbsolutePath $BaseDir) -or $BaseDir -cne (Get-InstallerNormalizedBase $BaseDir)) {
         throw 'base directory must be a normalized absolute path'
     }
-    $hostDir = switch -CaseSensitive ($InstallerHost) {
-        'codex' { '.agents' }
-        'claude' { '.claude' }
-        default { throw 'invalid installation Host' }
-    }
+    if (-not $script:InstallerContract.Hosts.ContainsKey($InstallerHost)) { throw 'invalid installation Host' }
+    $hostDir = $script:InstallerContract.Hosts[$InstallerHost].Root
     return [IO.Path]::Combine($BaseDir, $hostDir, 'agent-work-kit')
 }
 

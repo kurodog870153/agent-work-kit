@@ -1,10 +1,11 @@
 """Deployment checks against the actual validated producer."""
 
-import hashlib
 import os
 import sys
 import tempfile
 from pathlib import Path
+
+from release_package_integrity import path_hash
 
 from ..cli import Cli, check, request
 from ..evidence import scenario_evidence
@@ -24,7 +25,7 @@ def installed_smoke(host_skills_dir):
     paths = {name: read_installed_entry(host_skills_dir, name) for name in ("work", "tooling")}
     check(paths["work"]["state"] == paths["tooling"]["state"], "mixed installed state")
     for name in ("work", "skill"):
-        check(hashlib.sha256(paths["work"][name].read_bytes()).hexdigest() == identity["sha256"][name],
+        check(path_hash(paths["work"][name]) == identity["sha256"][name],
               f"installed {name} differs from simulated binary")
     evidence = {"physical_host_entries": ["work", "tooling"], "entry_paths_from_non_install_cwd": True,
                 "binary_sha256": identity["sha256"], "producer_attempt": identity["producer_attempt"]}

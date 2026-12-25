@@ -47,7 +47,7 @@ installer_render_entry() {
             '- Work CLI: {{WORK_CLI}}') [[ "$name" == work ]] || return 1; key=work; value="$installer_install_dir/bin/work" ;;
             '- Skill CLI: {{SKILL_CLI}}') key=skill; value="$installer_install_dir/bin/skill" ;;
             '- Skill CLI --install: {{SKILL_INSTALL}}') key=install; value="$installer_skills_dir" ;;
-            '- Installation State: {{INSTALL_STATE}}') key=state; value="$installer_install_dir/install-state.json" ;;
+            '- Installation State: {{INSTALL_STATE}}') key=state; value="$installer_install_dir/$installer_state_file" ;;
             *'{{'*|*'}}'*) return 1 ;;
             *) printf '%s\n' "$line" || return 1; continue ;;
         esac
@@ -62,15 +62,17 @@ installer_render_entry() {
 installer_stage_payload() {
     local name stage="$installer_tx/staged"
     mkdir -p -- "$stage/root/skills" "$stage/root/bin" "$stage/host-work" "$stage/host-tooling" || return 1
-    for name in work tooling shared; do
-        cp -R -- "$installer_root/skills/$name" "$stage/root/skills/$name" || return 1
+    for name in "${installer_trees[@]}"; do
+        cp -R -- "$installer_root/$name" "$stage/root/$name" || return 1
     done
-    for name in work tooling; do
+    for name in "${installer_entries[@]}"; do
+        name=${name#host-skills/}
+        name=${name%/SKILL.md}
         installer_render_entry "$name" "$stage/host-$name/SKILL.md" || return 1
         rm -- "$stage/root/skills/$name/SKILL.md" || return 1
     done
-    cp -- "$installer_work_binary" "$stage/root/bin/work" || return 1
-    cp -- "$installer_skill_binary" "$stage/root/bin/skill" || return 1
+    cp -- "$installer_work_binary" "$stage/root/${installer_binaries[0]}" || return 1
+    cp -- "$installer_skill_binary" "$stage/root/${installer_binaries[1]}" || return 1
     chmod 755 "$stage/root/bin/work" "$stage/root/bin/skill" || return 1
     if [[ "$installer_global_action" == install || "$installer_global_action" == replace ]]; then
         printf '%s' "$installer_global_bytes" > "$installer_tx/staged/global" || return 1
@@ -93,7 +95,7 @@ installer_build_manifest() {
     while IFS= read -r line; do installer_new_files+=("$line"); done <<< "$manifest"
     (( ${#installer_new_files[@]} > 0 )) || return 1
     if [[ -n "$installer_global_dir" ]]; then
-        installer_new_files+=("$installer_global_source_sha  global/${installer_global_target##*/}")
+        installer_new_files+=("$installer_global_source_sha  $installer_global_prefix/${installer_global_target##*/}")
     fi
 }
 

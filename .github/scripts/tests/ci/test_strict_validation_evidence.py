@@ -11,14 +11,36 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ci"))
-from strict_validation_evidence import PLATFORMS, HOSTS, REQUIRED_EVIDENCE, validate_evidence
+from strict_validation_evidence import PLATFORMS, HOSTS, REQUIRED_EVIDENCE, validate_evidence, validate_package_results
 from cli_validation_steps import TARGETS, binary_hashes
-from package_validation_results import CROSS_VOLUME_SKIP_REASON
+from package_validation_results import CROSS_VOLUME_SKIP_REASON, PACKAGE_HOST_PHASES, platform_installer_phases
 from host_simulation.simulation import required_scenario_names
 COMMIT = "a" * 40
 
 
 class RustValidationEvidenceTests(unittest.TestCase):
+    def test_requires_platform_installer_evidence_for_the_selected_attempt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.fixture(Path(directory))
+            windows = "windows-x64-msvc"
+            results = self.package_results[windows]
+            path = results / "windows-powershell-batch-claude.json"
+            original = json.loads(path.read_text(encoding="utf-8"))
+            for field, value in (("phase", "windows-powershell-batch-codex"), ("platform", "macos-arm64"),
+                                 ("commit", "other"), ("run_id", "124"), ("run_attempt", "2"), ("exit_code", 1)):
+                with self.subTest(field=field):
+                    path.write_text(json.dumps({**original, field: value}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "invalid provenance"):
+                        validate_package_results(results, COMMIT, "123", "1", windows)
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "Package evidence missing"):
+                validate_package_results(results, COMMIT, "123", "1", windows)
+            path.write_text(json.dumps(original), encoding="utf-8")
+            unexpected = self.package_results["macos-arm64"] / path.name
+            unexpected.write_text(json.dumps(original), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unexpected platform installer evidence"):
+                validate_package_results(unexpected.parent, COMMIT, "123", "1", "macos-arm64")
+
     def fixture(self, root):
         rust, hosts, self.binaries, self.packages, self.package_results = {}, {}, {}, {}, {}
         def scenarios(mode):
@@ -36,12 +58,12 @@ class RustValidationEvidenceTests(unittest.TestCase):
             native = {"phase": "installer-core", "exit_code": 0, "commit": COMMIT, "run_id": "123",
                       "run_attempt": "1", "platform": platform, "cross_volume_recovery": {"status": "passed"}}
             (self.package_results[platform] / "installer-core.json").write_text(json.dumps(native), encoding="utf-8")
-            for action in ("package-build", "package-integrity", "downloader"):
-                for host in HOSTS:
-                    phase = f"{action}-{host}"
-                    record = {"phase": phase, "exit_code": 0, "commit": COMMIT, "run_id": "123",
-                              "run_attempt": "1", "platform": platform}
-                    (self.package_results[platform] / f"{phase}.json").write_text(json.dumps(record), encoding="utf-8")
+            phases = (*(f"{action}-{host}" for action in PACKAGE_HOST_PHASES for host in HOSTS),
+                      *platform_installer_phases(platform))
+            for phase in phases:
+                record = {"phase": phase, "exit_code": 0, "commit": COMMIT, "run_id": "123",
+                          "run_attempt": "1", "platform": platform}
+                (self.package_results[platform] / f"{phase}.json").write_text(json.dumps(record), encoding="utf-8")
             (rust[platform] / ".ci-results").mkdir(parents=True)
             hosts[platform].mkdir()
             self.binaries[platform].mkdir()
@@ -60,13 +82,18 @@ class RustValidationEvidenceTests(unittest.TestCase):
                         "runner_os": "native", "runner_arch": "native", "runner_image": "test"}}
             (self.binaries[platform] / "binary-identity.json").write_text(json.dumps(producer), encoding="utf-8")
             tests = [{"id": "skill-model::test_one", "outcome": "passed"}, {"id": "work-cli::test_two", "outcome": "passed"}]
-            result = {"commit": COMMIT, "platform": platform, "run_id": "123", "run_attempt": "1", "status": "passed",
+            result = {"schema_version": 1, "commit": COMMIT, "platform": platform, "run_id": "123", "run_attempt": "1", "status": "passed",
                       "target": TARGETS[platform], "checkout_commit": COMMIT, "test_count": len(tests),
                       "test_counts": {"passed": len(tests), "failed": 0, "skipped": 0},
                       "test_ids_sha256": hashlib.sha256("\n".join(sorted(t["id"] for t in tests)).encode()).hexdigest(),
                       "tests": tests, "doc_tests": {"passed": 1, "failed": 0, "ignored": 0},
-                      "phases": {"test": {"status": "passed", "command": ["cargo", "nextest", "run", "--workspace", "--all-targets", "--all-features", "--ignore-default-filter"]},
-                                 "doc": {"status": "passed", "command": ["cargo", "test", "--workspace", "--doc"]}}}
+                      "phases": {"test": {"phase": "test", "status": "passed", "exit_code": 0, "duration_seconds": 1, "command": ["cargo", "nextest", "run", "--workspace", "--all-targets", "--all-features", "--ignore-default-filter"]},
+                                 "doc": {"phase": "doc", "status": "passed", "exit_code": 0, "duration_seconds": 1, "command": ["cargo", "test", "--workspace", "--doc"]}}}
+            result["phases"]["test"]["command"] += ["--locked", "--profile", "ci", "--no-fail-fast"]
+            result["phases"]["doc"]["command"].append("--locked")
+            if platform.startswith("windows"):
+                for record in result["phases"].values():
+                    record["command"] += ["--target", TARGETS[platform]]
             (rust[platform] / ".ci-results/test-results.json").write_text(json.dumps(result), encoding="utf-8")
             for host in HOSTS:
                 archive = self.packages[platform] / f"{host}.zip"
@@ -209,7 +236,8 @@ class RustValidationEvidenceTests(unittest.TestCase):
             attempts = dict.fromkeys(PLATFORMS, "1")
             path = rust["windows-x64-msvc"] / ".ci-results/test-results.json"
             original = json.loads(path.read_text(encoding="utf-8"))
-            for change in ("duplicate", "digest", "count", "scope", "positional_filter", "default_filter", "different_identity", "docs"):
+            for change in ("duplicate", "digest", "count", "scope", "positional_filter", "default_filter", "different_identity", "docs", "phase_exit",
+                       "phase_name", "extra_phase", "checkout", "target", "missing_target"):
                 with self.subTest(change=change):
                     broken = copy.deepcopy(original)
                     if change == "duplicate": broken["tests"][1] = broken["tests"][0].copy()
@@ -218,6 +246,12 @@ class RustValidationEvidenceTests(unittest.TestCase):
                     elif change == "scope": broken["phases"]["test"]["command"] += ["-p", "work-cli"]
                     elif change == "positional_filter": broken["phases"]["test"]["command"] += ["one_test"]
                     elif change == "default_filter": broken["phases"]["test"]["command"].remove("--ignore-default-filter")
+                    elif change == "phase_exit": broken["phases"]["test"]["exit_code"] = 1
+                    elif change == "phase_name": broken["phases"]["test"]["phase"] = "doc"
+                    elif change == "extra_phase": broken["phases"]["retired"] = broken["phases"]["test"].copy()
+                    elif change == "checkout": broken["checkout_commit"] = "b" * 40
+                    elif change == "target": broken["target"] = "aarch64-apple-darwin"
+                    elif change == "missing_target": del broken["phases"]["test"]["command"][-2:]
                     elif change == "docs": broken["doc_tests"]["passed"] += 1
                     else:
                         broken["tests"][0]["id"] = "different::identity"

@@ -1,15 +1,18 @@
 """Collect the repository Summary inputs without running formal validators."""
 from dataclasses import replace
+import json
 import re
 
 from ..models.context import WorkflowKind
 from . import validation
 from .api import release_state, run_attempt
 from .artifacts import Artifacts, package_checksums
-from .jobs import collect_jobs, find_step, observed_artifact_producer, producer_source, validation_producer
+from .jobs import collect_jobs, find_step, observed_artifact_producer, producer_source, validation_producer, validation_terminal
 from .publication import observed_release_verification, release_content, signed_checksums
 from .records import Record
 from .repository import read_commit_text, read_workspace_manifest
+
+from package_validation_results import PACKAGE_HOST_PHASES, PACKAGE_SHARED_PHASES, platform_installer_phases
 
 BASE_JOBS = {
     "validation": ("preflight", "strict-validation-evidence", "confirm-base-validation"),
@@ -97,8 +100,7 @@ def _platform_evidence(artifacts, needs, jobs, platform, version, store):
     binary_producer = selected(rust, cli_job, "Upload validated release binaries", is_cli_producer=True)
     simulation_producer = selected(rust, cli_job, "Upload Host simulation evidence", is_cli_producer=True,
                                    performed="Simulate Host behaviour with the release binaries")
-    phase_producer = selected(package, package_job, f"Upload {os_name} package validation results", is_cli_producer=False,
-                              performed=f"Package and verify {os_name} ZIP")
+    phase_producer = selected(package, package_job, f"Upload {os_name} package validation results", is_cli_producer=False)
     zip_producer = selected(package, package_job, f"Upload {os_name} release ZIPs", is_cli_producer=False)
     checksum_producer = selected(package, package_job, f"Upload {os_name} ZIP checksums", is_cli_producer=False)
     installed_producer = selected(package, package_job, f"Upload {os_name} Host simulation evidence", is_cli_producer=False,
@@ -109,14 +111,14 @@ def _platform_evidence(artifacts, needs, jobs, platform, version, store):
     save("binary-simulation", validation.binary_simulation(artifacts, simulation_producer, identity)
          if simulation_producer or identity.data is not None else unresolved)
     save("rust-tests", validation.rust_tests(artifacts, rust_report) if rust_report else unresolved)
-    save("installer-core", validation.package_phase(artifacts, phase_producer, "installer-core")
-         if phase_producer else unresolved)
+    for phase in (*PACKAGE_SHARED_PHASES, *platform_installer_phases(platform)):
+        save(phase, validation.package_phase(artifacts, phase_producer, phase) if phase_producer else unresolved)
     save("package-checksums", package_checksums(
         artifacts, checksum_producer,
         {validation.package_filename(version, host, platform) for host in ("codex", "claude")},
     ) if checksum_producer and version else unresolved)
     for host in ("codex", "claude"):
-        for phase in ("package-build", "package-integrity", "downloader"):
+        for phase in PACKAGE_HOST_PHASES:
             key = f"{phase}-{host}"
             save(key, validation.package_phase(artifacts, phase_producer, key) if phase_producer else unresolved)
         package_host = replace(zip_producer, host=host) if zip_producer else None
@@ -191,6 +193,21 @@ def collect_summary(context, needs):
             evidence_sources[key] = record.source
         if record.issue:
             issues[key] = record.issue
+
+    outputs = validation_terminal(context, needs).get("outputs")
+    output = outputs.get("preflight-python") if isinstance(outputs, dict) else None
+    source = job_sources.get("preflight")
+    if output and source:
+        try:
+            runtime = json.loads(output)
+        except (ValueError, TypeError):
+            runtime = None
+        if (isinstance(runtime, dict) and runtime.get("commit") == context.commit
+                and runtime.get("run_id") == str(context.run_id)
+                and runtime.get("run_attempt") == str(source.attempt)):
+            store("preflight-python", Record(data=runtime.get("python_version"), source=source))
+        else:
+            store("preflight-python", Record(issue="Identity Mismatch", source=source))
 
     expected = ()
     with Artifacts(context) as artifacts:

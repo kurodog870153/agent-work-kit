@@ -1,5 +1,6 @@
 """Native installer process lifecycle and cancellation cleanup."""
 
+import json
 import os
 import signal
 import subprocess
@@ -70,7 +71,8 @@ def terminate_process_tree(process, grace=30, job=None):
     return True
 
 
-def run_installer_for_host(script, home, options=(), answers=None, extra_env=None, stream_output=False, *, host, popen_factory=None):
+def run_installer_for_host(script, home, options=(), answers=None, extra_env=None, stream_output=False, *,
+                           host, popen_factory=None, powershell_batch=False):
     if tuple(options) not in (("--help",), ("-h",)) and "--host" not in options:
         options = ("--host", host, *options)
     environment = os.environ.copy()
@@ -79,7 +81,12 @@ def run_installer_for_host(script, home, options=(), answers=None, extra_env=Non
         system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
         system_paths = (system_root / "System32", system_root / "System32/WindowsPowerShell/v1.0")
         environment["PATH"] = os.pathsep.join(map(str, system_paths))
-        command = ["cmd.exe", "/D", "/C", str(script), *options]
+        if powershell_batch:
+            entry_test = Path(__file__).resolve().parents[2] / "tests/release/windows/package/test_entry.ps1"
+            environment["AGENT_WORK_KIT_TEST_BATCH_ARGUMENTS"] = json.dumps({"host": host, "options": options})
+            command = ["powershell.exe", "-NoProfile", "-File", str(entry_test), "-VerifiedEntry", str(script)]
+        else:
+            command = ["cmd.exe", "/D", "/C", str(script), *options]
         # Keep the installer out of this console's process group. A runner
         # cancellation then reaches only this Python process, so the installer
         # never stops on "Terminate batch job" and steals the next answer from
@@ -191,9 +198,19 @@ def run_installer_for_host(script, home, options=(), answers=None, extra_env=Non
             stdout = stdout_file.read()
             stderr = stderr_file.read()
     print(f"Installer E2E finished: {script.name}, case={home.name}, "
-          f"elapsed={time.monotonic() - started:.1f}s, pid={process.pid}, "
+          f"elapsed={time.monotonic() - started:.3f}s, pid={process.pid}, "
           f"exit={process.returncode}, phase={PHASE['current']}", flush=True)
     if process.returncode == 0 and sys.platform == "win32":
+        if powershell_batch:
+            diagnostics = f"[PASS] Windows PowerShell 5.1 direct Batch entry ({host})"
+            if diagnostics.encode("ascii") not in stdout:
+                raise AssertionError(f"PowerShell direct Batch evidence missing for {host}: {stdout!r}, {stderr!r}")
+            if host == "codex":
+                probe = "[PASS] Windows PowerShell 5.1 exit 37 diagnostics and success control"
+                if probe.encode("ascii") not in stdout:
+                    raise AssertionError(f"PowerShell failure probe evidence missing: {stdout!r}, {stderr!r}")
+                print(probe, flush=True)
+            print(diagnostics, flush=True)
         base_dir = Path(home, options[options.index("--base-dir") + 1]).resolve() if "--base-dir" in options else home
         layout = HostLayout(home, host, "windows-x64-msvc", base_dir=base_dir)
         register_windows_e2e_clis(layout.work, layout.skill)

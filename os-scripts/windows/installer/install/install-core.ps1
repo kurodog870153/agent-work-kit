@@ -10,7 +10,7 @@ $Root = [string] $args[3]
 $CliArgs = @()
 if ($args.Count -gt 4) { $CliArgs = [string[]] $args[4..($args.Count - 1)] }
 $installerRoot = Split-Path -Parent $PSScriptRoot
-foreach ($module in @('cli/parse-options.ps1', 'state/state.ps1', 'target/preflight.ps1', 'lock/mutex.ps1', 'install/resources.ps1',
+foreach ($module in @('contract.ps1', 'cli/parse-options.ps1', 'state/state.ps1', 'target/preflight.ps1', 'lock/mutex.ps1', 'install/resources.ps1',
     'global-instructions/policy.ps1', 'transaction/transaction.ps1')) {
     . (Join-Path $installerRoot $module)
 }
@@ -23,6 +23,13 @@ function Read-InstallerChoice {
 }
 
 function Invoke-InstallerCore {
+    $directory = if ($Mode -ceq 'package' -and (Test-InstallerPathEqual $installerRoot (Join-Path $Root 'installer'))) {
+        Join-Path $installerRoot 'common'
+    } elseif ($installerRoot -match '[\\/]os-scripts[\\/]windows[\\/]installer$') {
+        # Source and the native Core fixture both execute repository modules.
+        Join-Path $installerRoot '../../common/installer'
+    } else { throw 'Invalid installer module origin' }
+    Import-InstallerContract $directory
     $cli = Parse-InstallerCli -Tokens $CliArgs
     if ($cli.Action -eq 'help') { Get-InstallerCliUsage; return }
     function Write-InstallerLog([string] $Message) { if ($cli.Verbose) { Write-Output "Installer: $Message" } }
@@ -63,11 +70,12 @@ function Invoke-InstallerCore {
     }
     if (-not (Test-InstallerVersion $version) -or -not (Test-InstallerVersion $rustVersion)) { throw 'release or Rust workspace version is missing or invalid' }
     Assert-InstallerSources -Root $Root
-    $globalSource = Join-Path $Root 'instructions/global-instructions.md'
+    $globalSource = Join-Path $Root $script:InstallerContract.Resources.global.Source
 
     # --- Locations ---
-    $defaultGlobalDir = if ($selectedHost -eq 'codex') { Join-Path $env:USERPROFILE '.codex' } else { Join-Path $env:USERPROFILE '.claude' }
-    $globalFilename = if ($selectedHost -eq 'codex') { 'AGENTS.md' } else { 'CLAUDE.md' }
+    $identity = $script:InstallerContract.Hosts[$selectedHost]
+    $defaultGlobalDir = Join-Path $env:USERPROFILE $identity.Parent
+    $globalFilename = $identity.File
     $baseInput = if ($null -ne $cli.BaseDir) { $cli.BaseDir } else { $env:USERPROFILE }
     if ($null -eq $cli.BaseDir -and -not $cli.NonInteractive) {
         switch (Read-InstallerChoice -Prompt "Base directory: 1) default ($baseInput), 2) custom" -Default '1') {
@@ -103,8 +111,8 @@ function Invoke-InstallerCore {
     $script:InstallerSelectedHost = $selectedHost
     $script:InstallerSkillsDir = $skillsDir
     $script:InstallerBaseDir = $baseDir
-    $script:InstallerTx = Join-Path (Split-Path -Parent $installDir) '.agent-work-kit-txn'
-    $legacyTx = Join-Path $installDir '.agent-work-kit-txn'
+    $script:InstallerTx = Join-Path (Split-Path -Parent $installDir) $script:InstallerContract.Journal.basename
+    $legacyTx = Join-Path $installDir $script:InstallerContract.Journal.basename
     $script:InstallerCreatedDirs = @()
     $script:InstallerRecordCreated = $false
     $script:InstallerGlobalTarget = ''
@@ -119,7 +127,7 @@ function Invoke-InstallerCore {
     foreach ($managed in $installDir, (Join-Path $hostSkillsDir 'work'), (Join-Path $hostSkillsDir 'tooling')) {
         Get-InstallerOwnedTree $managed | Out-Null
     }
-    $previousState = Read-InstallerState -Path (Join-Path $installDir 'install-state.json')
+    $previousState = Read-InstallerState -Path (Join-Path $installDir $script:InstallerContract.State["state-file"])
     if (-not (Test-InstallerStateTarget $previousState)) { $previousState = $null }
     $previousGlobalDir = ''
     $previousGlobalSha = ''
@@ -137,7 +145,7 @@ function Invoke-InstallerCore {
         $globalEnabled = $choice -eq 'y'
     }
     if ($null -eq $responseLanguage) {
-        $defaultLanguage = if ($null -ne $previousState) { $previousState.response_language } else { 'auto' }
+        $defaultLanguage = if ($null -ne $previousState) { $previousState.response_language } else { $script:InstallerContract.State['language-default'] }
         $responseLanguage = $defaultLanguage
         if ($globalEnabled -and -not $cli.NonInteractive) {
             $answer = Read-Host "Response language [$defaultLanguage]"
@@ -246,7 +254,7 @@ function Invoke-InstallerCore {
         Start-InstallerTx
         $started = $true
         $script:InstallerRecordCreated = $true
-        Invoke-InstallerInject 'prepare'
+        Invoke-InstallerInject $script:InstallerContract.Phases[0]
         Copy-InstallerPayload -Root $Root -WorkBinary $workBinary -SkillBinary $skillBinary -GlobalBytes $globalBytes -GlobalAction $globalAction
         $entries = Get-InstallerNewManifest -GlobalDir $globalDir -GlobalTarget $script:InstallerGlobalTarget -GlobalSourceSha $plan.SourceSha256
         $statePath = Join-Path $script:InstallerTx 'staged/state'
@@ -255,17 +263,17 @@ function Invoke-InstallerCore {
         if (-not (Test-InstallerStateTarget (Read-InstallerState -Path $statePath))) { throw 'prepared install state is invalid' }
         New-InstallerDirectories -Path $hostSkillsDir
         if ($globalDir -ne '') { New-InstallerDirectories -Path $globalDir }
-        $components = @('root', 'host-work', 'host-tooling')
-        if ($globalAction -in @('install', 'replace')) { $components += 'global' }
+        $components = $script:InstallerContract.Required
+        if ($globalAction -in @('install', 'replace')) { $components += $script:InstallerContract.External }
         Write-InstallerTxPlan -Names $components
         foreach ($component in $components) { Invoke-InstallerTxApply -Name $component }
         Write-InstallerLog 'prepared and applied'
-        Invoke-InstallerInject 'verify'
+        Invoke-InstallerInject $script:InstallerContract.Phases[2]
         if (-not (Test-InstallerInstallation -Entries $entries -GlobalDir $globalDir -GlobalTarget $script:InstallerGlobalTarget -GlobalSourceSha $plan.SourceSha256)) {
             throw 'installed result failed verification'
         }
-        Invoke-InstallerInject 'commit'
-        [IO.File]::WriteAllText((Join-Path $script:InstallerTx 'committed'), '', [Text.UTF8Encoding]::new($false))
+        Invoke-InstallerInject $script:InstallerContract.Phases[3]
+        [IO.File]::WriteAllText((Join-Path $script:InstallerTx $script:InstallerContract.Journal.marker), '', [Text.UTF8Encoding]::new($false))
     } catch {
         $reason = $_.Exception.Message
         if ($started) {
@@ -274,7 +282,7 @@ function Invoke-InstallerCore {
         } else { Remove-InstallerDirectories -Directories $script:InstallerCreatedDirs }
         throw $reason
     }
-    Invoke-InstallerInject 'after-commit'
+    Invoke-InstallerInject $script:InstallerContract.Phases[4]
     try { Complete-InstallerTx } catch { throw "installation is committed; rerun the installer to finish cleanup: $($_.Exception.Message)" }
     Write-Output "Installed Work, Tooling, Shared and the Work/Skill CLI for $selectedHost."
 }

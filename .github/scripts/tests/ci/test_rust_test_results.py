@@ -1,6 +1,7 @@
 import json
 import io
 from pathlib import Path
+from platform import python_version
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ class RustTestResultsTests(unittest.TestCase):
                 self.assertEqual(data["checkout_commit"], "abc")
                 self.assertEqual(data["rustc"], "rustc 1.85")
                 self.assertEqual(data["cargo"], "cargo 1.85")
+                self.assertEqual(data["python_version"], python_version())
                 self.assertEqual(data["platform"], platform)
                 self.assertEqual(data["target"], "aarch64-apple-darwin" if target == "native" else target)
 
@@ -28,10 +30,10 @@ class RustTestResultsTests(unittest.TestCase):
             root = Path(directory)
             args = SimpleNamespace(directory=root, junit=root / "missing.xml", output=root / "test-results.json",
                                    platform="macos-arm64", target="native", min_doc_tests=1)
-            self.assertEqual(rust_test_results.report_command(args), 0)
+            self.assertEqual(rust_test_results.report_command(args), 1)
             self.assertIsNone(json.loads(args.output.read_text(encoding="utf-8"))["target"])
             (root / "environment.json").write_text(json.dumps({"target": "aarch64-apple-darwin"}), encoding="utf-8")
-            self.assertEqual(rust_test_results.report_command(args), 0)
+            self.assertEqual(rust_test_results.report_command(args), 1)
             self.assertEqual(json.loads(args.output.read_text(encoding="utf-8"))["target"], "aarch64-apple-darwin")
 
     def test_measure_displays_unicode_when_console_starts_as_cp1252(self):
@@ -82,8 +84,8 @@ class RustTestResultsTests(unittest.TestCase):
                     self.assertEqual(report["doc_tests"]["ignored"], ignored)
                     self.assertIn("One or more required nextest tests were skipped" if skipped else
                                   "One or more required doc tests were ignored", report["diagnostics"])
-                    self.assertEqual(rust_test_results.enforce_command(SimpleNamespace(
-                        directory=root, junit=junit, min_doc_tests=1)), 1)
+                    self.assertEqual(rust_test_results.report_command(SimpleNamespace(
+                        directory=root, junit=junit, output=root / "test-results.json", platform="macos-arm64", target="native", min_doc_tests=1)), 1)
 
     def test_missing_junit_is_not_zero_tests(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -106,7 +108,7 @@ class RustTestResultsTests(unittest.TestCase):
             required = rust_test_results.build_report(root, root / "junit.xml", {}, min_doc_tests=1)
             self.assertEqual(required["status"], "incomplete")
             self.assertIn("Expected at least 1 passing doc tests, found 0", required["diagnostics"])
-            self.assertEqual(rust_test_results.enforce_command(SimpleNamespace(directory=root, junit=root / "junit.xml", min_doc_tests=1)), 1)
+            self.assertEqual(rust_test_results.report_command(SimpleNamespace(directory=root, junit=root / "junit.xml", output=root / "test-results.json", platform="macos-arm64", target="native", min_doc_tests=1)), 1)
             (root / "doc.log").write_text("    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s\nrunning 1 test\n", encoding="utf-8")
             self.assertIn("Doc test results missing", rust_test_results.build_report(root, root / "junit.xml", {})["diagnostics"])
 
@@ -154,17 +156,34 @@ class RustTestResultsTests(unittest.TestCase):
                 with self.subTest(duration=duration, code=code):
                     self.assertEqual(rust_test_results.load_phase(path.parent, "test")["status"], "invalid")
 
-    def test_enforcement_uses_test_evidence_not_uploaded_report(self):
+    def test_report_is_written_once_and_validates_scope_before_returning(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for phase, code in (("test", 1), ("doc", 0)):
                 (root / f"{phase}.json").write_text(json.dumps({"phase": phase, "duration_seconds": 1, "exit_code": code}), encoding="utf-8")
             (root / "doc.log").write_text("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n", encoding="utf-8")
             (root / "junit.xml").write_text('<testsuites><testsuite name="binary"><testcase name="case" time="1" /></testsuite></testsuites>', encoding="utf-8")
-            (root / "test-results.json").write_text('{"status":"passed"}', encoding="utf-8")
-            self.assertEqual(rust_test_results.enforce_command(SimpleNamespace(directory=root, junit=root / "junit.xml", min_doc_tests=0)), 1)
+            args = SimpleNamespace(directory=root, junit=root / "junit.xml", output=root / "test-results.json",
+                                   platform="macos-arm64", target="native", min_doc_tests=1)
+            args.output.write_text('{"status":"passed"}', encoding="utf-8")
+            with patch.object(rust_test_results, "build_report", wraps=rust_test_results.build_report) as build:
+                self.assertEqual(rust_test_results.report_command(args), 1)
+                build.assert_called_once()
+            report = json.loads(args.output.read_text(encoding="utf-8"))
+            self.assertNotEqual(report["status"], "passed")
+            self.assertIn("doc has invalid workspace scope", report["diagnostics"])
+            for name, command in (
+                ("test", ["cargo", "nextest", "run", "--workspace", "--all-targets",
+                          "--all-features", "--ignore-default-filter", "--locked", "--profile", "ci", "--no-fail-fast"]),
+                ("doc", ["cargo", "test", "--workspace", "--doc", "--locked"]),
+            ):
+                (root / f"{name}.json").write_text(json.dumps({
+                    "phase": name, "duration_seconds": 1, "exit_code": 0, "command": command,
+                }), encoding="utf-8")
+            self.assertEqual(rust_test_results.report_command(args), 0)
+            self.assertEqual(json.loads(args.output.read_text(encoding="utf-8"))["status"], "passed")
 
-    def test_enforcement_logs_failed_test_and_captured_stderr(self):
+    def test_report_logs_failed_test_and_captured_stderr(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for phase, code in (("test", 100), ("doc", 0)):
@@ -178,7 +197,7 @@ class RustTestResultsTests(unittest.TestCase):
             )
             stderr = io.StringIO()
             with patch.object(sys, "stderr", stderr):
-                self.assertEqual(rust_test_results.enforce_command(SimpleNamespace(directory=root, junit=root / "junit.xml", min_doc_tests=1)), 1)
+                self.assertEqual(rust_test_results.report_command(SimpleNamespace(directory=root, junit=root / "junit.xml", output=root / "test-results.json", platform="macos-arm64", target="native", min_doc_tests=1)), 1)
             output = stderr.getvalue()
             self.assertIn("Failed test: work-infrastructure::process::host::tests::termination", output)
             self.assertIn("Failure: test failure", output)

@@ -3,6 +3,8 @@
 import hashlib
 import json
 import shutil
+import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,6 +14,10 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "release"))
 from release_install_e2e.layout import HostLayout
+from release_install_e2e.package import extract_checked
+from installer_snapshot import Snapshot
+from host_simulation.installed_entry import read_installed_entry
+from release_package_integrity import create_manifest
 from release_install_e2e.runner import exercise_package
 from release_install_e2e.verification import (
     assert_installation, assert_package_skill_tree, expected_skill_tree, expected_zip_skills,
@@ -78,6 +84,41 @@ class InstallationTests(unittest.TestCase):
                     pending.unlink()
                     self.assertFalse(layout.has_pending_transaction())
 
+    def test_snapshot_preserves_platform_unsafe_policy_and_io_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "檔案 with space"
+            path.write_bytes(b"abc")
+            snapshot = Snapshot()
+            snapshot.capture(root)
+            self.assertEqual(snapshot.entries[str(path)],
+                             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+            with patch("installer_snapshot.path_hash", side_effect=PermissionError("read rejected")):
+                with self.assertRaisesRegex(PermissionError, "read rejected"):
+                    Snapshot().capture(root)
+            with patch("installer_snapshot.os.scandir", side_effect=PermissionError("enumeration rejected")):
+                with self.assertRaisesRegex(PermissionError, "enumeration rejected"):
+                    Snapshot().capture(root)
+            with patch.object(type(path), "lstat") as lstat:
+                lstat.return_value.st_mode = stat.S_IFDIR
+                lstat.return_value.st_file_attributes = stat.FILE_ATTRIBUTE_REPARSE_POINT
+                with self.assertRaisesRegex(ValueError, "unsafe snapshot entry"):
+                    Snapshot(reject_unsafe=True).capture(path)
+                observed = Snapshot()
+                observed.capture(path)
+                self.assertEqual(observed.entries, {str(path): "unsafe entry"})
+            target = root / "t"
+            target.mkdir()
+            (target / "probe").write_bytes(b"abc")
+            worker = Path(__file__).resolve().parents[3] / "release/installer_snapshot.py"
+            result = subprocess.run(
+                [sys.executable, "-B", str(worker), "windows", str(root), "--stream"],
+                input=b"\xef\xbb\xbfsnapshot\r\nsnapshot\r\n", capture_output=True, check=True, timeout=30,
+            )
+            first, second = result.stdout.splitlines()
+            self.assertTrue(first)
+            self.assertEqual(first, second)
+
     def test_both_platforms_pass_zip_host_into_native_installer(self):
         def start_install(script, root, host, platform, info, expected_skills, common, run_installer):
             self.assertNotIn("--dry-run", common)
@@ -116,35 +157,40 @@ class InstallationTests(unittest.TestCase):
                 path.write_text(relative, encoding="utf-8")
             expected = expected_skill_tree(source)
             archive = root / "skills.zip"
+            staging = root / "staging"
+            shutil.copytree(source, staging / "skills")
+            create_manifest(staging)
             with ZipFile(archive, "w") as package:
-                for path in source.rglob("*"):
+                for path in staging.rglob("*"):
                     if path.is_file():
-                        package.write(path, f"skills/{path.relative_to(source).as_posix()}")
+                        package.write(path, path.relative_to(staging).as_posix())
             self.assertEqual(expected, expected_zip_skills(archive))
 
-            packaged = root / "packaged-skills"
-            shutil.copytree(source, packaged)
-            self.assertEqual(assert_package_skill_tree(source, packaged), expected)
+            extracted = root / "extracted-package"
+            verified_entries = extract_checked(archive, extracted)
+            packaged = extracted / "skills"
+            self.assertEqual(assert_package_skill_tree(expected, packaged, verified_entries), expected)
+            self.assertEqual(assert_package_skill_tree(expected, packaged), expected)
             nested_package = packaged / "work/instructions/nested/expected.md"
             original_package = nested_package.read_bytes()
             nested_package.unlink()
             with self.assertRaisesRegex(AssertionError, "packaged Skills differ"):
-                assert_package_skill_tree(source, packaged)
+                assert_package_skill_tree(expected, packaged)
             nested_package.write_bytes(b"changed")
             with self.assertRaisesRegex(AssertionError, "packaged Skills differ"):
-                assert_package_skill_tree(source, packaged)
+                assert_package_skill_tree(expected, packaged)
             nested_package.write_bytes(original_package)
             extra_package = nested_package.with_name("extra.md")
             extra_package.write_bytes(b"extra")
             with self.assertRaisesRegex(AssertionError, "packaged Skills differ"):
-                assert_package_skill_tree(source, packaged)
+                assert_package_skill_tree(expected, packaged)
             extra_package.unlink()
             template = packaged / "work/SKILL.md"
             template.write_bytes(b"changed template")
             with self.assertRaisesRegex(AssertionError, "packaged Skill entry template differs"):
-                assert_package_skill_tree(source, packaged)
+                assert_package_skill_tree(expected, packaged)
             template.write_bytes((source / "work/SKILL.md").read_bytes())
-            self.assertEqual(assert_package_skill_tree(source, packaged), expected)
+            self.assertEqual(assert_package_skill_tree(expected, packaged), expected)
 
             shutil.copytree(source, layout.skills)
             for name in ("work", "tooling"):
@@ -187,7 +233,33 @@ class InstallationTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "unexpected installation state"):
                 assert_installation(layout, info, expected, False)
             write_state()
-            assert_installation(layout, info, expected, False)
+            observation = layout.observe()
+            assert_installation(layout, info, expected, False, observation=observation)
+            self.assertEqual(observation.entries, layout.snapshot())
+            for pending in (layout.transaction, layout.legacy_transaction):
+                pending.mkdir()
+                (pending / "plan").write_bytes(b"unsupported journal")
+                with self.assertRaisesRegex(AssertionError, "^installation has a pending transaction$"):
+                    read_installed_entry(layout.discovery, "work")
+                self.assertEqual((pending / "plan").read_bytes(), b"unsupported journal")
+                (pending / "plan").unlink()
+                pending.rmdir()
+                missing = pending.parent / "absent"
+                if sys.platform == "win32":
+                    subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/j", pending.name, missing.name],
+                                   cwd=pending.parent, check=True, capture_output=True)
+                else:
+                    pending.symlink_to(missing, target_is_directory=True)
+                try:
+                    self.assertFalse(pending.exists())
+                    self.assertTrue(layout.has_pending_transaction())
+                    with self.assertRaisesRegex(AssertionError, "^installation has a pending transaction$"):
+                        read_installed_entry(layout.discovery, "work")
+                finally:
+                    if sys.platform == "win32":
+                        pending.rmdir()
+                    else:
+                        pending.unlink()
 
             nested = layout.skills / "work/instructions/nested/expected.md"
             original = nested.read_bytes()

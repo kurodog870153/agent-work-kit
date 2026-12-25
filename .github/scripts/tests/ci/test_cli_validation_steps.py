@@ -83,15 +83,14 @@ class RustValidationTests(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / ".github/workflows/cli-validation.yml").read_text(encoding="utf-8"))
         mac = workflow["jobs"]["validate-and-build-cli-macos"]["steps"]
         windows = workflow["jobs"]["validate-and-build-cli-windows"]["steps"]
-        required = {"formatting", "clippy", "workspace-tests", "doc-tests", "test-results-report", "test-results-gate", "release-build", "binary-simulation"}
+        required = {"formatting", "clippy", "workspace-tests", "doc-tests", "test-results-report", "release-build", "binary-simulation"}
         for steps in (mac, windows):
             by_role = {step["id"]: step for step in steps if "id" in step}
             self.assertLessEqual(required, set(by_role))
             positions = {step["id"]: index for index, step in enumerate(steps) if "id" in step}
             for phase in ("workspace-tests", "doc-tests"):
                 self.assertLess(positions[phase], positions["test-results-report"])
-            self.assertLess(positions["test-results-report"], positions["test-results-gate"])
-            self.assertLess(positions["test-results-gate"], positions["release-build"])
+            self.assertLess(positions["test-results-report"], positions["release-build"])
             self.assertLess(positions["release-build"], positions["binary-simulation"])
             commands = "\n".join(step.get("run", "") for step in steps)
             self.assertNotIn("cargo check", commands)
@@ -104,8 +103,11 @@ class RustValidationTests(unittest.TestCase):
             self.assertEqual(upload["with"]["if-no-files-found"], "error")
             checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
             self.assertFalse(checkout["with"]["persist-credentials"])
-            for role in ("test-results-report", "test-results-gate"):
-                self.assertIn("--min-doc-tests 1", by_role[role]["run"])
+            self.assertIn("--min-doc-tests 1", by_role["test-results-report"]["run"])
+            self.assertEqual(by_role["test-results-report"]["if"], "always()")
+            upload = next(step for step in steps if step["name"] == "Upload Rust test evidence")
+            self.assertEqual(upload["if"], "always()")
+            self.assertLess(positions["test-results-report"], steps.index(upload))
         for source in ("actions/checkout@", "taiki-e/install-action@"):
             self.assertEqual(next(step for step in mac if step.get("uses", "").startswith(source)),
                              next(step for step in windows if step.get("uses", "").startswith(source)))

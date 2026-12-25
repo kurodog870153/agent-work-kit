@@ -43,7 +43,12 @@ def duration_section(data, index):
     comparisons = (
         ("CLI Phase Duration", tuple(platform.cli for platform in platforms), PLATFORMS),
         ("Package and Installer Phase Duration",
-         tuple((*platform.package, *platform.installer, platform.checksum) for platform in platforms), PLATFORMS),
+         tuple((*platform.package, *(row for row in platform.installer
+                                    if row.name in ("Installer Core", "Cross-volume Recovery", "Installer E2E")),
+                platform.checksum) for platform in platforms), PLATFORMS),
+        ("Platform-specific Installer Phase Duration",
+         (tuple(row for platform in platforms for row in platform.installer
+                if row.name not in ("Installer Core", "Cross-volume Recovery", "Installer E2E")),), ("Duration",)),
         ("Host Phase Duration", hosts(platforms, ("Package Build", "Package Integrity", "Downloader E2E",
                                                   "Installed Host Smoke")), HOSTS),
     )

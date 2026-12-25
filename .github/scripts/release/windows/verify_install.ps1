@@ -64,7 +64,7 @@ try {
             --codex-zip "dist/agent-work-kit-v${version}-codex-windows-x64-msvc.zip" `
             --claude-zip "dist/agent-work-kit-v${version}-claude-windows-x64-msvc.zip" `
             --installed-host-evidence dist/installed-host-simulation `
-            --checksums dist/SHA256SUMS.txt --platform windows-x64-msvc
+            --package-evidence dist/package-validation --checksums dist/SHA256SUMS.txt --platform windows-x64-msvc
         if ($LASTEXITCODE -ne 0) { throw "Windows release installation E2E failed with exit code $LASTEXITCODE" }
     }
 } finally {

@@ -30,3 +30,4 @@ class Context:
     credentials_started: float | None
     pr_head_branch: str | None = None
     pr_base_branch: str | None = None
+    python_version: str | None = None

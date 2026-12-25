@@ -22,11 +22,9 @@ installer_absolute_path() {
 installer_derive_install_dir() {
     local base="$1" host="$2" host_dir
     installer_path_valid "$base" && [[ "$(installer_absolute_path "$base")" == "$base" ]] || return 1
-    case "$host" in
-        codex) host_dir=.agents ;;
-        claude) host_dir=.claude ;;
-        *) return 1 ;;
-    esac
+    local index
+    index="$(installer_host_index "$host")" || return 1
+    host_dir="${installer_parents[index]}"
     printf '%s/%s/agent-work-kit\n' "${base%/}" "$host_dir"
 }
 
@@ -108,7 +106,7 @@ installer_owned_directory_safe() {
 
 installer_read_previous_settings() {
     installer_state_clear
-    if ! installer_state_read "$installer_install_dir/install-state.json" || ! installer_state_matches_target; then
+    if ! installer_state_read "$installer_install_dir/$installer_state_file" || ! installer_state_matches_target; then
         installer_state_clear
     fi
 }

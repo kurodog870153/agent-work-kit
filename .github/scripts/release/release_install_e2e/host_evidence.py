@@ -1,6 +1,5 @@
 """Collect installed Host evidence against validated producer bytes."""
 
-import hashlib
 import json
 import os
 import subprocess
@@ -8,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from release_package_integrity import verify_binary_identity
+from release_package_integrity import path_hash, verify_binary_identity
 
 
 def run_installed_host_simulation(layout, report, zip_path, info, platform):
@@ -19,7 +18,7 @@ def run_installed_host_simulation(layout, report, zip_path, info, platform):
     evidence = report / f"{layout.host}-{platform}.json"
     raw_evidence = report / f"{layout.host}-{platform}.tmp"
     record = {"host": layout.host, "platform": platform, "version": info["version"],
-              "zip": zip_path.name, "zip_sha256": hashlib.sha256(zip_path.read_bytes()).hexdigest(),
+              "zip": zip_path.name, "zip_sha256": path_hash(zip_path),
               "installed_work": str(layout.work), "installed_skill": str(layout.skill),
               "commit": os.environ.get("GITHUB_SHA"), "run_id": os.environ.get("GITHUB_RUN_ID"),
               "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"), "status": "failed"}

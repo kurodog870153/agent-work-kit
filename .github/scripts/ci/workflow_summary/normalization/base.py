@@ -27,13 +27,19 @@ CLI_STEPS = (
     ("Clippy", "Check Rust lints", None),
     ("Workspace Tests", "Run Rust unit and integration tests", "test"),
     ("Doc Tests", "Run Rust doc tests", "doc"),
-    ("Test Results Enforcement", "Enforce Rust test results", None),
+    ("Rust Test Report", "Report and enforce Rust test results", None),
     ("Release Binary Build", "Build Work and Skill release binaries", None),
     ("Binary Host Simulation", "Simulate Host behaviour with the release binaries", "binary"),
 )
-CLI_ENV = ("runner_os", "runner_arch", "runner_image", "toolchain", "rustc", "cargo", "target")
+CLI_ENV = ("runner_os", "runner_arch", "runner_image", "toolchain", "rustc", "cargo", "target", "python_version")
 PACKAGE_ENV = ("runner_label", "runner_os", "cpu_architecture", "runner_image_name", "runner_image_version",
                "os_name", "os_version", "os_build")
+
+
+def _python_version(raw):
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", raw):
+        return raw
+    return None
 
 
 def _fields(raw, keys):
@@ -59,7 +65,21 @@ def _row_from_record(name, raw, source, issue=None, *, phase=False):
 
 
 def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues):
+    from package_validation_results import (
+        DOWNLOADER_CLI_PHASE, DOWNLOADER_RECOVERY_PHASE, PACKAGE_HOST_PHASES, PACKAGE_SHARED_PHASES, platform_installer_phases,
+    )
+
     platforms, diagnostics = [], []
+    installer_labels = {
+        "macos-uid-lock": "macOS UID Lock",
+        "windows-sid-mutex": "Windows SID Mutex",
+        "windows-powershell-batch-codex": "Windows PowerShell 5.1 Batch (Codex, Exit 37 and Success Control)",
+        "windows-powershell-batch-claude": "Windows PowerShell 5.1 Batch (Claude)",
+    }
+    shared_downloader = (
+        ("Downloader CLI Checks", DOWNLOADER_CLI_PHASE),
+        ("Downloader Interruption Recovery", DOWNLOADER_RECOVERY_PHASE),
+    )
     for platform, os_name, role, arch in PLATFORMS:
         def record(key):
             return evidence.get((platform, key))
@@ -73,6 +93,18 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
 
         def observed(label, key, *, phase=False):
             return _row_from_record(label, record(key), source(key), issues.get((platform, key)), phase=phase)
+
+        def package_proof(label, key, parent, *, phase=True):
+            proof = observed(label, key, phase=phase)
+            # A parent may establish non-execution, but does not measure child phases.
+            if parent.issue == "Unresolved Producer Attempt" or (
+                parent.source and proof.source and parent.source.attempt > proof.source.attempt
+                and parent.status is not Status.PASSED
+            ):
+                return validation(label, Status.UNAVAILABLE, source=proof.source, issue="Unresolved Producer Attempt")
+            if parent.status is Status.SKIPPED:
+                return with_evidence(validation(label, Status.SKIPPED, source=parent.source), proof)
+            return proof
 
         cli_job = f"validate-and-build-cli-{role}"
         package_job = f"build-and-verify-{role}-package"
@@ -97,11 +129,13 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
         package = (
             step("Native Architecture", package_job, f"Require native {arch} runner"),
             step("Native Regression", package_job, f"Verify {os_name} installer prerequisites"),
-            step("Batch Line Endings", package_job, "Verify batch line endings") if role == "windows"
-            else validation("Batch Line Endings", Status.NOT_APPLICABLE, platform=platform),
             step("Binary Identity", package_job, "Verify validated binary identity"),
         )
         combined = step("Package Execution", package_job, f"Package and verify {os_name} ZIP")
+        package += tuple(
+            replace(package_proof(label, phase, combined), platform=platform)
+            for label, phase in shared_downloader
+        )
         installed = step("Installer E2E", package_job, f"Verify {os_name} release installation")
         checksum = step("Package Checksum Verification", checksum_job, f"Verify {os_name} package checksums")
         manifest = record("package-checksums") or {}
@@ -112,19 +146,8 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
         for host in HOSTS:
             for label, key in (("Package Build", "package-build"), ("Package Integrity", "package-integrity"),
                                ("Downloader E2E", "downloader"), ("Installed Host Smoke", "installed-host")):
-                proof = observed(label, f"{key}-{host}", phase=key != "installed-host")
                 parent = installed if key == "installed-host" else combined
-                # A parent may establish non-execution, but never a child's
-                # result or duration on cancellation/failure. Old consumed
-                # reports remain traceable, not evidence of a newer step.
-                if parent.issue == "Unresolved Producer Attempt" or (
-                    parent.source and proof.source and parent.source.attempt > proof.source.attempt
-                    and parent.status is not Status.PASSED
-                ):
-                    proof = validation(label, Status.UNAVAILABLE, source=proof.source,
-                                       issue="Unresolved Producer Attempt")
-                elif parent.status is Status.SKIPPED:
-                    proof = with_evidence(validation(label, Status.SKIPPED, source=parent.source), proof)
+                proof = package_proof(label, f"{key}-{host}", parent, phase=key != "installed-host")
                 hosts.append(replace(proof, platform=platform, host=host))
             metadata = record(f"package-metadata-{host}") or {}
             environment = metadata.get("tested_environment")
@@ -176,11 +199,11 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
             diagnostics.append(evidence_issue("Package Checksums", issues.get((platform, "package-checksums"),
                                                                                "Missing Evidence File"),
                                               source=manifest_source, platform=platform))
-        if (rust[-1].status is Status.PASSED or package[3].status is Status.PASSED) and not hashes:
+        if (rust[-1].status is Status.PASSED or package[2].status is Status.PASSED) and not hashes:
             diagnostics.append(evidence_issue("Binary Identity", issues.get((platform, "binary-identity"),
                                                                              "Missing Required Field"),
                                               source=source("binary-identity"), platform=platform))
-        core = observed("Installer Core", "installer-core", phase=True)
+        core = package_proof("Installer Core", "installer-core", combined)
         raw_core = record("installer-core") or {}
         recovery = raw_core.get("cross_volume_recovery")
         recovery_availability = Availability.NOT_MEASURED
@@ -191,11 +214,9 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
         elif core.status is Status.PASSED and recovery == {"status": "skipped", "reason": RECOVERY_SKIP}:
             recovery_status, reason = Status.SKIPPED, RECOVERY_SKIP
             recovery_availability = Availability.NOT_EXECUTED
-        elif (core.status is Status.UNAVAILABLE and combined.status is Status.SKIPPED
-              and not combined.issue and core.issue in ("Missing Evidence File", "Unresolved Producer Attempt")):
+        elif core.status is Status.SKIPPED and not core.issue:
             recovery_status = Status.SKIPPED
             recovery_availability = Availability.NOT_EXECUTED
-            core = with_evidence(validation("Installer Core", Status.SKIPPED, source=combined.source), core)
         else:
             recovery_status, recovery_issue = Status.UNAVAILABLE, "Invalid Evidence" if raw_core else core.issue
             recovery_availability = Availability.UNAVAILABLE
@@ -209,6 +230,8 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
                            doc_not_executed=rust[4].status is Status.SKIPPED)
         rust_context = binary.get("environment")
         rust_context = rust_context if isinstance(rust_context, dict) else {}
+        rust_report = {**rust_report, "python_version": _python_version(rust_report.get("python_version"))}
+        rust_context = {**rust_context, "python_version": _python_version(rust_context.get("python_version"))}
         rust_values = _fields({**rust_context, **{key: rust_report[key] for key in CLI_ENV
                                                 if rust_report.get(key)}}, CLI_ENV)
         rust_skipped = step_result("CLI Runner Environment", jobs.get(cli_job),
@@ -249,8 +272,32 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
             "installer-core", "package-metadata-codex", "package-metadata-claude",
             "installed-host-codex", "installed-host-claude",
         ) if source(key) is not None), None)
+        platform_phases = platform_installer_phases(platform)
+        native_regression = package[1]
+        platform_installer = tuple(
+            replace(package_proof(installer_labels[key], key, native_regression if index == 0 else installed),
+                    platform=platform)
+            for index, key in enumerate(platform_phases)
+        )
+        if role == "windows":
+            platform_installer += (step("Windows Batch Line Endings", package_job, "Verify batch line endings"),)
+        phase_names = (*PACKAGE_SHARED_PHASES, *platform_phases,
+                       *(f"{action}-{host}" for action in PACKAGE_HOST_PHASES for host in HOSTS))
+        phase_versions = {key: _python_version(phase.get("python_version"))
+                          for key in phase_names if (phase := record(key)) is not None}
+        versions = set(phase_versions.values())
+        package_version = next(iter(versions)) if len(versions) == 1 else None
+        runtime_source = source(next(iter(phase_versions))) if phase_versions else None
+        package_runtime_step = step_result("Package Python", jobs.get(package_job),
+                                           "Set up validation Python", job_sources.get(package_job))
+        package_runtime_skipped = package_runtime_step.status is Status.SKIPPED
+        if package_version is None and not package_runtime_skipped:
+            diagnostics.append(evidence_issue("Package Python",
+                                              "Conflicting Evidence" if len(versions - {None}) > 1
+                                              else "Missing Required Field",
+                                              source=runtime_source, platform=platform))
         platforms.append(PlatformValidation(
-            platform, tuple(rust), package, tuple(hosts), (replace(core, platform=platform), recovery_row, installed),
+            platform, tuple(rust), package, tuple(hosts), (replace(core, platform=platform), recovery_row, installed, *platform_installer),
             checksum, stats, value(rust_values, source("rust-tests"),
                                    missing=Availability.NOT_EXECUTED if rust_skipped else Availability.UNAVAILABLE),
             value(package_values, source("package-metadata-codex"),
@@ -261,6 +308,8 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
             tuple(replace(job_result(label, jobs.get(key), job_sources.get(key)), platform=platform)
                   for label, key in (("CLI Job", cli_job), ("Package Job", package_job), ("Checksum Job", checksum_job))),
             artifact_sources, package_producer,
+            value(package_version, runtime_source, missing=(
+                Availability.NOT_EXECUTED if package_runtime_skipped else Availability.UNAVAILABLE)),
         ))
     shared = tuple(job_result(label, jobs.get(key), job_sources.get(key)) for label, key in (
         ("Preflight", "preflight"), ("Strict Evidence Gate", "strict-validation-evidence"),
@@ -278,4 +327,14 @@ def normalize_base(result, jobs, job_sources, evidence, evidence_sources, issues
         if contradictory or any(item.status is ComparisonStatus.MISMATCH for item in comparisons):
             diagnostics.append(evidence_issue("Strict Evidence Validation", "Conflicting Evidence",
                                               source=shared[1].source))
-    return BaseValidation(result, preflight, shared[1], STRICT_SCOPE, tuple(platforms), comparisons, shared), diagnostics
+    preflight_source = evidence_sources.get("preflight-python")
+    preflight_version = _python_version(evidence.get("preflight-python"))
+    preflight_runtime = step_result("Preflight Python", jobs.get("preflight"),
+                                    "Record preflight Python runtime", job_sources.get("preflight"))
+    preflight_skipped = preflight_runtime.status is Status.SKIPPED and preflight_source is None
+    if preflight_version is None and not preflight_skipped:
+        diagnostics.append(evidence_issue("Preflight Python", issues.get("preflight-python", "Missing Required Field"),
+                                          source=preflight_source))
+    return BaseValidation(result, preflight, shared[1], STRICT_SCOPE, tuple(platforms), comparisons, shared,
+                          preflight_python=value(preflight_version, preflight_source, missing=(
+                              Availability.NOT_EXECUTED if preflight_skipped else Availability.UNAVAILABLE))), diagnostics

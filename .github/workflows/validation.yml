@@ -3,6 +3,8 @@ name: base validation
 on:
   workflow_call:
     outputs:
+      preflight-python:
+        value: ${{ jobs.preflight.outputs.python-runtime }}
       macos-package-attempt:
         value: ${{ jobs.confirm-base-validation.outputs.macos-package-attempt }}
       windows-package-attempt:
@@ -23,6 +25,8 @@ permissions:
 jobs:
   preflight:
     name: validate base preflight
+    outputs:
+      python-runtime: ${{ steps.python-runtime.outputs.evidence }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out selected ref
@@ -36,11 +40,26 @@ jobs:
       - name: Check workflow YAML syntax
         shell: bash
         run: ruby -e 'require "yaml"; Dir[".github/workflows/*.{yml,yaml}"].each { YAML.parse_file(it) }'
+      - name: Set up validation Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - name: Record preflight Python runtime
+        id: python-runtime
+        shell: bash
+        run: |
+          python3 -B -c 'import json, os, platform; print("evidence=" + json.dumps({
+              "python_version": platform.python_version(), "commit": os.environ["GITHUB_SHA"],
+              "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+          }))' >> "$GITHUB_OUTPUT" || echo 'Preflight Python runtime evidence unavailable' >&2
       - name: Check approved workflow actions
         shell: bash
         run: python3 -B .github/scripts/release/check_workflow_actions.py
       - name: Set up validation Python dependencies
-        uses: ./.github/actions/setup-validation-python
+        shell: bash
+        run: |
+          PYYAML_FORCE_LIBYAML=0 python -m pip install PyYAML==6.0.3
+          python -c 'import yaml; print(yaml.__version__)'
       - name: Test platform-independent scripts
         shell: bash
         run: |
@@ -107,6 +126,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Set up validation Python
+        uses: ./.github/actions/setup-validation-python
       - name: Validate cross-platform evidence
         uses: ./.github/actions/strict-validation-evidence
         with:

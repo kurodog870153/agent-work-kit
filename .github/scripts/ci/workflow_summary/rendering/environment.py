@@ -4,6 +4,7 @@ from .markdown import PLATFORMS, Detail, display, heading, join, literal, source
 
 CLI = (
     ("Runner OS", "runner_os"), ("CPU Architecture", "runner_arch"), ("Runner Image", "runner_image"),
+    ("Python Version", "python_version"),
     ("Rust Toolchain", "toolchain"), ("Rust Compiler", "rustc"), ("Cargo", "cargo"), ("Target Triple", "target"),
 )
 PACKAGE = (
@@ -24,6 +25,13 @@ def environment_section(data, index):
 
     cli, cli_abnormal = runner("cli_environment", CLI)
     package, package_abnormal = runner("package_environment", PACKAGE)
+    runtimes = (data.base.preflight_python, *(item.package_python for item in data.base.platforms))
+    runtime_table = table(("Runner", "Python Version"), (
+        (label, display(runtime, literal) if runtime is not None else "Unavailable")
+        for label, runtime in zip(("Preflight", *(f"{name} Package" for name in PLATFORMS)), runtimes, strict=True)
+    ))
     return [Detail("Detailed Runner Environment", join(
+        heading(3, "Python Runtime", runtime_table),
         heading(3, "CLI Runner", cli), heading(3, "Package Runner", package),
-    ), len(CLI) + len(PACKAGE), source_link(data.context), cli_abnormal or package_abnormal)]
+    ), len(CLI) + len(PACKAGE) + len(runtimes), source_link(data.context), cli_abnormal or package_abnormal
+       or any(item and item.availability is Availability.UNAVAILABLE for item in runtimes))]

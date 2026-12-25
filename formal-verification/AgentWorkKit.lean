@@ -31,6 +31,7 @@ public import AgentWorkKit.Contract.Fields
 public import AgentWorkKit.Contract.Boundary
 public import AgentWorkKit.Contract.Presentation
 
+public import AgentWorkKit.Installer.Contract
 public import AgentWorkKit.Installer.Identity
 public import AgentWorkKit.Installer.Ownership
 public import AgentWorkKit.Installer.Lock

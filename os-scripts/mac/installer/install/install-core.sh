@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
 
+installer_load_for_entry() {
+    local mode="$1" root="$2" modules="$3" directory
+    source "$modules/contract.sh" || return 1
+    if [[ "$mode" == package && "$modules" == "${root%/}/installer" ]]; then
+        directory="$modules/common"
+    elif [[ "$modules" == */os-scripts/mac/installer ]]; then
+        # Source and the native Core fixture both execute repository modules.
+        directory="${modules%/mac/installer}/common/installer"
+    else
+        return 1
+    fi
+    installer_load_contract "$directory" || { printf 'Error: invalid installer contract.\n' >&2; return 1; }
+}
+
 # Hold one UID-scoped installation lock from selection through transaction cleanup.
 installer_run() {
     local mode="$1" root="$2" helper lock_build='' result
     shift 2
     local module_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
     local installer_dir="$(cd -- "$module_dir/.." && pwd -P)"
-    source "$installer_dir/cli/parse-options.sh"
+    installer_load_for_entry "$mode" "$root" "$installer_dir" || return 1
+    source "$installer_dir/cli/parse-options.sh" || return 1
     installer_cli_parse "$@" || return 2
     if [[ "$installer_cli_action" == help ]]; then installer_cli_usage; return 0; fi
     if [[ "$mode" == source ]]; then
@@ -36,6 +51,7 @@ installer_root="$2"
 shift 2
 module_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 installer_dir="$(cd -- "$module_dir/.." && pwd -P)"
+installer_load_for_entry "$installer_mode" "$installer_root" "$installer_dir" || exit 1
 source "$installer_dir/cli/parse-options.sh"
 source "$installer_dir/state/state.sh"
 source "$installer_dir/target/preflight.sh"
@@ -69,8 +85,8 @@ selected_host="$installer_cli_host"
 if [[ -z "$selected_host" ]]; then
     choice="$(installer_prompt 'Select Host: 1) Codex, 2) Claude Code' '')" || exit 1
     case "$choice" in
-        1) selected_host=codex ;;
-        2) selected_host=claude ;;
+        1) selected_host="${installer_hosts[0]}" ;;
+        2) selected_host="${installer_hosts[1]}" ;;
         *) installer_fail 'Host selection is required'; exit 1 ;;
     esac
 fi
@@ -93,14 +109,12 @@ fi
 installer_version_valid "$version" && installer_version_valid "$rust_version" ||
     { installer_fail 'release or Rust workspace version is missing or invalid'; exit 1; }
 installer_sources_safe "$installer_root" || exit 1
-installer_global_source="$installer_root/instructions/global-instructions.md"
+installer_global_source="$installer_root/$installer_global_template"
 
 # --- Locations -----------------------------------------------------------------------------------------------
-if [[ "$selected_host" == codex ]]; then
-    default_global_dir="$HOME/.codex"; global_filename=AGENTS.md
-else
-    default_global_dir="$HOME/.claude"; global_filename=CLAUDE.md
-fi
+host_index="$(installer_host_index "$selected_host")" || exit 1
+default_global_dir="$HOME/${installer_global_parents[host_index]}"
+global_filename="${installer_global_files[host_index]}"
 base_input="${installer_cli_base_dir:-$HOME}"
 if [[ -z "$installer_cli_base_dir" && "$installer_cli_non_interactive" != 1 ]]; then
     choice="$(installer_prompt "Base directory: 1) default ($base_input), 2) custom" 1)" || exit 1
@@ -123,8 +137,8 @@ if installer_path_overlaps "$installer_install_dir" "$installer_host_skills_dir"
     installer_fail 'installation directory must not overlap the Host Skills directory'; exit 1
 fi
 installer_skills_dir="$installer_install_dir/skills"
-installer_tx="${installer_install_dir%/*}/.agent-work-kit-txn"
-installer_legacy_tx="$installer_install_dir/.agent-work-kit-txn"
+installer_tx="${installer_install_dir%/*}/$installer_tx_basename"
+installer_legacy_tx="$installer_install_dir/$installer_tx_basename"
 source_directory="$(cd -- "$installer_root" && pwd -P)" || exit 1
 working_directory="$(pwd -P)" || exit 1
 for managed in "$installer_install_dir" "$installer_host_skills_dir/work" "$installer_host_skills_dir/tooling"; do
@@ -173,7 +187,7 @@ elif [[ "$installer_cli_non_interactive" != 1 ]]; then
     [[ "$choice" == y ]] && global_enabled=1 || global_enabled=0
 fi
 if [[ -z "$response_language" ]]; then
-    default_language="${installer_state_response_language:-auto}"
+    default_language="${installer_state_response_language:-$installer_language_default}"
     response_language="$default_language"
     if [[ "$global_enabled" == 1 && "$installer_cli_non_interactive" != 1 ]]; then
         IFS= read -r -p "Response language [$default_language] " answer ||
@@ -280,7 +294,7 @@ installer_transaction_failed() {
 installer_create_directories "${installer_install_dir%/*}" || { installer_remove_created_directories; installer_fail 'could not create the Skills directory'; exit 1; }
 if ! installer_tx_begin; then installer_remove_created_directories; installer_fail 'could not start the installation transaction'; exit 1; fi
 installer_record_created=1
-installer_inject prepare || installer_transaction_failed 'prepare failed'
+installer_inject "${installer_phases[0]}" || installer_transaction_failed 'prepare failed'
 installer_stage_payload && installer_build_manifest || installer_transaction_failed 'could not prepare installation resources'
 installer_state_write "$installer_tx/staged/state" "$selected_host" "$version" "$rust_version" "$installer_base_dir" \
     "$installer_global_dir" "$response_language_json" "${installer_new_files[@]}" || installer_transaction_failed 'could not prepare install state'
@@ -289,18 +303,18 @@ installer_create_directories "$installer_host_skills_dir" && { [[ -z "$installer
     installer_transaction_failed 'could not create installation directories'
 [[ -z "$installer_global_target" ]] || installer_global_target_separate "$installer_global_target" ||
     installer_transaction_failed 'Global Instructions overlap an installation target'
-plan=(root host-work host-tooling)
-[[ "$installer_global_action" != install && "$installer_global_action" != replace ]] || plan+=(global)
+plan=("${installer_participants[@]}")
+[[ "$installer_global_action" != install && "$installer_global_action" != replace ]] || plan+=("$installer_external")
 installer_tx_write_plan "${plan[@]}" || installer_transaction_failed 'could not record the installation plan'
 installer_log 'prepared'
 for name in "${plan[@]}"; do
     installer_tx_apply_component "$name" || installer_transaction_failed "could not apply $name"
 done
-installer_inject verify || installer_transaction_failed 'verification failed'
+installer_inject "${installer_phases[2]}" || installer_transaction_failed 'verification failed'
 installer_verify_installation || installer_transaction_failed 'installed result failed verification'
 installer_log 'applied and verified'
-installer_inject commit || installer_transaction_failed 'commit failed'
-: > "$installer_tx/committed" || installer_transaction_failed 'could not commit the installation'
-installer_inject after-commit || exit 1
+installer_inject "${installer_phases[3]}" || installer_transaction_failed 'commit failed'
+: > "$installer_tx/$installer_tx_marker" || installer_transaction_failed 'could not commit the installation'
+installer_inject "${installer_phases[4]}" || exit 1
 installer_tx_finish || { installer_fail 'installation is committed; rerun the installer to finish cleanup'; exit 1; }
 printf 'Installed Work, Tooling, Shared and the Work/Skill CLI for %s.\n' "$selected_host"

@@ -57,6 +57,12 @@ $scratch = [string] $args[1]
 $cli = @()
 if ($args.Count -gt 2) { $cli = [string[]] $args[2..($args.Count - 1)] }
 $releaseTag = '__AGENT_WORK_KIT_RELEASE_TAG__'
+$installerHosts = '__INSTALLER_HOSTS__'.Split(' ')
+$installerOptions = @{}
+foreach ($row in '__INSTALLER_OPTIONS__'.Split(' ')) {
+    $name, $canonical, $arity, $kind = $row.Split(':')
+    $installerOptions[$name] = @{ Canonical = $canonical; Arity = $arity; Kind = $kind }
+}
 $selectedHost = $null
 $nonInteractive = $false
 $verbose = $false
@@ -64,12 +70,14 @@ for ($index = 0; $index -lt $cli.Count; $index++) {
     $flag = $cli[$index]
     if ($flag -ceq '--non-interactive') { $nonInteractive = $true }
     if ($flag -ceq '--verbose') { $verbose = $true }
-    if ($flag -cin @('--base-dir', '--instructions-dir', '--global-instructions', '--response-language')) {
+    if (-not $installerOptions.ContainsKey($flag)) { continue }
+    $option = $installerOptions[$flag]
+    if ($option.Arity -ceq '1' -and $option.Kind -cne 'host') {
         if ($index + 1 -lt $cli.Count -and -not $cli[$index + 1].StartsWith('--')) { $index++ }
         continue
     }
     if ($flag -cne '--host') { continue }
-    if ($null -ne $selectedHost -or $index + 1 -ge $cli.Count -or $cli[$index + 1] -cnotin @('codex', 'claude')) {
+    if ($null -ne $selectedHost -or $index + 1 -ge $cli.Count -or $cli[$index + 1] -cnotin $installerHosts) {
         [Console]::Error.WriteLine('Error: invalid --host.')
         exit 2
     }
@@ -82,7 +90,7 @@ if ($null -eq $selectedHost) {
         exit 2
     }
     $choice = Read-Host 'Select Host: 1) Codex, 2) Claude Code'
-    $selectedHost = switch ($choice) { '1' { 'codex' } '2' { 'claude' } default { $null } }
+    $selectedHost = switch ($choice) { '1' { $installerHosts[0] } '2' { $installerHosts[1] } default { $null } }
     if ($null -eq $selectedHost) { [Console]::Error.WriteLine('Error: Host selection is required.'); exit 2 }
     $cli += @('--host', $selectedHost)
 }

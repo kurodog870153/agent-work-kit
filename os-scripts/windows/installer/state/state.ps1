@@ -25,7 +25,7 @@ function Get-InstallerActualManifest {
     $lines = [System.Collections.Generic.List[string]]::new()
     $sourceRoot = Join-Path $InstallDir 'skills'
     if (-not (Test-InstallerDirectoryPathSafe $sourceRoot) -or -not (Test-Path -LiteralPath $sourceRoot -PathType Container)) { return $null }
-    if (@(Get-ChildItem -LiteralPath $InstallDir -Force | Where-Object { $_.Name -cnotin @('skills', 'bin', 'install-state.json') }).Count -ne 0 -or
+    if (@(Get-ChildItem -LiteralPath $InstallDir -Force | Where-Object { $_.Name -cnotin @('skills', 'bin', $script:InstallerContract.State['state-file']) }).Count -ne 0 -or
         @(Get-ChildItem -LiteralPath $sourceRoot -Force | Where-Object { $_.Name -cnotin @('work', 'tooling', 'shared') }).Count -ne 0) { return $null }
     foreach ($file in @((Join-Path $sourceRoot 'work/instructions/instructions.md'), (Join-Path $sourceRoot 'tooling/instructions/instructions.md'),
                         (Join-Path $sourceRoot 'shared/bootstrap.md'), (Join-Path $InstallDir 'bin/work.exe'), (Join-Path $InstallDir 'bin/skill.exe'))) {
@@ -55,7 +55,7 @@ function Get-InstallerActualManifest {
         $items = @(Get-ChildItem -LiteralPath $dir -Force)
         if ($items.Count -ne 1 -or $items[0].Name -cne 'SKILL.md') { return $null }
         if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Test-InstallerReparse (Get-Item -LiteralPath $file -Force))) { return $null }
-        $lines.Add("$(Get-InstallerFileSha256 -Path $file)  host-skills/$name/SKILL.md")
+        $lines.Add("$(Get-InstallerFileSha256 -Path $file)  $($script:InstallerContract.Resources["host-$name"].Path)")
     }
     return @($lines | Sort-Object { $_ } -CaseSensitive)
 }
@@ -71,12 +71,13 @@ function Test-InstallerManifestMatches {
 # Validate the narrow JSON grammar before ConvertFrom-Json (which can collapse duplicate keys).
 function ConvertTo-InstallerResponseLanguage {
     param([string] $Value)
-    if ($Value -match '[\x00-\x1f\x7f-\x9f\u2028\u2029]') { throw 'invalid response language' }
-    $normalized = [regex]::Replace($Value, '\A[\x20\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+|[\x20\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+\z', '')
-    if ([Text.UTF8Encoding]::new($false, $true).GetByteCount($normalized) -gt 256) {
+    $trim = $script:InstallerContract.Ranges['language-trim']
+    if ($Value -cmatch "[$($script:InstallerContract.Ranges['language-reject'])]") { throw 'invalid response language' }
+    $normalized = [regex]::Replace($Value, "\A[$trim]+|[$trim]+\z", '')
+    if ([Text.UTF8Encoding]::new($false, $true).GetByteCount($normalized) -gt [int]$script:InstallerContract.State["language-max-utf8-bytes"]) {
         throw 'response language exceeds 256 UTF-8 bytes'
     }
-    if ($normalized -cmatch '\A[aA][uU][tT][oO]\z') { return 'auto' }
+    if ($normalized -cmatch '\A[aA][uU][tT][oO]\z') { return $script:InstallerContract.State['language-default'] }
     return $normalized
 }
 
@@ -112,10 +113,10 @@ function Test-InstallerStateJson {
         # Decode escape sequences in keys before checking duplicates.
         $key = (ConvertFrom-Json -InputObject ('{"key":' + $token.Value + '}') -ErrorAction Stop).key
         if ($depth -eq 1) {
-            if ($key -cnotin @('files','global_instructions_dir','response_language','host','base_dir','rust_workspace_version','status','version') -or $rootNames -ccontains $key) { return $false }
+            if ($key -cnotin $script:InstallerContract.RootKeys -or $rootNames -ccontains $key) { return $false }
             $rootNames += $key
         } else {
-            if ($key -cnotin @('path','sha256') -or $recordNames -ccontains $key) { return $false }
+            if ($key -cnotin $script:InstallerContract.FileKeys -or $recordNames -ccontains $key) { return $false }
             $recordNames += $key
         }
     }
@@ -132,11 +133,11 @@ function Read-InstallerState {
         if (-not (Test-InstallerStateJson $text)) { return $null }
         $value = ConvertFrom-Json -InputObject $text -ErrorAction Stop
     } catch { return $null }
-    $keys = @('files','global_instructions_dir','response_language','host','base_dir','rust_workspace_version','status','version')
+    $keys = $script:InstallerContract.RootKeys
     if ($value -isnot [pscustomobject] -or @($value.PSObject.Properties).Count -ne $keys.Count) { return $null }
     foreach ($key in $keys) { if ($value.PSObject.Properties.Name -cnotcontains $key) { return $null } }
-    if ($value.host -isnot [string] -or $value.host -cnotin @('codex', 'claude') -or
-        $value.status -isnot [string] -or $value.status -cne 'installed' -or
+    if ($value.host -isnot [string] -or -not $script:InstallerContract.Hosts.ContainsKey($value.host) -or
+        $value.status -isnot [string] -or $value.status -cne $script:InstallerContract.State.status -or
         -not (Test-InstallerVersion $value.version) -or -not (Test-InstallerVersion $value.rust_workspace_version)) { return $null }
     if ($value.response_language -isnot [string] -or $value.response_language.Length -eq 0) { return $null }
     try {
@@ -148,7 +149,7 @@ function Read-InstallerState {
         ($value.global_instructions_dir -isnot [string] -or $value.global_instructions_dir -match '[\x00-\x1f\x7f]' -or -not (Test-InstallerAbsolutePath $value.global_instructions_dir))) { return $null }
     if ($value.files -isnot [array] -or $value.files.Count -eq 0) { return $null }
     $seen = @()
-    $globalName = if ($value.host -ceq 'claude') { 'CLAUDE.md' } else { 'AGENTS.md' }
+    $globalName = $script:InstallerContract.Hosts[$value.host].File
     $globalCount = 0
     foreach ($file in $value.files) {
         if ($file -isnot [pscustomobject] -or @($file.PSObject.Properties).Count -ne 2 -or
@@ -163,7 +164,7 @@ function Read-InstallerState {
     if (($null -eq $value.global_instructions_dir -and $globalCount -ne 0) -or
         ($null -ne $value.global_instructions_dir -and $globalCount -ne 1)) { return $null }
     foreach ($name in 'work', 'tooling') {
-        if ($seen -cnotcontains "host-skills/$name/SKILL.md") { return $null }
+        if ($seen -cnotcontains ($script:InstallerContract.Resources["host-$name"].Path)) { return $null }
     }
     return $value
 }
@@ -191,7 +192,7 @@ function Write-InstallerState {
     $globalJson = if ([string]::IsNullOrEmpty($GlobalDir)) { 'null' } else { ConvertTo-Json -InputObject $GlobalDir -Compress }
     $lines.Add('  "global_instructions_dir": ' + $globalJson + ',')
     $lines.Add('  "response_language": ' + (ConvertTo-Json -InputObject $ResponseLanguage -Compress) + ',')
-    $lines.Add('  "status": "installed",')
+    $lines.Add('  "status": "' + $script:InstallerContract.State.status + '",')
     $lines.Add('  "files": [')
     [string[]] $sorted = @(foreach ($entry in $Files) { $entry.Substring(66) + '  ' + $entry.Substring(0, 64) })
     [Array]::Sort($sorted, [StringComparer]::Ordinal)

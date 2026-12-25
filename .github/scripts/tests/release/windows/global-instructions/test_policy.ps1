@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../../../../..')).Path
+. (Join-Path $repoRoot 'os-scripts/windows/installer/contract.ps1')
+Import-InstallerContract (Join-Path $repoRoot 'os-scripts/common/installer')
 . (Join-Path $repoRoot 'os-scripts/windows/installer/state/state.ps1')
 . (Join-Path $repoRoot 'os-scripts/windows/installer/global-instructions/policy.ps1')
 . (Join-Path $repoRoot 'os-scripts/windows/installer/install/resources.ps1')

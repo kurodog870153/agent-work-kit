@@ -24,17 +24,24 @@ installer_state_clear() {
 # Decode using the macOS system JavaScript engine; no third-party parser or installed CLI.
 # JSON.parse alone silently accepts repeated keys, so check decoded keys in each object.
 installer_state_decode() {
-    /usr/bin/osascript -l JavaScript - "$@" 3<&0 <<'JXA'
+    /usr/bin/osascript -l JavaScript - "$@" "${installer_state_keys[*]}" "${installer_file_keys[*]}" "${installer_hosts[*]}" \
+        "$installer_status" "$installer_trim" "$installer_reject" "$installer_language_limit" "$installer_language_default" 3<&0 <<'JXA'
 ObjC.import('Foundation');
-function normalizeLanguage(value) {
-    if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
+function characterClass(ranges) {
+    return '[' + ranges.slice(0, -1).split(',').map(function (range) {
+        return '\\u' + range.replace('-', '-\\u');
+    }).join('') + ']';
+}
+function normalizeLanguage(value, argv) {
+    if (typeof value !== 'string' || new RegExp(characterClass(argv[6])).test(value)) {
         throw new Error('invalid response language');
     }
-    value = value.replace(/^[\u0020\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+|[\u0020\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+$/g, '');
-    if (encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, 'x').length > 256) {
-        throw new Error('response language exceeds 256 UTF-8 bytes');
+    var trim = characterClass(argv[5]);
+    value = value.replace(new RegExp('^' + trim + '+|' + trim + '+$', 'g'), '');
+    if (encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, 'x').length > Number(argv[7])) {
+        throw new Error('response language exceeds ' + argv[7] + ' UTF-8 bytes');
     }
-    return /^[aA][uU][tT][oO]$/.test(value) ? 'auto' : value;
+    return /^[aA][uU][tT][oO]$/.test(value) ? argv[8] : value;
 }
 function exactKeys(value, keys) {
     return value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -61,26 +68,26 @@ function run(argv) {
         var data = input.readDataToEndOfFile;
         var raw = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding));
         if (typeof raw !== 'string' || raw[0] !== '.') throw new Error('invalid response language encoding');
-        var language = normalizeLanguage(raw.slice(1));
+        var language = normalizeLanguage(raw.slice(1), argv);
         return language + '\t' + JSON.stringify(language);
     }
     var text = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null));
     if (typeof text !== 'string') throw new Error('invalid state encoding');
     var state = JSON.parse(text);
     rejectDuplicates(text);
-    if (!exactKeys(state, ['host', 'version', 'rust_workspace_version', 'base_dir', 'global_instructions_dir', 'response_language', 'status', 'files']) ||
-        (state.host !== 'codex' && state.host !== 'claude') || state.status !== 'installed' ||
+    if (!exactKeys(state, argv[1].split(' ')) ||
+        argv[3].split(' ').indexOf(state.host) < 0 || state.status !== argv[4] ||
         !Array.isArray(state.files) || state.files.length === 0) throw new Error('invalid state structure');
     function safeString(value) {
         return typeof value === 'string' && value.length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
     }
     if (![state.version, state.rust_workspace_version, state.base_dir].every(safeString) ||
         (state.global_instructions_dir !== null && (!safeString(state.global_instructions_dir) || state.global_instructions_dir[0] !== '/'))) throw new Error('invalid state fields');
-    if (!state.response_language || normalizeLanguage(state.response_language) !== state.response_language) throw new Error('invalid state response language');
+    if (!state.response_language || normalizeLanguage(state.response_language, argv) !== state.response_language) throw new Error('invalid state response language');
     var result = [state.host, state.version, state.rust_workspace_version, state.base_dir,
         state.global_instructions_dir === null ? '-' : state.global_instructions_dir, state.response_language];
     state.files.forEach(function (file) {
-        if (!exactKeys(file, ['path', 'sha256']) || !safeString(file.path) || !safeString(file.sha256) ||
+        if (!exactKeys(file, argv[2].split(' ')) || !safeString(file.path) || !safeString(file.sha256) ||
             !/^[A-Za-z0-9._/-]+$/.test(file.path) || !/^[0-9a-f]{64}$/.test(file.sha256)) throw new Error('invalid file record');
         result.push(file.sha256 + '  ' + file.path);
     });
@@ -108,8 +115,9 @@ installer_state_read() {
     installer_version_valid "${lines[1]}" && installer_version_valid "${lines[2]}" || return 1
     installer_derive_install_dir "${lines[3]}" "${lines[0]}" >/dev/null || return 1
     [[ "${lines[4]}" == '-' ]] || installer_path_valid "${lines[4]}" || return 1
-    global_name=AGENTS.md
-    [[ "${lines[0]}" != claude ]] || global_name=CLAUDE.md
+    local host_index
+    host_index="$(installer_host_index "${lines[0]}")" || return 1
+    global_name="${installer_global_files[host_index]}"
     for ((index=6; index<count; index++)); do
         [[ "${lines[index]}" =~ $re_entry ]] || return 1
         hash="${BASH_REMATCH[1]}"; relative="${BASH_REMATCH[2]}"
@@ -117,15 +125,15 @@ installer_state_read() {
         [[ "$seen" != *"|$relative|"* ]] || return 1
         seen="$seen$relative|"
         case "$relative" in
-            skills/work/*|skills/tooling/*|skills/shared/*|bin/*|host-skills/work/SKILL.md|host-skills/tooling/SKILL.md) ;;
-            "global/$global_name") global_count=$((global_count + 1)) ;;
+            "${installer_trees[0]}"/*|"${installer_trees[1]}"/*|"${installer_trees[2]}"/*|bin/*|"${installer_entries[0]}"|"${installer_entries[1]}") ;;
+            "$installer_global_prefix/$global_name") global_count=$((global_count + 1)) ;;
             *) return 1 ;;
         esac
         entries+=("$hash  $relative")
     done
     if [[ "${lines[4]}" != '-' ]]; then [[ "$global_count" == 1 ]] || return 1
     else [[ "$global_count" == 0 ]] || return 1; fi
-    [[ "$seen" == *"|host-skills/work/SKILL.md|"* && "$seen" == *"|host-skills/tooling/SKILL.md|"* ]] || return 1
+    [[ "$seen" == *"|${installer_entries[0]}|"* && "$seen" == *"|${installer_entries[1]}|"* ]] || return 1
     installer_state_host="${lines[0]}"
     installer_state_version="${lines[1]}"
     installer_state_rust_version="${lines[2]}"
@@ -148,7 +156,7 @@ installer_state_write() {
         if [[ -n "$global" ]]; then printf '  "global_instructions_dir": "%s",\n' "$global"
         else printf '  "global_instructions_dir": null,\n'; fi
         printf '  "response_language": %s,\n' "$language_json"
-        printf '  "status": "installed",\n  "files": [\n'
+        printf '  "status": "%s",\n  "files": [\n' "$installer_status"
         while IFS= read -r entry; do
             index=$((index + 1))
             printf '    {\n      "path": "%s",\n      "sha256": "%s"\n    }' "${entry#*  }" "${entry%%  *}"
@@ -163,7 +171,7 @@ installer_actual_manifest() {
     local install="$1" host_entries="${2:-$installer_host_skills_dir}" name dir file relative source="$1/skills"
     local unexpected
     installer_directory_path_safe "$install" && installer_directory_path_safe "$source" || return 1
-    unexpected="$(find "$install" -mindepth 1 -maxdepth 1 ! -name skills ! -name bin ! -name install-state.json -print -quit)" || return 1
+    unexpected="$(find "$install" -mindepth 1 -maxdepth 1 ! -name skills ! -name bin ! -name "$installer_state_file" -print -quit)" || return 1
     [[ -z "$unexpected" ]] || return 1
     unexpected="$(find "$source" -mindepth 1 -maxdepth 1 ! -name work ! -name tooling ! -name shared -print -quit)" || return 1
     [[ -z "$unexpected" ]] || return 1
@@ -185,6 +193,7 @@ installer_actual_manifest() {
         done < <(find "$dir" -type f -print0)
         [[ -z "$(find "$dir" ! -type f ! -type d -print -quit)" ]] || return 1
     done
+    local entry_index=0
     for name in work tooling; do
         dir="$host_entries/$name"
         [[ "$host_entries" == "$installer_host_skills_dir" ]] || dir="$host_entries/host-$name"
@@ -195,7 +204,8 @@ installer_actual_manifest() {
         [[ -f "$file" && ! -L "$file" ]] || return 1
         local digest
         digest="$(installer_sha256 "$file")" || return 1
-        printf '%s  host-skills/%s/SKILL.md\n' "$digest" "$name"
+        printf '%s  %s\n' "$digest" "${installer_entries[entry_index]}"
+        entry_index=$((entry_index+1))
     done
     dir="$install/bin"
     if [[ -e "$dir" || -L "$dir" ]]; then

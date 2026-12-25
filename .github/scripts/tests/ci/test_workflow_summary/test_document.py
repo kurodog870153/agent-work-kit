@@ -4,6 +4,8 @@ from hashlib import sha256
 import re
 import unittest
 
+from package_validation_results import platform_installer_phases
+
 from .fixtures import run_env
 
 from workflow_summary.context import read_context
@@ -16,7 +18,7 @@ from workflow_summary.normalization.release import PUBLICATION_JOBS
 from workflow_summary.normalization.status import measurement, step_result
 from workflow_summary.normalization.summary import normalize_summary
 from workflow_summary.rendering.document import render_summary
-from workflow_summary.rendering.markdown import timed
+from workflow_summary.rendering.markdown import literal, timed
 
 
 class WorkflowSummaryDocumentTests(unittest.TestCase):
@@ -51,7 +53,7 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
                                          conclusion="failure" if kind is WorkflowKind.PR else "success"),
             **{key: record() for _, key in PUBLICATION_JOBS},
         }
-        evidence, sources = {}, {}
+        evidence, sources = {"preflight-python": "3.14.5"}, {}
         for platform, os, role, arch in (
             ("macos-arm64", "macOS", "macos", "ARM64"), ("windows-x64-msvc", "Windows", "windows", "x64"),
         ):
@@ -73,12 +75,16 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
                                "test_ids_sha256": sha256(b"crate::test").hexdigest(),
                                "doc_tests": {"passed": 2, "failed": 0, "ignored": 0},
                                "phases": {"test": phase, "doc": phase},
-                               "runner_os": os, "runner_arch": arch, "runner_image": f"{role}-rust",
+                               "runner_os": os, "runner_arch": arch, "runner_image": f"{role}-rust", "python_version": "3.14.6",
                                "toolchain": f"1.100.0-{platform}", "rustc": "rustc 1.100.0",
                                "cargo": "cargo 1.100.0", "target": platform},
                 "binary-identity": {"sha256": identity}, "binary-simulation": phase,
-                "installer-core": {"exit_code": 0, "duration_seconds": 0, "cross_volume_recovery": recovery},
+                "installer-core": {"exit_code": 0, "duration_seconds": 0, "python_version": "3.14.7", "cross_volume_recovery": recovery},
             }
+            reports.update({key: {"exit_code": 0, "duration_seconds": 1, "python_version": "3.14.7"}
+                            for key in ("downloader-cli-checks", "downloader-interruption-recovery")})
+            reports.update({key: {"exit_code": 0, "duration_seconds": 1, "python_version": "3.14.7"}
+                            for key in platform_installer_phases(platform)})
             for host in ("codex", "claude"):
                 reports.setdefault("package-checksums", {})[f"test-{platform}-{host}.zip"] = "1" * 64
                 reports.update({
@@ -89,7 +95,7 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
                     }},
                     f"installed-host-{host}": {**phase, "zip": f"test-{platform}-{host}.zip",
                                                "zip_sha256": "1" * 64, "binary_sha256": identity},
-                    **{f"{name}-{host}": {"exit_code": 0, "duration_seconds": 10}
+                    **{f"{name}-{host}": {"exit_code": 0, "duration_seconds": 10, "python_version": "3.14.7"}
                        for name in ("package-build", "package-integrity", "downloader")},
                 })
             for key, report in reports.items():
@@ -161,7 +167,7 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
                     if kind is WorkflowKind.CREDENTIALS:
                         self.assertNotIn(label, text)
                     else:
-                        self.assertIn(f"| {label} | Passed |", text)
+                        self.assertIn(f"| {literal(label)} | Passed |", text)
                 self.assertEqual(text.count("<details"), text.count("</details>"))
                 for obsolete in ("Cargo Check", "Compile Tests", "CLI Smoke", "Step Details", "Actor"):
                     self.assertNotIn(obsolete, text)
@@ -178,7 +184,7 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
             "#### Host Phase Duration\n\n| Phase | macOS Codex | macOS Claude | Windows Codex | Windows Claude |"
             "\n| --- | --- | --- | --- | --- |",
             "| macOS Codex | macOS Claude | Windows Codex | Windows Claude |",
-            "| Batch Line Endings | N/A | Passed |", "Skipped — No separate Home volume available.",
+            "| Windows Batch Line Endings | Passed |", "Skipped — No separate Home volume available.",
             "| Cross-volume Recovery | Not Executed", "| Not Measured |",
             "| CLI Producer Attempt | 1 (Reused) | 1 (Reused) |", "rust-tests-macos-arm64-attempt-1",
             "Producer → Package → Installed", "| Workspace Test Identity | Matched |", "| Total | 1 | 1 |",
@@ -191,10 +197,36 @@ class WorkflowSummaryDocumentTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertIn(expected, text)
         self.assertNotIn("<details open>", text)
+        self.assertNotIn("N/A", text)
+        self.assertEqual(text.count("| Lean Proofs and Integrity |"), 1)
+        self.assertIn("| Installer Core | Passed | Passed |", text)
+        self.assertIn("| Cross-volume Recovery | Skipped — No separate Home volume available. | Passed |", text)
+        for label in ("macOS UID Lock", "Windows SID Mutex", "Windows Batch Line Endings",
+                      "Windows PowerShell 5.1 Batch (Codex, Exit 37 and Success Control)",
+                      "Windows PowerShell 5.1 Batch (Claude)"):
+            self.assertIn(f"| {literal(label)} | Passed |", text)
+            self.assertEqual(text.count(f"| {literal(label)} |"), 2)
+        for label in ("Snapshot", "Installer Calls", "Hash Count"):
+            self.assertNotIn(label, text)
         for earlier, later in (("CLI Validation", "Package Build"), ("| Package Build |", "| Package Integrity |"),
                                ("| Package Integrity |", "| Downloader E2E |"),
                                ("| Downloader E2E |", "| Installed Host Smoke |")):
             self.assertLess(text.index(earlier), text.index(later))
+
+    def test_missing_installer_phases_cannot_inherit_package_success(self):
+        def remove_phases(jobs, evidence):
+            for platform in ("macos-arm64", "windows-x64-msvc"):
+                for key in ("downloader-cli-checks", "downloader-interruption-recovery",
+                            *platform_installer_phases(platform)):
+                    del evidence[platform, key]
+
+        data = self.fixture(WorkflowKind.BRANCH, remove_phases)
+        self.assertIs(data.completeness, Completeness.INCOMPLETE)
+        text = render_summary(data)
+        for label in ("Downloader CLI Checks", "Downloader Interruption Recovery"):
+            self.assertIn(f"| {label} | Unavailable | Unavailable |", text)
+        for label in ("macOS UID Lock", "Windows SID Mutex", "Windows PowerShell 5.1 Batch (Claude)"):
+            self.assertIn(f"| {literal(label)} | Unavailable |", text)
 
     def test_duration_precision_distinguishes_measurement_and_api_timestamps(self):
         context = read_context(WorkflowKind.BRANCH, run_env())

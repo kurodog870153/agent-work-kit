@@ -14,12 +14,12 @@ function Write-InstallerSkillEntry {
     $paths = @{
         SHARED_BOOTSTRAP = (Join-Path $script:InstallerSkillsDir 'shared/bootstrap.md')
         SKILL_ROOT = (Join-Path $script:InstallerSkillsDir "$Name/instructions/instructions.md")
-        SKILL_CLI = (Join-Path $script:InstallerInstallDir 'bin/skill.exe')
+        SKILL_CLI = (Join-Path $script:InstallerInstallDir ($script:InstallerContract.Resources['skill-cli'].Path + '.exe'))
         SKILL_INSTALL = $script:InstallerSkillsDir
-        INSTALL_STATE = (Join-Path $script:InstallerInstallDir 'install-state.json')
+        INSTALL_STATE = (Join-Path $script:InstallerInstallDir $script:InstallerContract.State['state-file'])
     }
-    if ($Name -ceq 'work') { $paths.WORK_CLI = Join-Path $script:InstallerInstallDir 'bin/work.exe' }
-    $template = [IO.File]::ReadAllText((Join-Path $Root "skills/$Name/SKILL.md"))
+    if ($Name -ceq 'work') { $paths.WORK_CLI = Join-Path $script:InstallerInstallDir ($script:InstallerContract.Resources['work-cli'].Path + '.exe') }
+    $template = [IO.File]::ReadAllText((Join-Path $Root $script:InstallerContract.Resources["host-$Name"].Source))
     $matches = [regex]::Matches($template, '\{\{([A-Z_]+)\}\}')
     if ($matches.Count -ne $paths.Count) { throw "invalid Skill entry template: $Name" }
     foreach ($key in $paths.Keys) {
@@ -58,17 +58,18 @@ function Copy-InstallerPayload {
     foreach ($directory in 'root/skills', 'root/bin', 'host-work', 'host-tooling') {
         [IO.Directory]::CreateDirectory((Join-Path $staged $directory)) | Out-Null
     }
-    foreach ($name in 'work', 'tooling', 'shared') {
-        Copy-Item -LiteralPath (Join-Path $Root "skills/$name") -Destination (Join-Path $payload "skills/$name") -Recurse -ErrorAction Stop
+    foreach ($resource in $script:InstallerContract.Resources.Values) {
+        if ($resource.Kind -cne 'skill_tree') { continue }
+        Copy-Item -LiteralPath (Join-Path $Root $resource.Source) -Destination (Join-Path $payload $resource.Path) -Recurse -ErrorAction Stop
     }
     foreach ($name in 'work', 'tooling') {
         Write-InstallerSkillEntry -Root $Root -Name $name -Destination (Join-Path $staged "host-$name/SKILL.md")
         Remove-Item -LiteralPath (Join-Path $payload "skills/$name/SKILL.md") -ErrorAction Stop
     }
-    Copy-Item -LiteralPath $WorkBinary -Destination (Join-Path $payload 'bin/work.exe') -ErrorAction Stop
-    Copy-Item -LiteralPath $SkillBinary -Destination (Join-Path $payload 'bin/skill.exe') -ErrorAction Stop
-    if ((Get-InstallerFileSha256 $WorkBinary) -cne (Get-InstallerFileSha256 (Join-Path $payload 'bin/work.exe')) -or
-        (Get-InstallerFileSha256 $SkillBinary) -cne (Get-InstallerFileSha256 (Join-Path $payload 'bin/skill.exe'))) {
+    Copy-Item -LiteralPath $WorkBinary -Destination (Join-Path $payload ($script:InstallerContract.Resources['work-cli'].Path + '.exe')) -ErrorAction Stop
+    Copy-Item -LiteralPath $SkillBinary -Destination (Join-Path $payload ($script:InstallerContract.Resources['skill-cli'].Path + '.exe')) -ErrorAction Stop
+    if ((Get-InstallerFileSha256 $WorkBinary) -cne (Get-InstallerFileSha256 (Join-Path $payload ($script:InstallerContract.Resources['work-cli'].Path + '.exe'))) -or
+        (Get-InstallerFileSha256 $SkillBinary) -cne (Get-InstallerFileSha256 (Join-Path $payload ($script:InstallerContract.Resources['skill-cli'].Path + '.exe')))) {
         throw 'prepared CLI binaries differ from their source'
     }
     if ($GlobalAction -in @('install', 'replace')) { [IO.File]::WriteAllBytes((Join-Path $staged 'global'), $GlobalBytes) }
@@ -84,7 +85,7 @@ function Get-InstallerNewManifest {
     }
     $entries = @(Get-InstallerActualManifest -InstallDir (Join-Path $staged 'root') -StagedHostEntries $staged)
     if ($entries.Count -eq 0 -or $null -eq $entries[0]) { throw 'no installation resources were prepared' }
-    if (-not [string]::IsNullOrEmpty($GlobalDir)) { $entries += "$GlobalSourceSha  global/$([IO.Path]::GetFileName($GlobalTarget))" }
+    if (-not [string]::IsNullOrEmpty($GlobalDir)) { $entries += "$GlobalSourceSha  $($script:InstallerContract.Resources.global.Path)/$([IO.Path]::GetFileName($GlobalTarget))" }
     return $entries
 }
 

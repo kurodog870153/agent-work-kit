@@ -90,7 +90,7 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
         self.assertIs(macos.cli[-1].status, ValidationStatus.FAILED)
         self.assertIs(summary.base.preflight[1].status, ValidationStatus.FAILED)
         self.assertIs(summary.base.preflight[2].status, ValidationStatus.UNAVAILABLE)
-        self.assertIs(macos.package[2].status, ValidationStatus.NOT_APPLICABLE)
+        self.assertEqual(macos.package[2].name, "Binary Identity")
         self.assertIs(macos.hosts[0].status, ValidationStatus.PASSED)
         self.assertIs(macos.hosts[4].status, ValidationStatus.FAILED)
         self.assertIs(macos.hosts[3].status, ValidationStatus.PASSED)
@@ -103,7 +103,7 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
     def test_unapproved_recovery_skip_cannot_be_displayed_as_passed(self):
         raw = {"exit_code": 0, "cross_volume_recovery": {"status": "skipped", "reason": "<raw input>"}}
         summary = self.normalize(WorkflowKind.BRANCH, evidence={("macos-arm64", "installer-core"): raw})
-        core, recovery, _ = summary.base.platforms[0].installer
+        core, recovery, *_ = summary.base.platforms[0].installer
         self.assertIs(core.status, ValidationStatus.UNAVAILABLE)
         self.assertIs(recovery.status, ValidationStatus.UNAVAILABLE)
         self.assertNotIn("<raw input>", repr(summary.diagnostics))
@@ -202,6 +202,13 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
 
     def test_cross_volume_uses_native_core_on_both_platforms(self):
         skipped = {"status": "skipped", "reason": RECOVERY_SKIP}
+        summary = self.normalize(WorkflowKind.BRANCH, jobs={
+            "build-and-verify-macos-package": {"conclusion": "skipped"},
+        }, evidence={("macos-arm64", "installer-core"): {"exit_code": 0, "cross_volume_recovery": skipped}})
+        core, recovery, *_ = summary.base.platforms[0].installer
+        self.assertEqual(core.issue, "Conflicting Evidence")
+        self.assertIs(core.status, ValidationStatus.SKIPPED)
+        self.assertIs(recovery.status, ValidationStatus.UNAVAILABLE)
         for platform, index, os_name in (("macos-arm64", 0, "macos"), ("windows-x64-msvc", 1, "windows")):
             for recovery, code, expected_core, expected_recovery in (
                 (skipped, 0, ValidationStatus.PASSED, ValidationStatus.SKIPPED),
@@ -215,7 +222,7 @@ class WorkflowSummaryNormalizationTests(unittest.TestCase):
                     }, evidence={(platform, "installer-core"): {
                         "exit_code": code, "cross_volume_recovery": recovery, "duration_seconds": 5,
                     }}).base.platforms[index]
-                    core, actual, _ = result.installer
+                    core, actual, *_ = result.installer
                     self.assertIs(core.status, expected_core)
                     self.assertIs(actual.status, expected_recovery)
                     self.assertEqual(actual.reason, RECOVERY_SKIP if expected_recovery is ValidationStatus.SKIPPED else None)

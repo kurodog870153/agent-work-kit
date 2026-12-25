@@ -6,6 +6,19 @@ from ..models.provenance import Availability, DataValue, EvidenceSource
 from .records import decode_json
 
 
+def _copied_execution(job):
+    created, started, completed = (job.get(key) for key in ("created_at", "started_at", "completed_at"))
+    # GitHub timestamps in Jobs API snapshots are UTC ISO 8601.
+    return (all(isinstance(value, str) and value.endswith("Z") for value in (created, started, completed))
+            and started <= completed < created and job.get("status") == "completed"
+            and isinstance(job.get("steps"), list) and bool(job["steps"]))
+
+
+def _same_execution(current, previous):
+    return all(current.get(field) == previous.get(field)
+               for field in ("started_at", "completed_at", "status", "conclusion", "steps"))
+
+
 def collect_jobs(context):
     endpoint = f"repos/{context.repository}/actions/runs/{context.run_id}"
     job_shas = {context.commit}
@@ -58,6 +71,7 @@ def collect_jobs(context):
         return {}
     jobs = {} if latest is None else {job["name"]: job for job in latest}
     unresolved = set(jobs)
+    matched_attempts = {}
     for attempt in range(context.attempt, 0, -1):
         if latest is not None and not unresolved:
             break
@@ -69,14 +83,36 @@ def collect_jobs(context):
         for job in records:
             name = job["name"]
             if latest is None:
-                jobs.setdefault(name, {**job, "run_attempt": attempt})
+                selected = jobs.get(name)
+                if selected is None:
+                    jobs[name] = {**job, "run_attempt": None if _copied_execution(job) else attempt}
+                elif (selected["run_attempt"] is None and _same_execution(selected, job)
+                      and not _copied_execution(job)):
+                    jobs[name] = {**job, "run_attempt": attempt}
             elif name in unresolved:
                 selected = jobs[name]
-                if selected["id"] == job["id"] and selected.get("run_attempt", attempt) == attempt:
-                    jobs[name] = {**selected, "run_attempt": attempt}
+                if _copied_execution(selected):
+                    if _same_execution(selected, job) and not _copied_execution(job):
+                        jobs[name] = {**job, "run_attempt": attempt}
+                        unresolved.remove(name)
+                elif selected["id"] == job["id"] and selected.get("run_attempt", attempt) == attempt:
+                    # Partial reruns can list the same job ID in multiple
+                    # snapshots. Keep walking back to its original attempt.
+                    matched_attempts[name] = attempt
+                    if attempt == 1 or job.get("run_attempt") is not None or selected.get("run_attempt") is not None:
+                        jobs[name] = {**selected, "run_attempt": attempt}
+                        unresolved.remove(name)
+                elif selected["id"] != job["id"] and name in matched_attempts:
+                    jobs[name] = {**selected, "run_attempt": matched_attempts[name]}
+                    unresolved.remove(name)
                 else:
                     del jobs[name]
-                unresolved.remove(name)
+                    unresolved.remove(name)
+        if latest is not None:
+            for name in unresolved - {job["name"] for job in records}:
+                if name in matched_attempts:
+                    jobs[name] = {**jobs[name], "run_attempt": matched_attempts[name]}
+                    unresolved.remove(name)
     if latest is not None:
         for name in unresolved:
             jobs[name] = {**jobs[name], "run_attempt": None}
@@ -109,7 +145,7 @@ def producer_source(context, job, consumed_attempt=None, *, platform=None):
     ))
 
 
-def _validation_terminal(context, needs):
+def validation_terminal(context, needs):
     terminal = {
         WorkflowKind.BRANCH: "base-validation",
         WorkflowKind.PR: "candidate-validation",
@@ -129,7 +165,7 @@ def _forwarded_attempt(stage, platform, cli):
 def validation_producer(context, needs, job, platform, *, cli):
     # Only the terminal's forwarded producer outputs establish consumption.
     # Missing outputs must never fall back to the latest producer job.
-    attempt = _forwarded_attempt(_validation_terminal(context, needs), platform, cli)
+    attempt = _forwarded_attempt(validation_terminal(context, needs), platform, cli)
     if attempt in (None, ""):
         return DataValue(Availability.UNAVAILABLE)
     return producer_source(context, job, attempt, platform=platform)
@@ -137,7 +173,7 @@ def validation_producer(context, needs, job, platform, *, cli):
 
 def observed_artifact_producer(context, needs, job, platform, upload, *, cli):
     """Only recover an upload confirmed by the resolved Job when no consumer is proven."""
-    stage = _validation_terminal(context, needs)
+    stage = validation_terminal(context, needs)
     if stage.get("result") not in ("failure", "cancelled", "skipped", "timed_out"):
         return None
     if _forwarded_attempt(stage, platform, cli) not in (None, ""):

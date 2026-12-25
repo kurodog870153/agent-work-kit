@@ -9,11 +9,12 @@ import urllib.request
 from pathlib import Path
 
 from release_package import DOWNLOADERS
+from release_package_integrity import path_hash
 from release_publication_checks import expected_assets
 
 
 def sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    return path_hash(path) if path.is_file() else None
 
 
 def verify(version, repository, tag, commit, manifest_sha256, expected_dir, actual_dir,

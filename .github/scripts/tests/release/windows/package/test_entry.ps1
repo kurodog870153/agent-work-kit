@@ -1,6 +1,5 @@
-param([Parameter(Mandatory = $true)][string] $PackageDirectory)
+param([Parameter(Mandatory = $true)][string] $VerifiedEntry)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Invoke-BatchEntry([string] $Entry, [string[]] $Tokens) {
     # Windows PowerShell 5.1 may turn native stderr into ErrorRecord objects.
@@ -57,69 +56,16 @@ function Test-FailureDiagnostics([string] $Directory) {
     }
 }
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../../../../..')).Path
-$output = (Resolve-Path -LiteralPath $PackageDirectory).Path
-$scratch = Join-Path $repoRoot ('.pkgtest.' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $scratch | Out-Null
-$resolved = (Resolve-Path -LiteralPath $scratch).Path
-if (-not $resolved.StartsWith($repoRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
-    -not ([IO.Path]::GetFileName($resolved) -match '^\.pkgtest\.[0-9a-f]{32}$')) { throw 'unsafe cleanup path' }
-$originalUserProfile = $env:USERPROFILE
-$originalHome = $env:HOME
-$testHome = Join-Path $scratch 'home'
-New-Item -ItemType Directory -Path $testHome | Out-Null
-$env:USERPROFILE = $testHome
-$env:HOME = $testHome
-try {
-    Test-FailureDiagnostics $scratch
-    foreach ($installerHost in @('codex', 'claude')) {
-        $result = $null
-        $caseName = 'read formal ZIP'
-        try {
-            $version = (Get-Content (Join-Path $repoRoot 'VERSION') -Raw).Trim()
-            $archive = Join-Path $output "agent-work-kit-v${version}-${installerHost}-windows-x64-msvc.zip"
-            if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'expected Windows Host ZIP' }
-            $package = Join-Path $scratch "p-$installerHost"
-            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $package)
-            $entry = Join-Path $package 'install-agent-work-kit-from-package.bat'
-            if (-not (Test-Path -LiteralPath $entry)) { throw 'new Package entry is missing' }
-            $baseDir = Join-Path $scratch "i-$installerHost"
-            $hostDir = if ($installerHost -ceq "codex") { ".agents" } else { ".claude" }
-            $installDir = Join-Path $baseDir "$hostDir/agent-work-kit"
-            $skillsParent = Join-Path $installDir "skills"
-            $caseName = 'install formal ZIP'
-            $language = ([string] [char] 0x65E5) + [char] 0x672C + [char] 0x8A9E + ' (JP)'
-            $result = Invoke-BatchEntry $entry @('--response-language', $language, '--host', $installerHost, '--non-interactive', '--global-instructions', 'no', '--base-dir', $baseDir)
-            Assert-EntrySuccess $installerHost $caseName $result
-            $caseName = 'verify installed resources'
-            $statePath = Join-Path $installDir 'install-state.json'
-            $cliBin = Join-Path $installDir 'bin'
-            if (-not (Test-Path -LiteralPath $statePath -PathType Leaf) -or
-                ((Get-ChildItem -LiteralPath $skillsParent -Force).Name | Sort-Object) -join '|' -cne 'shared|tooling|work' -or
-                ((Get-ChildItem -LiteralPath $cliBin -Force).Name | Sort-Object) -join '|' -cne 'skill.exe|work.exe') {
-                Fail-Entry $installerHost $caseName 'unexpected installed Skill roots or CLI set' $result
-            }
-            foreach ($file in 'skills/shared/bootstrap.md', 'skills/work/instructions/instructions.md',
-                     'skills/tooling/instructions/instructions.md', 'bin/work.exe', 'bin/skill.exe') {
-                if (-not (Test-Path -LiteralPath (Join-Path $installDir $file) -PathType Leaf)) {
-                    Fail-Entry $installerHost $caseName "missing installed resource: $file" $result
-                }
-            }
-            $caseName = 'verify installed State'
-            $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-            $releaseInfo = Get-Content -LiteralPath (Join-Path $package 'release-info.json') -Raw | ConvertFrom-Json
-            if ($state.host -cne $installerHost -or $releaseInfo.host -cne $installerHost -or
-                $state.status -ne 'installed' -or $state.version -ne $releaseInfo.version -or
-                $state.rust_workspace_version -ne $releaseInfo.rust_workspace_version -or
-                $state.base_dir -ne $baseDir -or $state.response_language -cne $language) { Fail-Entry $installerHost $caseName 'Windows Package state is invalid' $result }
-        } catch {
-            if ($_.Exception.Message.StartsWith('[FAIL] Windows Package entry:')) { throw }
-            Fail-Entry $installerHost $caseName $_.Exception.Message $result
-        }
-    }
-    Write-Output '[PASS] Windows Package entry'
-} finally {
-    $env:USERPROFILE = $originalUserProfile
-    $env:HOME = $originalHome
-    if ((Resolve-Path -LiteralPath $scratch).Path -eq $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+    throw 'Windows PowerShell 5.1 is required for the direct Batch entry test'
 }
+$request = $env:AGENT_WORK_KIT_TEST_BATCH_ARGUMENTS | ConvertFrom-Json
+if ($request.host -ceq 'codex') {
+    Test-FailureDiagnostics (Get-Location).Path
+    Write-Output '[PASS] Windows PowerShell 5.1 exit 37 diagnostics and success control'
+}
+$result = Invoke-BatchEntry $VerifiedEntry $request.options
+Assert-EntrySuccess $request.host 'install verified Package entry' $result
+Write-Output $result.Output
+Write-Output "[PASS] Windows PowerShell 5.1 direct Batch entry ($($request.host))"
+exit 0
