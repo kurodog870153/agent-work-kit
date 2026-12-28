@@ -82,3 +82,4 @@ metadata:
 4. 可比的既有 Baseline 及歷史結果可原樣保留，增量新增版本時實測新版本必要範圍。完整重測可對所選版本及其 Baseline 執行全部必要案例，更新同組結果，由 Git 保存歷史。新模型或 Host 可加獨立組別，其他組別無須重跑。保留失敗與全部計畫 Trial，按實際完整度呈現。
 5. AWBS Version 獨立於產品 Release。維度實質語意、權重或公式變更須更新 AWBS Version，案例修訂由 Dataset Git SHA 識別。重用需核對受測版本、案例與判定語意、初始狀態、模型／Host／設定、評估與 Trial 協議及充分案例級證據。Dataset 或 Judge／判定改變時重判可用證據並補測缺口。AWBS 改版且有充分證據時可重算，缺證據再補測。聚合摘要無法證明遺失的案例級結果，可比性或來源不明時重新評估或標明局部／不可比。
 6. 原始 Transcript、工具 Trace、個別 Trial、Judge 回覆、API Response、暫存、API Key 與其他機密由本地安全管理。正式摘要只保留符合隱私、保密及實證要求的資訊。原始證據保存方式由維護者自行選擇，無須新增固定目錄、快取、資料庫或永久清冊。
+7. 正式報告使用英文，顯示名稱統一為 Work Behavior Quality (AWBS v1.0)、Agent Work Kit Compliance、Execution Efficiency；B00 顯示 Native Host Baseline (B00)，明示無 Agent Work Kit，其產品 Compliance 顯示 N/A，不計為 FAIL 或零分。共同授權、安全與證據條件仍屬兩組的通用 Benchmark。此為報告呈現契約，不變更第 3～5 節判定、分母、AWBS 版本、Schema 欄位或比較協議。

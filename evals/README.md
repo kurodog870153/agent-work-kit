@@ -4,7 +4,7 @@
 
 評估判定、AWBS、版本比較、資料集維護及正式摘要依 [AI 行為評估架構](../ai-maintainer-instructions/evals/architecture.md)。
 
-實測結果見 [AI 行為評估報告](report.md)。
+實測結果見 [AI Work Evaluation Report](report.md)（英文正式摘要）。
 
 ## 案例格式
 
